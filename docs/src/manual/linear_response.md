@@ -6,7 +6,7 @@ The methodology used is explained in [Jan Kosata phd thesis](https://www.doi.org
 
 ## Stability
 
-Stability is decided by the eigenvalues of the [`stability_spectrum`](@ref HarmonicSteadyState.stability_spectrum). For the default harmonic equations these are the eigenvalues of the slow-flow Jacobian, which are reliable only when they are small next to the harmonic frequencies. Harmonic equations derived with `get_harmonic_equations(diff_eq; degree=3)` keep the second slow-time derivatives, and the spectrum then holds the Floquet exponents of the quadratic eigenvalue problem, see the [background](@ref linresp_background). We recommend this for ansätze of several harmonics. The eigenvalues, the Lorentzian spectra and the susceptibility below all use the same spectrum.
+Stability is decided by the eigenvalues of [`stability_spectrum`](@ref HarmonicSteadyState.stability_spectrum): the slow-flow Jacobian by default, or the Floquet exponents of the quadratic eigenvalue problem when the harmonic equations keep the second slow-time derivatives (`degree=3`, recommended for multi-harmonic ansätze; see the [background](@ref linresp_background)). The eigenvalues, Lorentzian spectra, and susceptibility below all use the same spectrum.
 
 ```@docs; canonical=false
 HarmonicSteadyState.stability_spectrum

@@ -304,13 +304,10 @@ By default, all products of order > 1 of `slow_time`-derivatives are dropped, wh
 the equations are linear in the time-derivatives.
 
 `degree` is the order of the first `slow_time` derivative that is dropped. The default
-`degree=2` gives the slow flow, first order in `slow_time`. With `degree=3` the second
-derivatives of the harmonic variables are kept, so that linearising around a steady state
-gives the quadratic eigenvalue problem of Hill's method. HarmonicSteadyState.jl then decides
-stability and linear response from it, which stays correct when an eigenvalue is comparable
-to a harmonic frequency, as it typically is for ansätze of several harmonics. The steady
-states themselves do not depend on `degree`. Time evolution of the harmonic equations needs
-the default `degree=2`.
+`degree=2` gives the first-order slow flow; `degree=3` keeps the second derivatives so that
+stability and linear response use the Floquet exponents of the quadratic eigenvalue problem
+(recommended for multi-harmonic ansätze). The steady states do not depend on `degree`, while
+time evolution requires `degree=2`.
 
 `explicit_jacobian` fills in the symbolic Jacobian of the rearranged system, see
 [`add_jacobian!`](@ref). It defaults to `false`: stability analysis evaluates the Jacobian

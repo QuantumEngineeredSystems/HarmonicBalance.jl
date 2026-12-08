@@ -50,9 +50,9 @@ The dynamical behaviour near the steady states is thus governed by $e^{ \lambda_
 
 ### Beyond the slow flow
 
-The harmonic equations above are first order in $T$ because the slow flow drops the second derivatives $\ddot{\mathbf{u}}$. Hence the eigenvalues of $J$ are accurate only when $|\lambda_r| \ll \omega_{i,j}$. This holds for a single harmonic near resonance. With several harmonics it generically fails, because an ansatz $[\omega, 3\omega]$ also describes perturbations that oscillate at frequencies of order $\omega$ in the rotating frame. The slow flow then misjudges the stability, and adding harmonics does not cure it.
+The harmonic equations above are first order in $T$ because the slow flow drops the second derivatives $\ddot{\mathbf{u}}$ (dots denote $d/dT$). The eigenvalues of $J$ are therefore accurate only when $|\lambda_r| \ll \omega_{i,j}$. This holds for a single harmonic near resonance, but generically fails for multi-harmonic ansätze such as $[\omega, 3\omega]$, which also describe perturbations oscillating at $O(\omega)$ in the rotating frame. The slow flow then misjudges stability, and adding harmonics does not cure it.
 
-Keeping the second derivatives, `get_harmonic_equations(diff_eq; degree=3)`, the linearised equations read
+Keeping the second derivatives via `get_harmonic_equations(diff_eq; degree=3)` yields the linearised equations
 
 ```math
 \begin{equation}
@@ -60,11 +60,11 @@ J_2 \, \delta\ddot{\mathbf{u}} + J_1 \, \delta\dot{\mathbf{u}} + J_0 \, \delta\m
 \end{equation}
 ```
 
-and the ansatz $\delta\mathbf{u} \propto e^{\lambda T}$ gives the quadratic eigenvalue problem $\left(\lambda^2 J_2 + \lambda J_1 + J_0\right)\mathbf{v} = 0$. This is Hill's method restricted to the harmonics of the ansatz, and its eigenvalues converge to the Floquet exponents of the periodic orbit as harmonics are added. The slow flow is recovered for $J_2 = 0$, with $J = -J_1^{-1} J_0$.
+and the ansatz $\delta\mathbf{u} \propto e^{\lambda T}$ gives the quadratic eigenvalue problem $\left(\lambda^2 J_2 + \lambda J_1 + J_0\right)\mathbf{v} = 0$. This is Hill's method restricted to the harmonics of the ansatz; its eigenvalues converge to the Floquet exponents of the periodic orbit as harmonics are added. Setting $J_2 = 0$ recovers the slow flow with $J = -J_1^{-1} J_0$.
 
-The quadratic problem has $2n$ eigenvalues for $n$ harmonic variables, whereas a natural equation of order $m$ has only $m$ Floquet exponents. The remaining eigenvalues are copies of these, shifted along the imaginary axis by the spacing $\Delta$ of the frequencies $\pm\omega_{i,j}$ of the ansatz. Only the copy nearest the real axis is resolved by all harmonics. The others reach past the highest harmonic, so their real parts can be wrong, to the point of a spurious instability. We therefore keep one eigenvalue per Floquet exponent, in order of $|\mathrm{Im}\,\lambda|$. Notwithstanding, a mode on the edge of the strip, $|\mathrm{Im}\,\lambda| \approx \Delta/2$, may appear as a conjugate pair that represents a single exponent: a real Floquet multiplier, negative over the copy period $2\pi/\Delta$. Truncation moves such a pair off $\Delta/2$, so it is told apart from a complex pair of multipliers by its eigenvector. Its Floquet solution is real, hence its frequencies in the lab frame lie symmetrically about zero, whereas a complex pair centres on its frequency of oscillation. Its member with $\mathrm{Im}\,\lambda < 0$ is dropped when the mean lab-frame frequency vanishes within a small tolerance. A symmetry-breaking instability of an orbit computed with odd harmonics only appears in exactly this way.
+The quadratic problem has $2n$ eigenvalues for $n$ harmonic variables, whereas a natural system of total order $m$ has only $m$ Floquet exponents. The extra eigenvalues are copies shifted along the imaginary axis by multiples of the frequency spacing $\Delta$ of $\pm\omega_{i,j}$. Only the copy nearest the real axis is resolved by all harmonics; higher copies reach past the highest harmonic and can show spurious instabilities. We therefore keep one eigenvalue per Floquet exponent in order of $|\mathrm{Im}\,\lambda|$. A real negative Floquet multiplier on the strip edge $|\mathrm{Im}\,\lambda| \approx \Delta/2$ can appear as a conjugate pair representing a single exponent, and is told apart from a complex pair by the symmetry of its eigenvector in the lab frame (see [`SecondOrderSpectrum`](@ref HarmonicSteadyState.SecondOrderSpectrum)).
 
-HarmonicSteadyState.jl applies this whenever the harmonic equations keep $\ddot{\mathbf{u}}$: the stability classes, the eigenvalues and the linear response below all use the same Floquet exponents.
+Whenever the harmonic equations keep $\ddot{\mathbf{u}}$, stability classification, eigenvalues, and the linear response below all use these Floquet exponents.
 
 ## Linear response
 
@@ -146,6 +146,6 @@ The above solution applies to every eigenvalue $\lambda$ of the Jacobian. It is 
 
 _Sidenote:_ As $J$ a real matrix, there is an eigenvalue $\lambda_r^*$ for each $\lambda_r$. The maximum number of peaks in the linear response is thus equal to the dimensionality of $\mathbf{u}(T)$.
 
-The linear response of the system in the state $\mathbf{u}_0$ is thus fully specified by the complex eigenvalues and eigenvectors of $J(\mathbf{u}_0)$. With the second derivatives kept, the same construction uses the Floquet exponents of the quadratic problem and the $\delta\mathbf{u}$ part of their eigenvectors. Each exponent then contributes Lorentzians at every harmonic, which reproduces the response of its discarded copies. In HarmonicBalance.jl, the module [LinearResponse](@ref linresp_man) creates a set of plottable [`Lorentzian`](@ref HarmonicSteadyState.LinearResponse.Lorentzian) objects to represent this.
+The linear response of the system in the state $\mathbf{u}_0$ is thus fully specified by the complex eigenvalues and eigenvectors of $J(\mathbf{u}_0)$. With the second derivatives kept, the same construction uses the Floquet exponents and eigenvectors $\mathbf{v}$ of the quadratic problem; each exponent then contributes Lorentzians at every harmonic, reproducing the response of its discarded copies. In HarmonicBalance.jl, the module [LinearResponse](@ref linresp_man) creates a set of plottable [`Lorentzian`](@ref HarmonicSteadyState.LinearResponse.Lorentzian) objects to represent this.
 
 [Check out this example](@ref linresp_ex) of the linear response module of HarmonicBalance.jl
