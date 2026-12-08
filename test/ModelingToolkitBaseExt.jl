@@ -7,7 +7,7 @@ using Symbolics: Num
 @testset "Utilities" begin
     ModelingToolkitBaseExt = Base.get_extension(HarmonicBalance, :ModelingToolkitBaseExt)
     @variables τ q(τ) α
-    system = System(DifferentialEquation(d(q, τ) ~ α*q, q))
+    system = System(DifferentialEquation(d(q, τ) ~ α * q, q))
     @test string.(parameters(system)) == ["α"]
 
     @testset "varmap_to_dict" begin
@@ -119,19 +119,24 @@ end
     using Symbolics: Symbolics
     @variables τ x(τ) y(τ) rate
     cases = (
-        (DifferentialEquation(d(x, τ) ~ -rate*x, x), Dict(x=>1.0), Dict(rate=>1.0), exp),
+        (
+            DifferentialEquation(d(x, τ) ~ -rate * x, x),
+            Dict(x => 1.0),
+            Dict(rate => 1.0),
+            exp,
+        ),
         (
             DifferentialEquation(d(x, τ, 2) ~ -x, x),
-            Dict(x=>1.0, Symbolics.diff2term(d(x, τ))=>0.0),
+            Dict(x => 1.0, Symbolics.diff2term(d(x, τ)) => 0.0),
             Dict{Num,Float64}(),
             cos,
         ),
         (
             DifferentialEquation(d(x, τ, 3) ~ -d(x, τ), x),
             Dict(
-                x=>0.0,
-                Symbolics.diff2term(d(x, τ))=>1.0,
-                Symbolics.diff2term(d(x, τ, 2))=>0.0,
+                x => 0.0,
+                Symbolics.diff2term(d(x, τ)) => 1.0,
+                Symbolics.diff2term(d(x, τ, 2)) => 0.0,
             ),
             Dict{Num,Float64}(),
             sin,
@@ -144,18 +149,19 @@ end
         problem = ODEProblem(equation, u0, (0.0, 1.0), fixed)
         solution = solve(problem, Tsit5(); abstol=1e-10, reltol=1e-10, saveat=0.1)
         expected = reference === exp ? exp.(-solution.t) : reference.(solution.t)
-        @test solution[x] ≈ expected atol=1e-8
+        @test solution[x] ≈ expected atol = 1e-8
         @test isequal(equation.equations, original)
     end
 
     # A first-order state coupled to a second-order state tests cross-state
     # derivative substitution and a mass matrix with different derivative orders.
-    equation = DifferentialEquation([d(x, τ, 2) ~ -x+d(y, τ), d(y, τ) ~ -y], [x, y])
-    initial = Dict(x=>0.0, Symbolics.diff2term(d(x, τ))=>0.0, y=>1.0)
+    equation = DifferentialEquation([d(x, τ, 2) ~ -x + d(y, τ), d(y, τ) ~ -y], [x, y])
+    initial = Dict(x => 0.0, Symbolics.diff2term(d(x, τ)) => 0.0, y => 1.0)
     system = System(equation)
     u0 = [initial[Num(variable)] for variable in unknowns(system)]
     problem = ODEProblem(equation, u0, (0.0, 1.0), Dict{Num,Float64}())
     solution = solve(problem, Tsit5(); abstol=1e-10, reltol=1e-10, saveat=0.1)
-    @test solution[y] ≈ exp.(-solution.t) atol=1e-8
-    @test solution[x] ≈ (cos.(solution.t)-sin.(solution.t)-exp.(-solution.t))/2 atol=1e-8
+    @test solution[y] ≈ exp.(-solution.t) atol = 1e-8
+    @test solution[x] ≈ (cos.(solution.t) - sin.(solution.t) - exp.(-solution.t)) / 2 atol =
+        1e-8
 end
