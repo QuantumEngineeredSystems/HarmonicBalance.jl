@@ -16,7 +16,6 @@ using SteadyStateDiffEq
 TimeEvolution = Base.get_extension(HarmonicSteadyState, :TimeEvolution)
 ModelingToolkitBaseExt = Base.get_extension(HarmonicBalance, :ModelingToolkitBaseExt)
 SteadyStateDiffEqExt = Base.get_extension(HarmonicSteadyState, :SteadyStateDiffEqExt)
-HarmonicBalanceExt = Base.get_extension(HarmonicSteadyState, :HarmonicBalanceExt)
 
 bib = CitationBibliography(
     joinpath(@__DIR__, "src", "refs.bib");
@@ -59,7 +58,6 @@ makedocs(;
             SteadyStateDiffEqExt,
             HarmonicSteadyState.LinearResponse,
             PlotsExt,
-            HarmonicBalanceExt,
         ] if !isnothing(m)
     ],
     format=DocumenterVitepress.MarkdownVitepress(;

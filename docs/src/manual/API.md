@@ -87,13 +87,7 @@ add_pairs!
 ```@autodocs
 Modules = [HarmonicSteadyState.LinearResponse]
 Private = false
-Order = [:function]
-```
-
-```@autodocs
-Modules = [Base.get_extension(HarmonicSteadyState, :HarmonicBalanceExt)]
-Private = false
-Order = [:function]
+Order = [:type, :function]
 ```
 
 ```@docs

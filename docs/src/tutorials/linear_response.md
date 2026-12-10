@@ -55,28 +55,22 @@ We find a single pair of complex conjugate eigenvalues linearly changing with th
 As discussed in [background section on linear response](@ref linresp_background), the excitation manifest itself as a lorentenzian peak in a Power Spectral Density (PSD) measurement. The PSD can be plotted using [`plot_linear_response`](@ref linresp_man):
 
 ```@example linresp
-plot_linear_response(result, x, 1, Ω_range=range(0.95, 1.05, 300), logscale=true)
+plot_linear_response(result, x, 1, Ω_range=range(0.95, 1.05, 300), transform=log)
 ```
 
 The response has a peak at $\omega_0$, irrespective of the driving frequency $\omega$. Indeed, the eigenvalues shown before where plotted in the rotating frame at the frequency of the drive $\omega$. Hence, the imaginary part of eigenvalues shows the frequency (energy) needed to excite the system at it natural frequency (The frequency its want to be excited at.)
 
-Note the slight "bending" of the noise peak with $\omega$ - this is given by the failure of the first-order calculation of the jacobian to capture response far-detuned from the drive frequency. One can correct this by using higher-order derivatives of the `Differentialequation` object in the jacobian calculation. For more details on this see the [thesis](https://www.doi.org/10.3929/ethz-b-000589190). We can use this corrections by setting the `order` argument in the `plot_linear_response` function:
-
-```@example linresp
-plot_linear_response(result, x, 1, Ω_range=range(0.95, 1.05, 300), logscale=true, order=2)
-```
-
-Alternatively, because the bending stems from dropping the second slow-time derivatives in the slow flow, keeping them with `degree=3` places the eigenvalues at the Floquet exponents and removes the bending from the inexpensive Lorentzian spectrum as well. The steady states are unchanged:
+Note the slight "bending" of the noise peak with $\omega$. The slow flow drops the second slow-time derivatives, so it fails to capture the response far detuned from the drive frequency. For more details on this see the [thesis](https://www.doi.org/10.3929/ethz-b-000589190). Keeping them with `degree=3` places the response at the Floquet exponents and removes the bending. The steady states are unchanged:
 
 ```@example linresp
 harmonic_eq_d3 = get_harmonic_equations(diff_eq; degree=3)
 result_d3 = get_steady_states(harmonic_eq_d3, varied, fixed)
-plot_linear_response(result_d3, x, 1, Ω_range=range(0.95, 1.05, 300), logscale=true)
+plot_linear_response(result_d3, x, 1, Ω_range=range(0.95, 1.05, 300), transform=log)
 ```
 
 For a single harmonic close to resonance, as here, both give the same stability; with several harmonics they need not (see the [background](@ref linresp_background)).
 
-To compute the matrix without plotting you can use the functions specified at the [linear respinse manual](@ref linresp_man).
+To compute the spectrum without plotting, use [`get_noise_spectrum`](@ref) or [`get_susceptibility`](@ref), see the [linear response manual](@ref linresp_man).
 
 ## Nonlinear regime
 
@@ -107,8 +101,8 @@ The same can be seen in the PSD:
 
 ```@example linresp
 plot(
-  plot_linear_response(result, x, 1, Ω_range=range(0.95,1.1,300), logscale=true),
-  plot_linear_response(result, x, 2, Ω_range=range(0.9,1.1,300), logscale=true),
+  plot_linear_response(result, x, 1, Ω_range=range(0.95,1.1,300), transform=log),
+  plot_linear_response(result, x, 2, Ω_range=range(0.9,1.1,300), transform=log),
     size=(600, 250), margin=3mm
 )
 ```
@@ -144,7 +138,7 @@ result = get_steady_states(harmonic_eq, swept, fixed)
 
 plot(
   plot(result, "sqrt(u1^2 + v1^2)", xscale=:log),
-  plot_linear_response(result, x, 1, Ω_range=range(0.9,1.1,300), logscale=true, xscale=:log),
+  plot_linear_response(result, x, 1, Ω_range=range(0.9,1.1,300), transform=log, xscale=:log),
   size=(600, 250), margin=3mm
 )
 ```
