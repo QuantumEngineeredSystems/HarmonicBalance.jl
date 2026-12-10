@@ -134,3 +134,28 @@ end
         @test all(g -> isequal(Symbolics.expand(g), 0), averaged)
     end
 end
+
+@testset "ansatz of the natural variable" begin
+    @variables t x(t) ω0 α ω
+    diff_eq = DifferentialEquation(d(x, t, 2) + ω0^2 * x + α * x^3 ~ 0, x)
+    add_harmonic!(diff_eq, x, ω)
+
+    # to first order, the natural variable is the harmonic ansatz itself
+    eom = get_krylov_equations(diff_eq; order=1)
+    u, v = get_variables(eom)
+    terms = only(values(eom.ansatz))
+    @test isequal(sum(c -> c.cosine, terms), u)
+    @test isequal(sum(c -> c.sine, terms), v)
+
+    # to second order, x³ generates the third harmonic α u³ / (32 ω²) cos(3ωt)
+    eom = get_krylov_equations(diff_eq; order=2)
+    u, v = get_variables(eom)
+    third = only(
+        filter(
+            c -> isequal(Symbolics.expand(c.frequency - 3ω), 0), only(values(eom.ansatz))
+        ),
+    )
+    @test isequal(
+        Symbolics.simplify(substitute(third.cosine, v => 0) - α * u^3 / (32ω^2)), 0
+    )
+end

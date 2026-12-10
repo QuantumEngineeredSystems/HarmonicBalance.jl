@@ -572,20 +572,46 @@ function lie_transform_average(
     order::Int;
     reflected::Vector{Bool}=fill(false, length(variables)),
 )
-    series = [fourier_series(component, t) for component in field]
-    return lie_transform_average(
-        series, variables, order, reflected, coefficient_type(series)
+    return first(
+        lie_transform(field, variables, t, order, reflected, FourierComponent[], Int[])
     )
 end
 
-function lie_transform_average(
+"""
+$(TYPEDSIGNATURES)
+
+The averaged flow of [`lie_transform_average`](@ref), and the natural variables in terms of
+the averaged variables. Each natural variable is `Σⱼ carriers[j] uⱼ` over the variables `j`
+with `natural[j]` its index, such as `u cos(ωt) - v sin(ωt)`, in the variables `uⱼ` before
+the near-identity transformation. These follow from the averaged ones by Deprit's triangle
+for the identity, `u = Σₙ F(n, 0)/n!` with `F(0, 0) = u`, `F(0, j) = 0` and the Lie
+derivative `L(W) F = -DF⋅W` of a function, as one [`FourierComponent`](@ref) per harmonic.
+"""
+function lie_transform(
+    field::Vector{Num},
+    variables::Vector{Num},
+    t::Num,
+    order::Int,
+    reflected::Vector{Bool},
+    carriers::Vector{FourierComponent},
+    natural::Vector{Int},
+)
+    series = [fourier_series(component, t) for component in field]
+    return lie_transform(
+        series, variables, order, reflected, carriers, natural, coefficient_type(series)
+    )
+end
+
+function lie_transform(
     series::Vector{Vector{FourierComponent}},
     variables::Vector{Num},
     order::Int,
     reflected::Vector{Bool},
+    carriers::Vector{FourierComponent},
+    natural::Vector{Int},
     ::Type{C},
 ) where {C}
-    basis = FrequencyBasis(series)
+    basis = FrequencyBasis([series; [carriers]])
     atoms = AtomTable(variables)
     # every atom is registered before the exponents are packed
     input = [
@@ -597,13 +623,30 @@ function lie_transform_average(
             ) for c in components
         ] for components in series
     ]
+    carrier_input = Tuple{
+            FrequencyKey,Vector{Tuple{SparseMonomial,C}},Vector{Tuple{SparseMonomial,C}}
+        }[
+        (
+            frequency_key(basis, c.frequency),
+            sparse_terms!(atoms, C, c.cosine),
+            sparse_terms!(atoms, C, c.sine),
+        ) for c in carriers
+    ]
     keys = unique(FrequencyKey[key for components in input for (key, _, _) in components])
     sparse_inverses = Dict{FrequencyKey,Tuple{C,SparseMonomial}}(
         key => sparse_inverse!(atoms, C, frequency(basis, key)) for
         key in reachable_frequencies(keys, order) if !all(iszero, key)
     )
     return average_packed(
-        Val(words_for(atoms)), input, sparse_inverses, basis, atoms, order, reflected
+        Val(words_for(atoms)),
+        input,
+        sparse_inverses,
+        basis,
+        atoms,
+        order,
+        reflected,
+        carrier_input,
+        natural,
     )
 end
 
@@ -621,6 +664,10 @@ function average_packed(
     atoms::AtomTable,
     order::Int,
     reflected::Vector{Bool},
+    carrier_input::Vector{
+        Tuple{FrequencyKey,Vector{Tuple{SparseMonomial,C}},Vector{Tuple{SparseMonomial,C}}}
+    },
+    natural::Vector{Int},
 ) where {C,W}
     P = Polynomial{C,W}
     variable_atoms = [variable_index(atoms, j) for j in eachindex(atoms.variables)]
@@ -669,13 +716,86 @@ function average_packed(
         end
     end
     reflected_atoms = [variable_atoms[j] for j in eachindex(variable_atoms) if reflected[j]]
-    return map(eachindex(input)) do i
+    averaged = map(eachindex(input)) do i
         averaged = P()
         for n in 1:order
             add!(averaged, averages[n][i], inv(C(factorial(n))) * (reflected[i] ? -1 : 1))
         end
         return fraction(reflect!(averaged, reflected_atoms), atoms)
     end
+    isempty(natural) && return averaged, Vector{FourierComponent}[]
+
+    # the variables before the transformation, by Deprit's triangle for the identity
+    zero = zero_key(basis)
+    identity = map(variable_atoms) do atom
+        spectrum = Spectrum{P}()
+        spectrum.cosines[zero] = P([(SparseMonomial([atom => 1]), one(C))])
+        return spectrum
+    end
+    functions = Dict{Tuple{Int,Int},SpectralField{P}}(
+        (0, 0) => SpectralField(identity, variable_atoms, true)
+    )
+    empty_function = SpectralField([Spectrum{P}() for _ in input], variable_atoms, true)
+    for j in 1:(order - 1)
+        functions[(0, j)] = empty_function
+    end
+    for n in 1:(order - 1), k in 1:n
+        j = n - k
+        entry = map(copy, functions[(k - 1, j + 1)].components)
+        for m in 0:j
+            lower = functions[(k - 1, j - m)]
+            is_zero(lower) && continue
+            for i in eachindex(entry), l in eachindex(lower.components)
+                add_product!(
+                    entry[i],
+                    lower.jacobian[i, l],
+                    generators[m + 1].components[l],
+                    -C(binomial(j, m)),
+                )
+            end
+        end
+        functions[(k, j)] = SpectralField(entry, variable_atoms, true)
+    end
+    original = map(eachindex(input)) do i
+        spectrum = Spectrum{P}()
+        for n in 0:(order - 1)
+            add_oscillations!(
+                spectrum, functions[(n, 0)].components[i], inv(C(factorial(n)))
+            )
+            constant = mean_value(functions[(n, 0)].components[i], basis)
+            add!(coefficient!(spectrum.cosines, zero), constant, inv(C(factorial(n))))
+        end
+        foreach(p -> reflect!(p, reflected_atoms), values(spectrum.cosines))
+        foreach(p -> reflect!(p, reflected_atoms), values(spectrum.sines))
+        return spectrum
+    end
+
+    # each natural variable as the sum of its variables times their carriers
+    naturals = [Spectrum{P}() for _ in 1:maximum(natural)]
+    for (j, (key, cosine, sine)) in enumerate(carrier_input)
+        carrier = Spectrum{P}()
+        isempty(cosine) || (carrier.cosines[key] = P(cosine))
+        isempty(sine) || (carrier.sines[key] = P(sine))
+        add_product!(naturals[natural[j]], carrier, original[j], one(C))
+    end
+    components = map(naturals) do spectrum
+        prune!(spectrum)
+        frequencies = unique(
+            [collect(keys(spectrum.cosines)); collect(keys(spectrum.sines))]
+        )
+        return FourierComponent[
+            FourierComponent(
+                frequency(basis, key),
+                if haskey(spectrum.cosines, key)
+                    fraction(spectrum.cosines[key], atoms)
+                else
+                    Num(0)
+                end,
+                haskey(spectrum.sines, key) ? fraction(spectrum.sines[key], atoms) : Num(0),
+            ) for key in frequencies
+        ]
+    end
+    return averaged, components
 end
 
 """

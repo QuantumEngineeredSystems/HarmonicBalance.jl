@@ -70,6 +70,10 @@ function slow_flow!(eom::HarmonicEquation; fast_time::Num, slow_time::Num, degre
 
     eom.equations = substitute_all(substitute_all(eom.equations, drop), replace)
     eom.variables = substitute_all(eom.variables, replace)
+    eom.ansatz = Dict(
+        x => FourierComponent[substitute_all(c, replace0) for c in series] for
+        (x, series) in eom.ansatz
+    )
     return nothing
 end
 
@@ -440,7 +444,8 @@ $(TYPEDSIGNATURES)
 
 Set the `forcing` of `eom`, derived with the `forces` of [`add_probe_forces`](@ref), as the
 response `-∂(lhs - rhs)/∂f` of its equations to the force along the ansatz term of each
-harmonic variable. Then remove the forces from the equations and the parameters, and set
+harmonic variable, and the `ansatz_forcing` of the ansatz alike. Then remove the forces from
+the equations, the ansatz and the parameters, and set
 `source` as the system `eom` was derived from.
 """
 function remove_probe_forces!(eom::HarmonicEquation, forces, source::DifferentialEquation)
@@ -456,6 +461,17 @@ function remove_probe_forces!(eom::HarmonicEquation, forces, source::Differentia
         eq in eom.equations, f in columns
     ]
     eom.equations = substitute_all(eom.equations, unforced)
+    response(y, f) = substitute_all(expand_derivatives(Differential(f)(y)), unforced)
+    eom.ansatz_forcing = Dict(
+        x => FourierComponent[
+            FourierComponent(c.frequency, response(c.cosine, f), response(c.sine, f))
+            for c in series, f in columns
+        ] for (x, series) in eom.ansatz
+    )
+    eom.ansatz = Dict(
+        x => FourierComponent[substitute_all(c, unforced) for c in series] for
+        (x, series) in eom.ansatz
+    )
     filter!(p -> !any(f -> isequal(last(f), p), forces), eom.parameters)
     eom.source_equations = source
     return eom
