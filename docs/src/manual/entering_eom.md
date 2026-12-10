@@ -63,4 +63,4 @@ diff_eq = DifferentialEquation(eqs, [a, x])
 add_harmonic!(diff_eq, a, ω)
 ```
 
-A variable without harmonics is not rotated: harmonic balance takes its zero harmonic, here the static displacement of the mirror, and Krylov-Bogoliubov averages a first-order variable as it is. A real first-order variable has no rotating frame, since $u \cos(\omega t) + v \sin(\omega t)$ would be two variables for one equation, so `get_krylov_equations` refuses a harmonic on it.
+A variable without harmonics is not rotated: harmonic balance takes its zero harmonic, here the static displacement of the mirror, and Krylov-Bogoliubov averages a variable of any order as it is, together with its derivatives below that order. This gives the high-frequency expansion of an equation with fast terms, such as the Kapitza pendulum $\ddot{x} = -(g + A \omega^2 \cos \omega t) x$, whose effective restoring force $-(g + A^2 \omega^2 / 2) x$ appears at `order=3`. Only a real second-order variable rotates as $u \cos(\omega t) - v \sin(\omega t)$, together with its velocity; a real variable of another order has no rotating frame, so `get_krylov_equations` refuses a harmonic on it.

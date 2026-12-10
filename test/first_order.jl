@@ -19,7 +19,7 @@ end
 function evaluate(eqs, eom, values)
     vars = get_variables(eom)
     rules = Dict{Num,Any}(zip(vars, values))
-    merge!(rules, Dict(d(v, T) => 0 for v in vars))
+    merge!(rules, Dict(d(v, T, k) => 0 for v in vars for k in 1:2))
     return [Symbolics.value(substitute(residual(eq), rules)) for eq in eqs]
 end
 
@@ -72,4 +72,35 @@ end
     p = Dict(g => 0.1, Ωm => 0.5, γ => 0.01, ω0 => 1.0, κ => 0.1, F => 0.0, ω => 1.0)
     residuals = substitute.(evaluate(eom.equations, eom, values), Ref(p))
     @test abs(Symbolics.value(residuals[3])) < 1e-12
+end
+
+@testset "higher and unrotated orders" begin
+    @variables A
+    # Kapitza: the fast drive stiffens the pendulum at third order, ẍ = -(g + A²ω²/2) x
+    kapitza = DifferentialEquation(d(x, t, 2) ~ -(γ + A * ω^2 * cos(ω * t)) * x, x)
+    eom = get_krylov_equations(kapitza; order=3)
+    @variables a1(T) a2(T)
+    @test all(is_flow.(eom.equations, [a1, a2], [a2, -(γ + A^2 * ω^2 / 2) * a1]))
+    @test Set(keys(eom.ansatz)) ==
+        Set([x, Num(HarmonicBalance.lower_varname(x.val, t.val, 1))])
+
+    # an unrotated variable keeps every derivative, a rotated one none beyond the slow flow
+    jerk = DifferentialEquation(
+        d(x, t, 3) + d(x, t, 2) + d(x, t) + x + A * x^3 ~ F * cos(ω * t), x
+    )
+    harmonic = get_harmonic_equations(jerk)
+    @test vanishes(
+        residual(only(harmonic.equations)) -
+        (d(a1, T, 3) + d(a1, T, 2) + d(a1, T) + a1 + A * a1^3),
+    )
+    add_harmonic!(jerk, x, ω)
+    harmonic = get_harmonic_equations(jerk)
+    @test !any(
+        eq -> Symbolics.hasnode(
+            n -> Symbolics.is_derivative(n) && isequal(Symbolics.operation(n).x, t.val),
+            Symbolics.unwrap(eq.lhs - eq.rhs),
+        ),
+        harmonic.equations,
+    )
+    @test_throws ErrorException get_krylov_equations(jerk; order=1)
 end

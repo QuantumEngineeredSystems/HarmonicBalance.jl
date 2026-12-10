@@ -3,8 +3,13 @@ $(TYPEDSIGNATURES)
 
 Apply the Krylov-Bogoliubov averaging method to a specific `order` to obtain a set of ODEs (the slow-flow equations) governing the harmonics of `diff_eom`.
 
-The van der Pol transformation turns `diff_eom` into `du/dT = f(u, t)`, with `f` periodic
-in the fast time `t`. A near-identity change of variables then removes the time dependence
+`diff_eom` is lowered to first order and put in the frames of its variables, giving
+`du/dT = f(u, t)` with `f` periodic in the fast time `t`. A second-order variable with a
+harmonic rotates by van der Pol, `x = u cos(ωt) - v sin(ωt)`, and a complex first-order
+variable as `a = (u + i v) e^{-iωt}`. A real variable without harmonics, of any order, is
+averaged as it is, so the method also gives the high-frequency expansion of an equation with
+fast terms. A real variable of an order other than two has no rotating frame, so a harmonic
+on it errors. A near-identity change of variables then removes the time dependence
 order by order, leaving the autonomous slow flow `Σₙ gₙ / n!`. Each order solves a
 homological equation `∂ₜWₙ = gₙ - Kₙ` for the generator `Wₙ` of the Lie transform, where
 `Kₙ` collects the lower orders through Deprit's recursion (Hori-Deprit averaging):
@@ -121,19 +126,12 @@ function proper_krylov_system(diff_eom::QuestBase.DifferentialEquation, order::I
                 "Krylov-Bogoliubov method supports complex variables of first order, but \
                 $x is of order $n.",
             )
-        elseif n == 1
-            isempty(harmonics) || error(
-                "The real variable $x is of first order, so it has no rotating frame: \
-                `u cos(ωt) + v sin(ωt)` would be two variables for one equation. Remove its \
-                harmonic; Krylov-Bogoliubov averages a first-order variable as it is.",
+        elseif !isempty(harmonics) && n != 2
+            error(
+                "The real variable $x is of order $n, so it has no rotating frame: only a \
+                second-order variable rotates, as `u cos(ωt) - v sin(ωt)`. Remove its \
+                harmonic; Krylov-Bogoliubov averages a variable without harmonics as it is."
             )
-        elseif n == 2
-            isempty(harmonics) && error(
-                "The variable $x is of second order, so it is averaged in the rotating frame \
-                of a harmonic. Add one with `add_harmonic!`.",
-            )
-        else
-            error("Krylov-Bogoliubov method supports equations up to second order, not $n.")
         end
     end
     return nothing
@@ -142,13 +140,15 @@ end
 """
 $(TYPEDSIGNATURES)
 
-The harmonic equations of `eom` in the frames of its variables, a system `du/dt = f(u, t)`
-in the slow variables `u` that Krylov-Bogoliubov averaging takes:
-- a second-order variable `x` rotates by van der Pol: `x = u cos(ωt) - v sin(ωt)` and
-  `ẋ = -ω u sin(ωt) - ω v cos(ωt)`;
+The harmonic equations of `eom` lowered to first order and put in the frames of its
+variables, a system `du/dt = f(u, t)` in the slow variables `u` that Krylov-Bogoliubov
+averaging takes:
+- a second-order variable `x` with a harmonic rotates by van der Pol: `x = u cos(ωt) - v sin(ωt)`
+  and `ẋ = -ω u sin(ωt) - ω v cos(ωt)`;
 - a complex variable `a = aᵣ + i aᵢ` rotates as `a = (u + i v) e^{-iωt}`, at `ω = 0` if it has
   no harmonic;
-- a real first-order variable is slow as it is.
+- a real variable without harmonics is averaged as it is: it and its derivatives below its
+  order are slow variables.
 """
 function van_der_Pol(eom::QuestBase.DifferentialEquation, t::Num)
     orders = OrderedDict(
@@ -172,8 +172,8 @@ function van_der_Pol(eom::QuestBase.DifferentialEquation, t::Num)
         i = findfirst(parts -> isequal(first(parts), nvar), eom.complex_variables)
         if !isnothing(i)
             ω = Num(first(rotations(eom, nvar)))
-            u, v = declare_variable("u" * string(uv_idx), t),
-            declare_variable("v" * string(uv_idx), t)
+            u = declare_variable("u" * string(uv_idx), t)
+            v = declare_variable("v" * string(uv_idx), t)
             for (symbol, kind) in ((u, RealPart), (v, ImaginaryPart))
                 name =
                     QuestBase.kind_label(kind) * "_{" * var_name(i) * "," * string(ω) * "}"
@@ -184,13 +184,18 @@ function van_der_Pol(eom::QuestBase.DifferentialEquation, t::Num)
             rules[re] = u * c + v * s
             rules[im] = v * c - u * s
             uv_idx += 1
-        elseif n == 1
-            rule, hvar = create_harmonic_variable(
-                nvar, Num(0), t, ZeroHarmonic; new_symbol="a" * string(a_idx)
-            )
-            rules[nvar] = rule
-            push!(vars, hvar)
-            a_idx += 1
+        elseif isempty(eom.harmonics[nvar])
+            # the variable and its derivatives below its order, as the lowering names them;
+            # each reads out as itself
+            for k in 0:(n - 1)
+                state = Num(lower_varname(unwrap(nvar), unwrap(t), k))
+                rule, hvar = create_harmonic_variable(
+                    state, Num(0), t, ZeroHarmonic; new_symbol="a" * string(a_idx)
+                )
+                rules[state] = rule
+                push!(vars, hvar)
+                a_idx += 1
+            end
         else
             # each variable rotates at its own harmonic; the harmonics may be
             # commensurate (e.g. ω and 3ω) but need not be equal

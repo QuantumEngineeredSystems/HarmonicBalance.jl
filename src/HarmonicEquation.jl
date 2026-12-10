@@ -89,10 +89,10 @@ function ansatz_contributions(
     carrier(hv, kind) = isequal(hv.ω, 0) ? ZeroHarmonic : kind
     as(hv, kind) =
         HarmonicVariable(hv.symbol, hv.name, carrier(hv, kind), hv.ω, hv.natural_variable)
-    for (i, hv) in enumerate(vars)
+    for hv in vars
         hv.kind == ImaginaryPart && continue
         if hv.kind == RealPart
-            v = vars[i + 1]
+            v = vars[imaginary_partner(vars, hv)]
             re, im = diff_eom.complex_variables[hv.natural_variable]
             push!(contributions[re], (1, as(hv, CosineQuadrature)))
             push!(contributions[im], (1, as(v, CosineQuadrature)))
@@ -120,8 +120,13 @@ function slow_flow!(eom::HarmonicEquation; fast_time::Num, slow_time::Num, degre
     ]
     replace = flatten([replace0, replace_degrees...])
 
-    # degree derivatives are removed
-    drop = [d(var, fast_time, degree) => 0 for var in get_variables(eom)]
+    # derivatives from degree on are removed
+    highest = maximum(eom.equations; init=degree) do eq
+        return maximum(
+            QuestBase.count_derivatives, Symbolics.get_variables(eq.lhs - eq.rhs); init=0
+        )
+    end
+    drop = [d(var, fast_time, k) => 0 for var in get_variables(eom) for k in degree:highest]
 
     eom.equations = substitute_all(substitute_all(eom.equations, drop), replace)
     eom.variables = substitute_all(eom.variables, replace)
@@ -159,7 +164,8 @@ closed form and substituted once. For a harmonic `u(t) f(ωt)`, Leibniz' rule gi
     dᵏ/dtᵏ [u f(ωt)] = Σⱼ binomial(k, j) u⁽ʲ⁾ ωᵏ⁻ʲ f⁽ᵏ⁻ʲ⁾(ωt),
 
 and the slow flow turns `u⁽ʲ⁾` into the `j`-th derivative of `u(T)` in the slow time for
-`j < degree` and drops it for `j == degree`.
+`j < degree` and drops it for `j ≥ degree`. A variable without harmonics is not rotated, so
+it is its own slow variable and keeps all its derivatives.
 """
 function slow_flow_ansatz(
     diff_eom::DifferentialEquation; fast_time::Num, slow_time::Num, degree::Int=2
@@ -191,9 +197,12 @@ function slow_flow_ansatz(
         haskey(rules, Num(node)) && continue
         nvar, order = derivative_of(node, natural_variables, fast_time)
         order < 0 && continue
+        # a variable that is not rotated is its own slow variable, and keeps every derivative
+        kept = isempty(diff_eom.harmonics[nvar]) ? order + 1 : degree
         rules[Num(node)] = sum(contributions[nvar]; init=Num(0)) do (sign, hvar)
-            return sign *
-                   harmonic_derivative(hvar, order, pieces; fast_time, slow_time, degree)
+            return sign * harmonic_derivative(
+                hvar, order, pieces; fast_time, slow_time, degree=kept
+            )
         end
     end
     return HarmonicEquation(substitute_all(eqs, rules), vars, parameters, diff_eom)
@@ -252,8 +261,7 @@ function harmonic_derivative(
     degree::Int,
 )
     u = hvar.symbol
-    slow(j) =
-        get!(() -> slow_derivative(u, j; fast_time, slow_time, degree), pieces.slow, (u, j))
+    slow(j) = get!(() -> slow_derivative(u, j; slow_time, degree), pieces.slow, (u, j))
     hvar.kind == ZeroHarmonic && return slow(order)
     is_cosine = hvar.kind == CosineQuadrature
     ω = hvar.ω
@@ -268,7 +276,7 @@ function harmonic_derivative(
                     return trig_derivative(is_cosine ? cos : sin, order - j, ω * fast_time)
                 end,
             ]),
-        ) for j in 0:order if j != degree
+        ) for j in 0:min(order, degree - 1)
     ]
     isempty(terms) && return Num(0)
     return Num(add_worker(SymReal, terms))
@@ -276,12 +284,11 @@ end
 
 """
 The `j`-th `fast_time` derivative of the slow variable `u`, as the slow flow leaves it:
-a `slow_time` derivative below `degree`, zero at `degree`, and untouched above.
+a `slow_time` derivative below `degree`, and zero from `degree` on.
 """
-function slow_derivative(u::Num, j::Int; fast_time::Num, slow_time::Num, degree::Int)
+function slow_derivative(u::Num, j::Int; slow_time::Num, degree::Int)
     j < degree && return d(u, slow_time, j)
-    j == degree && return Num(0)
-    return d(u, fast_time, j)
+    return Num(0)
 end
 
 "The `m`-th derivative of `f(θ)` for `f` either `cos` or `sin`."
@@ -332,7 +339,8 @@ function fourier_transform!(eom::HarmonicEquation, time::Num)
         # the projections onto `cos(ωt)` and `sin(ωt)` are twice the averages
         combine(a, b, sign) =
             Symbolics.expand((a.lhs - a.rhs + sign * (b.lhs - b.rhs)) / 2) ~ 0
-        avg_eqs[i], avg_eqs[i + 1] = if isequal(ω, 0)
+        j = imaginary_partner(eom.variables, hvar)
+        avg_eqs[i], avg_eqs[j] = if isequal(ω, 0)
             only(R_terms), only(I_terms)
         else
             combine(R_terms[1], I_terms[2], -1), combine(R_terms[2], I_terms[1], 1)
@@ -542,11 +550,13 @@ the equations, the ansatz and the parameters, and set
 `source` as the system `eom` was derived from.
 """
 function remove_probe_forces!(eom::HarmonicEquation, forces, source::DifferentialEquation)
+    # the derivatives below the order of an unrotated variable, which Krylov-Bogoliubov
+    # averages as variables of their own, are not forced: their columns vanish
     columns = map(eom.variables) do hv
         i = findfirst(forces) do (x, ω, kind, _)
             return isequal(x, hv.natural_variable) && isequal(ω, hv.ω) && kind == hv.kind
         end
-        return last(forces[i])
+        return isnothing(i) ? Symbolics.variable(gensym(:unforced)) : last(forces[i])
     end
     unforced = Dict(last(f) => 0 for f in forces)
     eom.forcing = [

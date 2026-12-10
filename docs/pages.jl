@@ -23,6 +23,7 @@ pages = [
         "Quantum Cumulants" => "examples/cumulants_KPO.md",
         "KB vs HB method" => "examples/harmonic_oscillator_KB_vs_HB.md",
         "Forward Transmission" => "examples/forward_transmission.md",
+        "First-Order and Complex Systems" => "examples/first_order_systems.md",
         ],
     ],
     "Resources" => [

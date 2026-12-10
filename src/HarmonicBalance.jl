@@ -18,6 +18,7 @@ using QuestBase:
     ImaginaryPart,
     HarmonicKind,
     declare_variable,
+    imaginary_partner,
     var_name,
     get_independent_variables,
     get_equations,

@@ -50,7 +50,7 @@ The dynamical behaviour near the steady states is thus governed by $e^{ \lambda_
 
 ### Beyond the slow flow
 
-The harmonic equations above are first order in $T$ because the slow flow drops the second derivatives $\ddot{\mathbf{u}}$ (dots denote $d/dT$). The eigenvalues of $J$ are therefore accurate only when $|\lambda_r| \ll \omega_{i,j}$. This holds for a single harmonic near resonance, but generically fails for multi-harmonic ansätze such as $[\omega, 3\omega]$, which also describe perturbations oscillating at $O(\omega)$ in the rotating frame. The slow flow then misjudges stability, and adding harmonics does not cure it.
+The harmonic equations above are first order in $T$ because the slow flow drops the second derivatives $\ddot{\mathbf{u}}$ (dots denote $d/dT$) of the rotated variables. A variable without harmonics is not rotated and keeps all its derivatives, so the stability of, e.g., a mechanical mode coupled to a cavity follows from its full equation of motion through the polynomial eigenvalue problem below. The eigenvalues of $J$ are therefore accurate only when $|\lambda_r| \ll \omega_{i,j}$. This holds for a single harmonic near resonance, but generically fails for multi-harmonic ansätze such as $[\omega, 3\omega]$, which also describe perturbations oscillating at $O(\omega)$ in the rotating frame. The slow flow then misjudges stability, and adding harmonics does not cure it.
 
 Keeping the second derivatives via `get_harmonic_equations(diff_eq; degree=3)` yields the linearised equations
 

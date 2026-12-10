@@ -4,7 +4,7 @@ HarmonicBalance.jl focuses on systems with equations of motion that are subject 
 
 ## [Harmonic generation in oscillating nonlinear systems](@id prelude)
 
-Let us take a general nonlinear system of $N$ second-order ODEs with real variables $x_i(t)$, $i = 1,2,\cdots,N$, and time $t$ as the independent variable,
+The method applies to systems of ODEs of any order, with real or complex variables (see [Entering equations of motion](@ref)). We introduce it for a nonlinear system of $N$ second-order ODEs with real variables $x_i(t)$, $i = 1,2,\cdots,N$, and time $t$ as the independent variable,
 
 ```math
 \begin{equation}
