@@ -6,12 +6,12 @@ The methodology used is explained in [Jan Kosata phd thesis](https://www.doi.org
 
 ## Stability
 
-Stability is decided by the eigenvalues of [`stability_spectrum`](@ref HarmonicSteadyState.stability_spectrum): the slow-flow Jacobian by default, or the Floquet exponents of the quadratic eigenvalue problem when the harmonic equations keep the second slow-time derivatives (`degree=3`, recommended for multi-harmonic ansätze; see the [background](@ref linresp_background)). The eigenvalues and the linear response below all use the same spectrum.
+Stability is decided by the eigenvalues of [`stability_spectrum`](@ref HarmonicSteadyState.stability_spectrum): the slow-flow Jacobian by default, or the Floquet exponents of the polynomial eigenvalue problem when the harmonic equations keep higher slow-time derivatives (`degree=3`, recommended for multi-harmonic ansätze; see the [background](@ref linresp_background)). The eigenvalues and the linear response below all use the same spectrum.
 
 ```@docs; canonical=false
 HarmonicSteadyState.stability_spectrum
 HarmonicSteadyState.FirstOrderSpectrum
-HarmonicSteadyState.SecondOrderSpectrum
+HarmonicSteadyState.PolynomialSpectrum
 ```
 
 The slow-flow Jacobian can be shown explicitly,

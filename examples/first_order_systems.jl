@@ -48,14 +48,15 @@ harmonic_eq = get_harmonic_equations(diff_eq)
 
 #
 
-fixed = (ω0 => 1.0, κ => 0.1, F => 0.3, g => 0.1, Ωm => 0.3, γ => 0.01)
+fixed = (ω0 => 1.0, κ => 0.1, F => 0.05, g => 0.1, Ωm => 0.3, γ => 0.01)
 result = get_steady_states(
-    harmonic_eq, ω => range(0.9, 1.5, 200), fixed; show_progress=false
+    harmonic_eq, ω => range(0.8, 1.5, 200), fixed; show_progress=false
 )
 plot(result; y="u1^2 + v1^2")
 
-# On the blue-detuned side, `ω > ω0`, the radiation pressure amplifies the mechanical
-# motion and the steady states turn unstable.
+# The radiation pressure shifts the cavity and makes it bistable below its resonance. On the
+# blue sideband, ``\omega \approx \omega_0 + \Omega_m``, it amplifies the mechanical motion
+# and the steady state turns unstable.
 
 # ## The Kapitza pendulum
 # A fast oscillation of the pivot stiffens the pendulum. Without a harmonic, Krylov-Bogoliubov
