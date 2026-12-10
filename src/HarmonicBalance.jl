@@ -3,7 +3,7 @@ module HarmonicBalance
 using DocStringExtensions
 using Random: Random # for setting seed
 
-using QuestBase.OrderedCollections: OrderedDict
+using QuestBase.OrderedCollections: OrderedDict, OrderedSet
 
 using QuestBase:
     DifferentialEquation,
@@ -14,7 +14,11 @@ using QuestBase:
     CosineQuadrature,
     SineQuadrature,
     ZeroHarmonic,
+    RealPart,
+    ImaginaryPart,
     HarmonicKind,
+    declare_variable,
+    var_name,
     get_independent_variables,
     get_equations,
     add_harmonic!,
