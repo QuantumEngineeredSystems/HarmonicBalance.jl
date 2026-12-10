@@ -17,7 +17,6 @@ krylov_eq2 = get_krylov_equations(diff_eq; order=2)
 #
 
 harmonic_eq = get_harmonic_equations(diff_eq)
-harmonic_eq = rearrange_standard(harmonic_eq)
 
 #
 
@@ -67,22 +66,19 @@ plot(
     layout=(3, 1),
 )
 
-#
+# The linear response follows from a force on the natural equation, projected onto the
+# harmonics. Krylov-Bogoliubov equations are not such projections, so their response is not
+# implemented. The harmonic balance equations give it, and exactly so when they keep the
+# second slow-time derivatives.
 
 plot(
-    plot_linear_response(
-        result_krylov1, x, 1, LabFrame(); Ω_range=range(0.1, 1.9, 200), title="Krylov 1"
-    ),
-    plot_linear_response(
-        result_krylov2, x, 1, LabFrame(); Ω_range=range(0.1, 1.9, 200), title="Krylov 2"
-    ),
     plot_linear_response(
         result_harmonic, x, 1, LabFrame(); Ω_range=range(0.1, 1.9, 200), title="Harmonic"
     ),
     plot_linear_response(
         result_exact, x, 1, LabFrame(); Ω_range=range(0.1, 1.9, 200), title="Exact"
     );
-    layout=(4, 1),
+    layout=(2, 1),
     clims=(0, 400),
-    size=(800, 600),
+    size=(800, 400),
 )
