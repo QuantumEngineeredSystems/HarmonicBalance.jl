@@ -77,7 +77,9 @@ function get_krylov_equations(
     reflected = [hvar.kind == SineQuadrature for hvar in eom.variables]
     # each natural variable is the sum of its variables times their carriers; the parts of
     # a complex variable are read out on their own, as its complex amplitude
-    readouts = [(hvar.natural_variable, hvar.kind == ImaginaryPart) for hvar in eom.variables]
+    readouts = [
+        (hvar.natural_variable, hvar.kind == ImaginaryPart) for hvar in eom.variables
+    ]
     outputs = unique(readouts)
     natural = [only(findall(isequal(r), outputs)) for r in readouts]
     carriers = map(eom.variables) do hvar
@@ -149,7 +151,9 @@ in the slow variables `u` that Krylov-Bogoliubov averaging takes:
 - a real first-order variable is slow as it is.
 """
 function van_der_Pol(eom::QuestBase.DifferentialEquation, t::Num)
-    orders = OrderedDict(x => QuestBase.derivative_order(eom, x) for x in get_variables(eom))
+    orders = OrderedDict(
+        x => QuestBase.derivative_order(eom, x) for x in get_variables(eom)
+    )
     dEOM = deepcopy(eom)
     first_order_transform!(dEOM, t)
 
@@ -168,9 +172,11 @@ function van_der_Pol(eom::QuestBase.DifferentialEquation, t::Num)
         i = findfirst(parts -> isequal(first(parts), nvar), eom.complex_variables)
         if !isnothing(i)
             ω = Num(first(rotations(eom, nvar)))
-            u, v = declare_variable("u" * string(uv_idx), t), declare_variable("v" * string(uv_idx), t)
+            u, v = declare_variable("u" * string(uv_idx), t),
+            declare_variable("v" * string(uv_idx), t)
             for (symbol, kind) in ((u, RealPart), (v, ImaginaryPart))
-                name = QuestBase.kind_label(kind) * "_{" * var_name(i) * "," * string(ω) * "}"
+                name =
+                    QuestBase.kind_label(kind) * "_{" * var_name(i) * "," * string(ω) * "}"
                 push!(vars, HarmonicVariable(symbol, name, kind, ω, i))
             end
             re, im = eom.complex_variables[i]

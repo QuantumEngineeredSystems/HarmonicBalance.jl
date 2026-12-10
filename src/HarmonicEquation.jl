@@ -29,7 +29,13 @@ function harmonic_variables(diff_eom::DifferentialEquation, time::Num)
             if !isnothing(i) # a complex variable, (u + i v) e^{-iωt}
                 for (kind, symbol) in ((RealPart, "u"), (ImaginaryPart, "v"))
                     u = declare_variable(symbol * string(uv_idx), time)
-                    name = QuestBase.kind_label(kind) * "_{" * var_name(i) * "," * string(ω) * "}"
+                    name =
+                        QuestBase.kind_label(kind) *
+                        "_{" *
+                        var_name(i) *
+                        "," *
+                        string(ω) *
+                        "}"
                     push!(vars, HarmonicVariable(u, name, kind, Num(ω), i))
                 end
                 uv_idx += 1
@@ -74,12 +80,15 @@ The terms of the harmonic ansatz of each variable of `diff_eom` in the harmonic 
 `a = aᵣ + i aᵢ = (u + i v) e^{-iωt}` has the parts `aᵣ = u cos(ωt) + v sin(ωt)` and
 `aᵢ = v cos(ωt) - u sin(ωt)`.
 """
-function ansatz_contributions(diff_eom::DifferentialEquation, vars::Vector{HarmonicVariable})
+function ansatz_contributions(
+    diff_eom::DifferentialEquation, vars::Vector{HarmonicVariable}
+)
     contributions = OrderedDict{Num,Vector{Tuple{Int,HarmonicVariable}}}(
         x => Tuple{Int,HarmonicVariable}[] for x in get_variables(diff_eom)
     )
     carrier(hv, kind) = isequal(hv.ω, 0) ? ZeroHarmonic : kind
-    as(hv, kind) = HarmonicVariable(hv.symbol, hv.name, carrier(hv, kind), hv.ω, hv.natural_variable)
+    as(hv, kind) =
+        HarmonicVariable(hv.symbol, hv.name, carrier(hv, kind), hv.ω, hv.natural_variable)
     for (i, hv) in enumerate(vars)
         hv.kind == ImaginaryPart && continue
         if hv.kind == RealPart
@@ -183,7 +192,8 @@ function slow_flow_ansatz(
         nvar, order = derivative_of(node, natural_variables, fast_time)
         order < 0 && continue
         rules[Num(node)] = sum(contributions[nvar]; init=Num(0)) do (sign, hvar)
-            return sign * harmonic_derivative(hvar, order, pieces; fast_time, slow_time, degree)
+            return sign *
+                   harmonic_derivative(hvar, order, pieces; fast_time, slow_time, degree)
         end
     end
     return HarmonicEquation(substitute_all(eqs, rules), vars, parameters, diff_eom)
@@ -320,7 +330,8 @@ function fourier_transform!(eom::HarmonicEquation, time::Num)
         R_terms = QuestBase.fourier_terms(R, time, specs)
         I_terms = QuestBase.fourier_terms(I, time, specs)
         # the projections onto `cos(ωt)` and `sin(ωt)` are twice the averages
-        combine(a, b, sign) = Symbolics.expand((a.lhs - a.rhs + sign * (b.lhs - b.rhs)) / 2) ~ 0
+        combine(a, b, sign) =
+            Symbolics.expand((a.lhs - a.rhs + sign * (b.lhs - b.rhs)) / 2) ~ 0
         avg_eqs[i], avg_eqs[i + 1] = if isequal(ω, 0)
             only(R_terms), only(I_terms)
         else
@@ -481,7 +492,9 @@ the natural variable, the harmonic, its `HarmonicKind` and the force.
 function add_probe_forces(diff_eom::DifferentialEquation, time::Num)
     probed = copy(diff_eom)
     forces = Tuple{Num,Num,HarmonicKind,Num}[]
-    parts = reduce(vcat, [collect(p) for p in values(diff_eom.complex_variables)]; init=Num[])
+    parts = reduce(
+        vcat, [collect(p) for p in values(diff_eom.complex_variables)]; init=Num[]
+    )
     # a complex variable is forced as `ȧ = … + ξ e^{-iωt}` with `ξ = fᵣ + i fᵢ`, whose real and
     # imaginary parts force the equations of `aᵣ` and `aᵢ`
     for (a, (re, im)) in diff_eom.complex_variables

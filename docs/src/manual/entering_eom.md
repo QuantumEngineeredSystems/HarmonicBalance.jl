@@ -41,3 +41,26 @@ Only the harmonics passed to `add_harmonic!` are kept, everything else the nonli
 - $x^2$, $x^4$, $x^{10}$ and every other even power generate only $0, 2\omega, 4\omega, \dots$ and contribute *nothing*. The harmonic equations are then those of the linear oscillator, which is correct for this ansatz rather than a sign that the term was ignored by mistake.
 
 To capture an even nonlinearity, add the harmonics it produces, e.g. `add_harmonic!(diff_eq, x, 2ω)` next to `add_harmonic!(diff_eq, x, ω)`. Adding harmonics enlarges the system (two equations per harmonic per variable), so add them one at a time and stop once the quantity you care about no longer changes.
+
+## First-order and complex equations
+
+Each variable keeps the order of its own equation, so first- and second-order equations mix freely. A complex variable is declared with `@variables a(t)::Complex`; its equation is complex, and `DifferentialEquation` holds it by the real and imaginary parts $a_r$ and $a_i$ of the variable and of the equation. Its harmonic ansatz is
+
+```math
+a(t) = \sum_{\omega} (u + i v)\, e^{-i \omega t},
+```
+
+and the steady states, `to_lab_frame`, the linear response and the limit cycles of `a` take the complex variable itself. An optomechanical cavity with a mechanical mode $x$ reads
+
+```julia
+@variables t ω0 κ F ω g Ωm γ x(t)
+@variables a(t)::Complex
+eqs = [
+    d(a, t) ~ -im * (ω0 - g * x) * a - κ / 2 * a - im * F * exp(-im * ω * t),
+    d(x, t, 2) + γ * d(x, t) + Ωm^2 * x ~ g * conj(a) * a,
+]
+diff_eq = DifferentialEquation(eqs, [a, x])
+add_harmonic!(diff_eq, a, ω)
+```
+
+A variable without harmonics is not rotated: harmonic balance takes its zero harmonic, here the static displacement of the mirror, and Krylov-Bogoliubov averages a first-order variable as it is. A real first-order variable has no rotating frame, since $u \cos(\omega t) + v \sin(\omega t)$ would be two variables for one equation, so `get_krylov_equations` refuses a harmonic on it.
