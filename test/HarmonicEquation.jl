@@ -167,3 +167,29 @@ end
         @test isequal(closed.parameters, generic.parameters)
     end
 end
+
+@testset "forcing" begin
+    # how a force f on the right-hand side of the natural equation enters the harmonic
+    # equations, as -∂(lhs - rhs)/∂f along cos(ωt), sin(ωt) and 1
+    @variables m, ω0, γ, ω, t, x(t)
+    diff_eq = DifferentialEquation(m * d(x, t, 2) + ω0^2 * x + γ * d(x, t) ~ 0, x)
+    add_harmonic!(diff_eq, x, ω)
+    add_harmonic!(diff_eq, x, 0)
+    # projections of the natural equation: the identity
+    for degree in (2, 3)
+        eom = get_harmonic_equations(diff_eq; degree)
+        @test isequal(eom.forcing, Symbolics.Num[1 0 0; 0 1 0; 0 0 1])
+        @test length(eom.parameters) == 4 # no force among the parameters
+        @test HarmonicBalance.QuestBase.source(eom) === diff_eq # without the forces
+    end
+    # Krylov-Bogoliubov equations u̇ = …, v̇ = … at first order: the force over 2mω, rotated
+    @variables y(t)
+    kb_eq = DifferentialEquation(m * d(y, t, 2) + ω0^2 * y + γ * d(y, t) ~ 0, y)
+    add_harmonic!(kb_eq, y, ω)
+    eom = get_krylov_equations(kb_eq; order=1)
+    @test isequal(
+        Symbolics.simplify.(eom.forcing - [0 1 / (2m * ω); -1 / (2m * ω) 0]),
+        Symbolics.Num[0 0; 0 0],
+    )
+    @test length(eom.parameters) == 4
+end
