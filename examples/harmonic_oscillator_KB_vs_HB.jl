@@ -71,15 +71,17 @@ plot(
 
 plot(
     plot_linear_response(
-        result_krylov1, x, 1; Ω_range=range(0.1, 1.9, 200), title="Krylov 1"
+        result_krylov1, x, 1, LabFrame(); Ω_range=range(0.1, 1.9, 200), title="Krylov 1"
     ),
     plot_linear_response(
-        result_krylov2, x, 1; Ω_range=range(0.1, 1.9, 200), title="Krylov 2"
+        result_krylov2, x, 1, LabFrame(); Ω_range=range(0.1, 1.9, 200), title="Krylov 2"
     ),
     plot_linear_response(
-        result_harmonic, x, 1; Ω_range=range(0.1, 1.9, 200), title="Harmonic"
+        result_harmonic, x, 1, LabFrame(); Ω_range=range(0.1, 1.9, 200), title="Harmonic"
     ),
-    plot_linear_response(result_exact, x, 1; Ω_range=range(0.1, 1.9, 200), title="Exact");
+    plot_linear_response(
+        result_exact, x, 1, LabFrame(); Ω_range=range(0.1, 1.9, 200), title="Exact"
+    );
     layout=(4, 1),
     clims=(0, 400),
     size=(800, 600),

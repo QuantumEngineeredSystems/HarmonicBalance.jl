@@ -94,11 +94,11 @@ function benchmark_kpo!(SUITE)
     result = get_steady_states(problem, method; show_progress)
 
     Ω_range = range(0.95, 1.05, 100)
-    get_noise_spectrum(result, x, 3; Ω_range)
+    get_noise_spectrum(result, x, 3, LabFrame(); Ω_range)
     get_noise_spectrum(result, x, 3, HarmonicFrame(); Ω_range)
 
     SUITE["Linear response"]["Lab frame"]["Noise spectrum"] = @benchmarkable begin
-        get_noise_spectrum($result, $x, 3; Ω_range=$(Ω_range))
+        get_noise_spectrum($result, $x, 3, LabFrame(); Ω_range=$(Ω_range))
     end seconds = 10
 
     SUITE["Linear response"]["Harmonic frame"]["Noise spectrum"] = @benchmarkable begin

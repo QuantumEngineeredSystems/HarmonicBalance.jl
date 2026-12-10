@@ -55,7 +55,7 @@ We find a single pair of complex conjugate eigenvalues linearly changing with th
 As discussed in [background section on linear response](@ref linresp_background), the excitation manifest itself as a lorentenzian peak in a Power Spectral Density (PSD) measurement. The PSD can be plotted using [`plot_linear_response`](@ref linresp_man):
 
 ```@example linresp
-plot_linear_response(result, x, 1, Ω_range=range(0.95, 1.05, 300), transform=log)
+plot_linear_response(result, x, 1, LabFrame(), Ω_range=range(0.95, 1.05, 300), transform=log)
 ```
 
 The response has a peak at $\omega_0$, irrespective of the driving frequency $\omega$. Indeed, the eigenvalues shown before where plotted in the rotating frame at the frequency of the drive $\omega$. Hence, the imaginary part of eigenvalues shows the frequency (energy) needed to excite the system at it natural frequency (The frequency its want to be excited at.)
@@ -65,7 +65,7 @@ Note the slight "bending" of the noise peak with $\omega$. The slow flow drops t
 ```@example linresp
 harmonic_eq_d3 = get_harmonic_equations(diff_eq; degree=3)
 result_d3 = get_steady_states(harmonic_eq_d3, varied, fixed)
-plot_linear_response(result_d3, x, 1, Ω_range=range(0.95, 1.05, 300), transform=log)
+plot_linear_response(result_d3, x, 1, LabFrame(), Ω_range=range(0.95, 1.05, 300), transform=log)
 ```
 
 For a single harmonic close to resonance, as here, both give the same stability; with several harmonics they need not (see the [background](@ref linresp_background)).
@@ -101,8 +101,8 @@ The same can be seen in the PSD:
 
 ```@example linresp
 plot(
-  plot_linear_response(result, x, 1, Ω_range=range(0.95,1.1,300), transform=log),
-  plot_linear_response(result, x, 2, Ω_range=range(0.9,1.1,300), transform=log),
+  plot_linear_response(result, x, 1, LabFrame(), Ω_range=range(0.95,1.1,300), transform=log),
+  plot_linear_response(result, x, 2, LabFrame(), Ω_range=range(0.9,1.1,300), transform=log),
     size=(600, 250), margin=3mm
 )
 ```
@@ -138,7 +138,7 @@ result = get_steady_states(harmonic_eq, swept, fixed)
 
 plot(
   plot(result, "sqrt(u1^2 + v1^2)", xscale=:log),
-  plot_linear_response(result, x, 1, Ω_range=range(0.9,1.1,300), transform=log, xscale=:log),
+  plot_linear_response(result, x, 1, LabFrame(), Ω_range=range(0.9,1.1,300), transform=log, xscale=:log),
   size=(600, 250), margin=3mm
 )
 ```
