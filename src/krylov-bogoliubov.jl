@@ -139,9 +139,10 @@ end
 $(TYPEDSIGNATURES)
 
 `eom` lowered to first order and put in the frame of each harmonic, the system
-`du/dt = f(u, t)` that Krylov-Bogoliubov averages: `x = u cos(ωt) - v sin(ωt)` for a real
-second-order variable, `a = (u + i v) e^{-iωt}` for a complex one, and a variable without
-harmonics as it is, with its derivatives below its order.
+``\\dot u = f(u, t)`` that Krylov-Bogoliubov averages:
+``x = u \\cos\\omega t - v \\sin\\omega t`` for a real second-order variable,
+``a = (u + i v) e^{-i\\omega t}`` for a complex one, and a variable without harmonics as it
+is, with its derivatives below its order.
 """
 function van_der_Pol(eom::QuestBase.DifferentialEquation, t::Num)
     orders = QuestBase.derivative_orders(eom)
@@ -209,9 +210,10 @@ end
 """
 $(TYPEDSIGNATURES)
 
-The terms `(A + iB) e^{-iνt}` of a complex variable `a = z e^{-iωt}` whose amplitude
-`z = zᵣ + i zᵢ` has the real Fourier series `real` and `imaginary`: a harmonic
-`c cos(νt) + s sin(νt)` of `z` gives `(c + is)/2` at `ω + ν` and `(c - is)/2` at `ω - ν`.
+The terms ``(A + iB) e^{-i\\nu t}`` of a complex variable ``a = z e^{-i\\omega t}`` whose
+amplitude ``z = z_r + i z_i`` has the real Fourier series `real` and `imaginary`: a harmonic
+``c \\cos\\nu t + s \\sin\\nu t`` of ``z`` gives ``(c + is)/2`` at ``\\omega + \\nu`` and
+``(c - is)/2`` at ``\\omega - \\nu``.
 """
 function complex_amplitude(
     real::Vector{FourierComponent}, imaginary::Vector{FourierComponent}, ω::Num

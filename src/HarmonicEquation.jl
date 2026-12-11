@@ -53,8 +53,8 @@ function harmonic_variables(diff_eom::DifferentialEquation, time::Num)
 end
 
 """
-The real and imaginary parts `u` and `v` of the amplitude `(u + i v) e^{-iωt}` of the complex
-variable `a`, as harmonic variables numbered `index`.
+The real and imaginary parts ``u`` and ``v`` of the amplitude ``(u + i v) e^{-i\\omega t}``
+of the complex variable `a`, as harmonic variables numbered `index`.
 """
 function complex_amplitude_variables(a::Num, ω::Num, time::Num, index::Int)
     return map(((RealPart, "u"), (ImaginaryPart, "v"))) do (kind, symbol)
@@ -76,9 +76,10 @@ end
 
 """
 The terms of the harmonic ansatz of each variable of `diff_eom`, as a sign and a harmonic
-variable of `vars` whose carrier `cos(ωt)`, `sin(ωt)` or `1` it multiplies. The parts of a
-complex variable `(u + i v) e^{-iωt}` are `aᵣ = u cos(ωt) + v sin(ωt)` and
-`aᵢ = v cos(ωt) - u sin(ωt)`.
+variable of `vars` whose carrier ``\\cos\\omega t``, ``\\sin\\omega t`` or ``1`` it
+multiplies. The parts of a complex variable ``(u + i v) e^{-i\\omega t}`` are
+``a_r = u \\cos\\omega t + v \\sin\\omega t`` and
+``a_i = v \\cos\\omega t - u \\sin\\omega t``.
 """
 function ansatz_contributions(
     diff_eom::DifferentialEquation, vars::Vector{HarmonicVariable}
@@ -156,13 +157,15 @@ variables.
 
 Rather than substituting the ansatz into the equations, expanding every derivative there
 and then rewriting the result, each derivative of a natural variable is written down in
-closed form and substituted once. For a harmonic `u(t) f(ωt)`, Leibniz' rule gives
+closed form and substituted once. For a harmonic ``u(t) f(\\omega t)``, Leibniz' rule gives
 
-    dᵏ/dtᵏ [u f(ωt)] = Σⱼ binomial(k, j) u⁽ʲ⁾ ωᵏ⁻ʲ f⁽ᵏ⁻ʲ⁾(ωt),
+```math
+\\frac{d^k}{dt^k} \\left[u f(\\omega t)\\right] = \\sum_j \\binom{k}{j} u^{(j)} \\omega^{k-j} f^{(k-j)}(\\omega t) \\,,
+```
 
-and the slow flow turns `u⁽ʲ⁾` into the `j`-th derivative of `u(T)` in the slow time for
-`j < degree` and drops it for `j ≥ degree`. A variable without harmonics keeps all its
-derivatives.
+and the slow flow turns ``u^{(j)}`` into the ``j``-th derivative of ``u(T)`` in the slow
+time for `j < degree` and drops it for `j ≥ degree`. A variable without harmonics keeps all
+its derivatives.
 """
 function slow_flow_ansatz(
     diff_eom::DifferentialEquation; fast_time::Num, slow_time::Num, degree::Int=2
@@ -520,9 +523,9 @@ _set_zero_rhs(eqs::Vector{Equation}) = [_set_zero_rhs(eq) for eq in eqs]
 $(TYPEDSIGNATURES)
 
 `diff_eom` with a symbolic force added to the right-hand side of the equation of each
-natural variable along each term of its harmonic ansatz in `time`, `f cos(ωt) + g sin(ωt)`
-for a harmonic `ω` and `f` for a zero harmonic. Also returns the forces, keyed by natural
-variable, harmonic and `HarmonicKind`.
+natural variable along each term of its harmonic ansatz in `time`,
+``f \\cos\\omega t + g \\sin\\omega t`` for a harmonic ``\\omega`` and ``f`` for a zero
+harmonic. Also returns the forces, keyed by natural variable, harmonic and `HarmonicKind`.
 """
 function add_probe_forces(diff_eom::DifferentialEquation, time::Num)
     probed = copy(diff_eom)
@@ -557,10 +560,10 @@ end
 $(TYPEDSIGNATURES)
 
 Set the `forcing` of `eom`, derived with the `forces` of [`add_probe_forces`](@ref), as the
-response `-∂(lhs - rhs)/∂f` of its equations to the force along the ansatz term of each
-harmonic variable, and the `ansatz_forcing` of the ansatz alike. Then remove the forces from
-the equations, the ansatz and the parameters, and set
-`source` as the system `eom` was derived from.
+response ``-\\partial(\\mathrm{lhs} - \\mathrm{rhs})/\\partial f`` of its equations to the
+force along the ansatz term of each harmonic variable, and the `ansatz_forcing` of the
+ansatz alike. Then remove the forces from the equations, the ansatz and the parameters, and
+set `source` as the system `eom` was derived from.
 """
 function remove_probe_forces!(eom::HarmonicEquation, forces, source::DifferentialEquation)
     unforced = Dict(f => 0 for f in values(forces))
