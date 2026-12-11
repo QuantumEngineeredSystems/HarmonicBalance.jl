@@ -118,8 +118,8 @@ function slow_flow!(eom::HarmonicEquation; fast_time::Num, slow_time::Num, degre
 
     # a variable that is not rotated is its own slow variable, and keeps every derivative
     highest = maximum(values(QuestBase.derivative_orders(eom)); init=degree)
-    kept(hvar) =
-        is_rotated(QuestBase.source(eom), hvar.natural_variable) ? degree : highest + 1
+    rotated(x) = any(h -> isequal(h.natural_variable, x) && !isequal(h.ω, 0), eom.variables)
+    kept(hvar) = rotated(hvar.natural_variable) ? degree : highest + 1
 
     # fast_time => slow_time for the kept derivatives
     vars = Num[hvar.symbol for hvar in eom.variables]
