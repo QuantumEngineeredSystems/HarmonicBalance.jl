@@ -112,19 +112,27 @@ end
 function slow_flow!(eom::HarmonicEquation; fast_time::Num, slow_time::Num, degree=2)
     eom.equations = expand_derivatives.(eom.equations) # expand all the derivatives
 
-    # fast_time => slow_time for derivatives up to degree-1
-    vars = get_variables(eom)
+    # a variable that is not rotated is its own slow variable, and keeps every derivative
+    highest = maximum(values(QuestBase.derivative_orders(eom)); init=degree)
+    kept(hvar) =
+        is_rotated(QuestBase.source(eom), hvar.natural_variable) ? degree : highest + 1
+
+    # fast_time => slow_time for the kept derivatives
+    vars = Num[hvar.symbol for hvar in eom.variables]
     new_vars = Num[substitute_all(var, fast_time => slow_time) for var in vars]
     replace0 = map(Pair, vars, new_vars) # zeroth degree derivative is separate since Differential^0 does not work
     replace_degrees = [
-        map(Pair, d(vars, fast_time, deg), d(new_vars, slow_time, deg)) for
-        deg in 1:(degree - 1)
+        d(var, fast_time, deg) => d(new_var, slow_time, deg) for
+        (hvar, var, new_var) in zip(eom.variables, vars, new_vars) for
+        deg in 1:(kept(hvar) - 1)
     ]
-    replace = flatten([replace0, replace_degrees...])
+    replace = flatten([replace0, replace_degrees])
 
-    # derivatives from degree on are removed
-    highest = maximum(values(QuestBase.derivative_orders(eom)); init=degree)
-    drop = [d(var, fast_time, k) => 0 for var in get_variables(eom) for k in degree:highest]
+    # the other derivatives are removed
+    drop = [
+        d(var, fast_time, k) => 0 for (hvar, var) in zip(eom.variables, vars) for
+        k in kept(hvar):highest
+    ]
 
     eom.equations = substitute_all(substitute_all(eom.equations, drop), replace)
     eom.variables = substitute_all(eom.variables, replace)
@@ -139,7 +147,8 @@ end
     slow_flow(eom::HarmonicEquation; fast_time::Num, slow_time::Num, degree=2)
 
 Removes all derivatives w.r.t `fast_time` (and their products) in `eom` of power `degree`.
-In the remaining derivatives, `fast_time` is replaced by `slow_time`.
+In the remaining derivatives, `fast_time` is replaced by `slow_time`. A variable without
+harmonics keeps all its derivatives.
 """
 function slow_flow(
     eom::HarmonicEquation; fast_time::Num, slow_time::Num, degree=2
@@ -153,8 +162,7 @@ end
 $(TYPEDSIGNATURES)
 
 The harmonic ansatz of `diff_eom` followed by the slow flow, equal to
-`slow_flow(harmonic_ansatz(diff_eom, fast_time); fast_time, slow_time, degree)` for rotated
-variables.
+`slow_flow(harmonic_ansatz(diff_eom, fast_time); fast_time, slow_time, degree)`.
 
 Rather than substituting the ansatz into the equations, expanding every derivative there
 and then rewriting the result, each derivative of a natural variable is written down in
