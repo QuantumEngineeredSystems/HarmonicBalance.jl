@@ -579,7 +579,9 @@ function lie_transform_average(
     reflected::Vector{Bool}=fill(false, length(variables)),
 )
     return first(
-        lie_transform(field, variables, t, order, reflected, FourierComponent[], Int[])
+        lie_transform(
+            field, variables, t, order, reflected, FourierComponent[], Int[], Int[]
+        ),
     )
 end
 
