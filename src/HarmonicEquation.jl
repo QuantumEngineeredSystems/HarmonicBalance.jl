@@ -124,11 +124,7 @@ function slow_flow!(eom::HarmonicEquation; fast_time::Num, slow_time::Num, degre
     replace = flatten([replace0, replace_degrees...])
 
     # derivatives from degree on are removed
-    highest = maximum(eom.equations; init=degree) do eq
-        return maximum(
-            QuestBase.count_derivatives, Symbolics.get_variables(eq.lhs - eq.rhs); init=0
-        )
-    end
+    highest = maximum(values(QuestBase.derivative_orders(eom)); init=degree)
     drop = [d(var, fast_time, k) => 0 for var in get_variables(eom) for k in degree:highest]
 
     eom.equations = substitute_all(substitute_all(eom.equations, drop), replace)
