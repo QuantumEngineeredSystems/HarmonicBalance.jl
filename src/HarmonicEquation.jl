@@ -395,8 +395,8 @@ the equations are linear in the time-derivatives.
 `degree` is the order of the first `slow_time` derivative that is dropped. The default
 `degree=2` gives the first-order slow flow; `degree=3` keeps the second derivatives so that
 stability and linear response use the Floquet exponents of the quadratic eigenvalue problem
-(recommended for multi-harmonic ansätze). The steady states do not depend on `degree`, while
-time evolution requires `degree=2`.
+(recommended for multi-harmonic ansätze). The steady states do not depend on `degree`; time
+evolution takes the kept derivatives as states of their own.
 
 `explicit_jacobian` fills in the symbolic Jacobian of the rearranged system, see
 [`add_jacobian!`](@ref). It defaults to `false`: stability analysis evaluates the Jacobian
