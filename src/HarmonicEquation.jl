@@ -70,6 +70,10 @@ function slow_flow!(eom::HarmonicEquation; fast_time::Num, slow_time::Num, degre
 
     eom.equations = substitute_all(substitute_all(eom.equations, drop), replace)
     eom.variables = substitute_all(eom.variables, replace)
+    eom.ansatz = Dict(
+        x => FourierComponent[substitute_all(c, replace0) for c in series] for
+        (x, series) in eom.ansatz
+    )
     return nothing
 end
 
@@ -356,13 +360,16 @@ function get_harmonic_equations(
     for pair in diff_eom.harmonics
         isempty(pair[2]) && error("No harmonics specified for the variable $(pair[1])!")
     end
+    # a force on each natural equation follows the derivation, to give its `forcing`
+    probed, forces = add_probe_forces(diff_eom, fast_time)
     # substitute the harmonics into the differential equation and drop derivatives of
     # order `degree`, the slow flow
-    eom = slow_flow_ansatz(diff_eom; fast_time, slow_time, degree)
+    eom = slow_flow_ansatz(probed; fast_time, slow_time, degree)
     # perform averaging over the frequencies originally specified in dEOM
     fourier_transform!(eom, fast_time)
     # drop higher powers of the first-order derivatives
     eom = drop_powers(eom, d(get_variables(eom), slow_time), 2)
+    remove_probe_forces!(eom, forces, diff_eom)
 
     explicit_jacobian == true ? add_jacobian!(eom) : nothing
     return eom
@@ -400,3 +407,72 @@ end
 "Rearrange `eq` to have zero on the right-hand-side."
 _set_zero_rhs(eq::Equation) = eq.lhs - eq.rhs ~ 0
 _set_zero_rhs(eqs::Vector{Equation}) = [_set_zero_rhs(eq) for eq in eqs]
+
+"""
+$(TYPEDSIGNATURES)
+
+`diff_eom` with a symbolic force added to the right-hand side of the equation of each natural
+variable along each term of its harmonic ansatz in `time`, `f cos(ωt) + g sin(ωt)` for a
+harmonic `ω` and `f` for a zero harmonic. Also returns the force on each term, as tuples of
+the natural variable, the harmonic, its `HarmonicKind` and the force.
+"""
+function add_probe_forces(diff_eom::DifferentialEquation, time::Num)
+    probed = copy(diff_eom)
+    forces = Tuple{Num,Num,HarmonicKind,Num}[]
+    for (x, ωs) in diff_eom.harmonics
+        drive = Num(0)
+        for ω in ωs
+            terms = if isequal(ω, 0)
+                ((ZeroHarmonic, Num(1)),)
+            else
+                ((CosineQuadrature, cos(ω * time)), (SineQuadrature, sin(ω * time)))
+            end
+            for (kind, term) in terms
+                f = Symbolics.variable(gensym(:force))
+                push!(forces, (x, ω, kind, f))
+                drive += f * term
+            end
+        end
+        eq = probed.equations[x]
+        probed.equations[x] = eq.lhs ~ eq.rhs + drive
+    end
+    return probed, forces
+end
+
+"""
+$(TYPEDSIGNATURES)
+
+Set the `forcing` of `eom`, derived with the `forces` of [`add_probe_forces`](@ref), as the
+response `-∂(lhs - rhs)/∂f` of its equations to the force along the ansatz term of each
+harmonic variable, and the `ansatz_forcing` of the ansatz alike. Then remove the forces from
+the equations, the ansatz and the parameters, and set
+`source` as the system `eom` was derived from.
+"""
+function remove_probe_forces!(eom::HarmonicEquation, forces, source::DifferentialEquation)
+    columns = map(eom.variables) do hv
+        i = findfirst(forces) do (x, ω, kind, _)
+            return isequal(x, hv.natural_variable) && isequal(ω, hv.ω) && kind == hv.kind
+        end
+        return last(forces[i])
+    end
+    unforced = Dict(last(f) => 0 for f in forces)
+    eom.forcing = [
+        -substitute_all(expand_derivatives(Differential(f)(eq.lhs - eq.rhs)), unforced) for
+        eq in eom.equations, f in columns
+    ]
+    eom.equations = substitute_all(eom.equations, unforced)
+    response(y, f) = substitute_all(expand_derivatives(Differential(f)(y)), unforced)
+    eom.ansatz_forcing = Dict(
+        x => FourierComponent[
+            FourierComponent(c.frequency, response(c.cosine, f), response(c.sine, f))
+            for c in series, f in columns
+        ] for (x, series) in eom.ansatz
+    )
+    eom.ansatz = Dict(
+        x => FourierComponent[substitute_all(c, unforced) for c in series] for
+        (x, series) in eom.ansatz
+    )
+    filter!(p -> !any(f -> isequal(last(f), p), forces), eom.parameters)
+    eom.source_equations = source
+    return eom
+end

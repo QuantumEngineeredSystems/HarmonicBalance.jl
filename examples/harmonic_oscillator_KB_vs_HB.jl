@@ -26,7 +26,10 @@ fixed = (ω0 => 1.0, γ => 0.05, F => 0.1) # fixed parameters
 show_progress = false # show progress bar
 result_krylov1 = get_steady_states(krylov_eq1, varied, fixed; show_progress)
 result_krylov2 = get_steady_states(krylov_eq2, varied, fixed; show_progress)
-result_harmonic = get_steady_states(harmonic_eq, varied, fixed; show_progress);
+result_harmonic = get_steady_states(harmonic_eq, varied, fixed; show_progress)
+# keeping the second slow-time derivatives gives the exact response of the linear oscillator
+harmonic_eq3 = get_harmonic_equations(diff_eq; degree=3)
+result_exact = get_steady_states(harmonic_eq3, varied, fixed; show_progress);
 
 #
 
@@ -68,18 +71,18 @@ plot(
 
 plot(
     plot_linear_response(
-        result_krylov1, x, 1; Ω_range=range(0.1, 1.9, 200), title="Krylov 1"
+        result_krylov1, x, 1, LabFrame(); Ω_range=range(0.1, 1.9, 200), title="Krylov 1"
     ),
     plot_linear_response(
-        result_krylov2, x, 1; Ω_range=range(0.1, 1.9, 200), title="Krylov 2"
+        result_krylov2, x, 1, LabFrame(); Ω_range=range(0.1, 1.9, 200), title="Krylov 2"
     ),
     plot_linear_response(
-        result_harmonic, x, 1; Ω_range=range(0.1, 1.9, 200), title="Harmonic"
+        result_harmonic, x, 1, LabFrame(); Ω_range=range(0.1, 1.9, 200), title="Harmonic"
     ),
     plot_linear_response(
-        result_harmonic, x, 1; Ω_range=range(0.1, 1.9, 200), title="Exact", order=2
+        result_exact, x, 1, LabFrame(); Ω_range=range(0.1, 1.9, 200), title="Exact"
     );
     layout=(4, 1),
-    clims=(0, 250),
+    clims=(0, 400),
     size=(800, 600),
 )

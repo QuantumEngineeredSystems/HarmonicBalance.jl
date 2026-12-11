@@ -1,12 +1,12 @@
 # [Linear response](@id linresp_man)
 
-This module currently has two goals. One is calculating the stability spectrum of a steady state, used to obtain stability and an inexpensive approximation of the linear response. The other is calculating the full response matrix as a function of frequency, which is more accurate but more expensive.
+This module calculates the stability spectrum of a steady state, and from it the linear response of the steady state to a weak probe or to white noise.
 
 The methodology used is explained in [Jan Kosata phd thesis](https://www.doi.org/10.3929/ethz-b-000589190).
 
 ## Stability
 
-Stability is decided by the eigenvalues of [`stability_spectrum`](@ref HarmonicSteadyState.stability_spectrum): the slow-flow Jacobian by default, or the Floquet exponents of the quadratic eigenvalue problem when the harmonic equations keep the second slow-time derivatives (`degree=3`, recommended for multi-harmonic ansätze; see the [background](@ref linresp_background)). The eigenvalues, Lorentzian spectra, and susceptibility below all use the same spectrum.
+Stability is decided by the eigenvalues of [`stability_spectrum`](@ref HarmonicSteadyState.stability_spectrum): the slow-flow Jacobian by default, or the Floquet exponents of the quadratic eigenvalue problem when the harmonic equations keep the second slow-time derivatives (`degree=3`, recommended for multi-harmonic ansätze; see the [background](@ref linresp_background)). The eigenvalues and the linear response below all use the same spectrum.
 
 ```@docs; canonical=false
 HarmonicSteadyState.stability_spectrum
@@ -22,51 +22,36 @@ HarmonicBalance.get_Jacobian
 
 ## Linear response
 
-The response to white noise can be shown with `plot_linear_response`. Depending on the `order` argument, different methods are used.
+The response follows from the harmonic equations linearised around the steady state, $J_2 \delta\ddot{\mathbf{u}} + J_1 \delta\dot{\mathbf{u}} + J_0 \delta\mathbf{u} = \mathbf{f}$, with the same derivatives that decide stability. A force at frequency $\Omega$ on the natural equation of a variable is projected onto each of its harmonics. The slow flow drops $J_2$, so its response is inaccurate far from the harmonics of the ansatz; harmonic equations with `degree=3` keep it and give the exact response of a linear system at any probe frequency.
 
-### First order
-
-The simplest way to extract the linear response of a steady state is to evaluate the eigenvalues of its stability spectrum. Each eigenvalue $\lambda$ describes a Lorentzian peak in the response; $\text{Im}[\lambda]$ gives its center and $\text{Re}[\lambda]$ its width. Transforming the harmonic variables into the non-rotating frame (that is, inverting the harmonic ansatz) then gives the response as it would be observed in an experiment.
-
-The advantage of this method is that for a given parameter set, only one matrix diagonalization is needed to fully describe the response spectrum. With the slow flow, however, the method is inaccurate for response frequencies far from the frequencies used in the harmonic ansatz, since it relies on the response oscillating slowly in the rotating frame. Harmonic equations with `degree=3` place the peaks at the Floquet exponents instead.
-
-Behind the scenes, the spectra are stored using the dedicated structs `Lorentzian` and `JacobianSpectrum`.
+[`get_susceptibility`](@ref) gives the complex response $\chi(\Omega)$ of a variable to a force on its own equation, for instance to compute a transmission $S_{21}$. [`get_noise_spectrum`](@ref) gives its power spectral density under white noise, which includes the noise the steady state converts to $\Omega$ from the mirror frequency and from the other harmonics of the variable. Both return an array of size `(length(Ω_range), size(result)...)`, with `NaN` where the steady state is not in the requested class.
 
 ```@docs; canonical=false
-HarmonicSteadyState.LinearResponse.get_jacobian_response
-HarmonicSteadyState.LinearResponse.JacobianSpectrum
-HarmonicSteadyState.LinearResponse.Lorentzian
+get_susceptibility
+get_noise_spectrum
 ```
 
-### Higher orders
+## Frames
 
-Setting `order > 1` increases the accuracy of the response spectra. However, unlike for the Jacobian, here we must perform a matrix inversion for each response frequency.  
-
-```@autodocs; canonical=false
-Modules = [Base.get_extension(HarmonicSteadyState, :HarmonicBalanceExt)]
-Private = false
-Order = [:function]
-```
+The variable is a natural variable such as `x`, with all its harmonics, or one of them, selected as [`Harmonic`](@ref)`(x, 3ω)`. The frame of the probe frequency is a type and is always given. In the [`LabFrame`](@ref), which is what an experiment observes, a probe at $\Omega$ is detuned by $\Omega - \omega_k$ from the harmonic $\omega_k$ of the variable closest to it, which carries the response there. The harmonics are not added up: the equations of each harmonic carry the whole response of a linear system, so a sum would count it more than once. In the [`HarmonicFrame`](@ref), $\Omega$ is the detuning from a single harmonic, the frame the harmonic equations are written in.
 
 ```@docs; canonical=false
-HarmonicSteadyState.LinearResponse.ResponseMatrix
-HarmonicSteadyState.LinearResponse.get_response
+HarmonicSteadyState.LinearResponse.ResponseFrame
+LabFrame
+HarmonicFrame
+Harmonic
 ```
 
-## Rotating frame
+## Eigenvalues
 
 ```@docs; canonical=false
 eigenvalues
 eigenvectors
-HarmonicSteadyState.LinearResponse.get_rotframe_jacobian_response
-get_susceptibility
-get_forward_transmission_response
 ```
 
 ## Plotting
 
 ```@docs; canonical=false
 plot_linear_response
-plot_rotframe_jacobian_response
 plot_eigenvalues
 ```

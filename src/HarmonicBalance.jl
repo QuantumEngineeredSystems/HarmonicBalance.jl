@@ -14,6 +14,7 @@ using QuestBase:
     CosineQuadrature,
     SineQuadrature,
     ZeroHarmonic,
+    HarmonicKind,
     get_independent_variables,
     get_equations,
     add_harmonic!,

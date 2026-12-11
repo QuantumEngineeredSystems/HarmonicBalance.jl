@@ -94,17 +94,15 @@ function benchmark_kpo!(SUITE)
     result = get_steady_states(problem, method; show_progress)
 
     Ω_range = range(0.95, 1.05, 100)
-    get_jacobian_response(result, x, Ω_range, 3; show_progress=false)
-    get_rotframe_jacobian_response(result, Ω_range, 3; show_progress=false, damping_mod=1.0)
+    get_noise_spectrum(result, x, 3, LabFrame(); Ω_range)
+    get_noise_spectrum(result, x, 3, HarmonicFrame(); Ω_range)
 
-    SUITE["Linear response"]["Lab frame"]["Jacobian Response"] = @benchmarkable begin
-        get_jacobian_response($result, $x, $(Ω_range), 3; show_progress=false)
+    SUITE["Linear response"]["Lab frame"]["Noise spectrum"] = @benchmarkable begin
+        get_noise_spectrum($result, $x, 3, LabFrame(); Ω_range=$(Ω_range))
     end seconds = 10
 
-    SUITE["Linear response"]["Rotating frame"]["Jacobian Response"] = @benchmarkable begin
-        get_rotframe_jacobian_response(
-            $result, $(Ω_range), 3; show_progress=false, damping_mod=1.0
-        )
+    SUITE["Linear response"]["Harmonic frame"]["Noise spectrum"] = @benchmarkable begin
+        get_noise_spectrum($result, $x, 3, HarmonicFrame(); Ω_range=$(Ω_range))
     end seconds = 10
 
     return nothing

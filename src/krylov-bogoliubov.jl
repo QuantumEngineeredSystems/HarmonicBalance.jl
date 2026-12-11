@@ -63,7 +63,11 @@ function get_krylov_equations(
 
     dEOM = deepcopy(diff_eom)
     !is_rearranged_standard(dEOM) ? rearrange_standard!(dEOM) : nothing
-    eom = van_der_Pol(dEOM, fast_time)
+    # a force on each natural equation, before dividing by the mass, follows the averaging
+    # to give the `forcing`
+    probed, forces = add_probe_forces(diff_eom, fast_time)
+    !is_rearranged_standard(probed) ? rearrange_standard!(probed) : nothing
+    eom = van_der_Pol(probed, fast_time)
 
     eom = slow_flow(eom; fast_time=fast_time, slow_time=slow_time, degree=2)
 
@@ -71,9 +75,22 @@ function get_krylov_equations(
     field = Num[eq.lhs for eq in eom.equations]
     # the ansatz u cos(ωt) - v sin(ωt) of `van_der_Pol` turns into u cos(ωt) + v sin(ωt)
     reflected = [hvar.kind == SineQuadrature for hvar in eom.variables]
-    averaged = lie_transform_average(field, get_variables(eom), fast_time, order; reflected)
+    naturals = unique(Num[hvar.natural_variable for hvar in eom.variables])
+    natural = [
+        only(findall(isequal(hvar.natural_variable), naturals)) for hvar in eom.variables
+    ]
+    carriers = map(eom.variables) do hvar
+        ω = hvar.ω
+        hvar.kind == SineQuadrature && return FourierComponent(ω, Num(0), Num(-1))
+        return FourierComponent(ω, Num(1), Num(0))
+    end
+    averaged, series = lie_transform(
+        field, get_variables(eom), fast_time, order, reflected, carriers, natural
+    )
     eom.equations = averaged .~ getfield.(eom.equations, :rhs)
-    return eom
+    # the natural variables follow from the averaged ones by the near-identity transformation
+    eom.ansatz = Dict(zip(naturals, series))
+    return remove_probe_forces!(eom, forces, dEOM)
 end
 function proper_krylov_system(diff_eom::QuestBase.DifferentialEquation, order::Int)
     order < 1 && error("The order of the Krylov-Bogoliubov method must be at least 1!")
