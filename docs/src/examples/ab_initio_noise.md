@@ -29,7 +29,7 @@ function outputpsd(sol; fs=1.0)
 end
 ````
 
-We define the parametric oscillator using the HarmonicBalance.jl package and compute effective equations of motion at the frequency $\omega$.
+We define the parametric oscillator using the HarmonicBalance.jl package and compute effective equations of motion at the frequency ``\omega``.
 
 ````@example ab_initio_noise
 @variables ω₀ γ λ F α ω t x(t)
@@ -62,7 +62,7 @@ scatter(ωrange, sidebands2; xlab="ω", legend=false, c=2)
 scatter!(ωrange, sidebands1; xlab="ω", legend=false, c=1)
 ````
 
-Let us now reproduce this sidebands using a noise probe. We use the ModelingToolkit extension to define the stochastic differential equation system from the harmonic equations. The resulting system will have addtivce white noise with a noise strength $\sigma = 0.00005$ for each variable.
+Let us now reproduce this sidebands using a noise probe. We use the ModelingToolkit extension to define the stochastic differential equation system from the harmonic equations. The resulting system will have addtivce white noise with a noise strength ``\sigma = 0.00005`` for each variable.
 
 ````@example ab_initio_noise
 odesystem = ODESystem(harmonic_eq)
@@ -90,12 +90,12 @@ freqω, psd = outputpsd(sol)
 plot(freqω, psd; yscale=:log10, xlabel="Frequency", ylabel="Power")
 ````
 
-We will perform parameter sweep to generate noise spectra across the driving frequency $\omega$. For this we use the `EnsembleProblem` API from the SciML ecosystem.
+We will perform parameter sweep to generate noise spectra across the driving frequency ``\omega``. For this we use the `EnsembleProblem` API from the SciML ecosystem.
 
 ````@example ab_initio_noise
 setter! = setp(sdesystem, ω)
-prob_func(prob, i, repeat) = (prob′=remake(prob); setter!(prob′, ωrange[i]); prob′)
-output_func(sol, i) = (outputpsd(sol), false)
+prob_func(prob, ctx) = (prob′=remake(prob); setter!(prob′, ωrange[ctx.sim_id]); prob′)
+output_func(sol, ctx) = (outputpsd(sol), false)
 prob_ensemble = EnsembleProblem(sdeproblem; prob_func=prob_func, output_func=output_func)
 sol_ensemble = solve(
     prob_ensemble,
@@ -115,7 +115,7 @@ spectrum = log10.(reduce(hcat, getindex.(sol_ensemble.u, 2)))
 heatmap(ωrange, probe, spectrum)
 ````
 
-Remember that we don't do a continuation of the system, but rather initlized the system at each frequency $\omega$ and evolve it for a fixed time $T$. This leads to imperfections in the spectrum. However, if we plot the sidebands computed with HomotopyContinuation.jl on top of the spectrum, we find descent match.
+Remember that we don't do a continuation of the system, but rather initlized the system at each frequency ``\omega`` and evolve it for a fixed time ``T``. This leads to imperfections in the spectrum. However, if we plot the sidebands computed with HomotopyContinuation.jl on top of the spectrum, we find descent match.
 
 ````@example ab_initio_noise
 heatmap(ωrange, probe, spectrum)

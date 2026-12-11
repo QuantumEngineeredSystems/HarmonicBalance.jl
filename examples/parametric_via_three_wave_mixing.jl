@@ -35,7 +35,7 @@ plot(result; y="u1^2+v1^2")
 
 # ## 2nd order Krylov expansion
 
-# The quadratic nonlinearity $\beta$ together with the drive at 2ω gives the effective parametric drive $\lambda_\mathrm{eff}=\frac{2F_1\beta}{3m\omega^2}$. But the cubic nonlinearity $\alpha$ is still needed to get the period doubling bifurcation through $\lambda_\mathrm{eff}$.
+# The quadratic nonlinearity ``\beta`` together with the drive at 2ω gives the effective parametric drive ``\lambda_\mathrm{eff}=\frac{2F_1\beta}{3m\omega^2}``. But the cubic nonlinearity ``\alpha`` is still needed to get the period doubling bifurcation through ``\lambda_\mathrm{eff}``.
 
 @variables β α ω ω0 F γ t x(t)
 diff_eq = DifferentialEquation(

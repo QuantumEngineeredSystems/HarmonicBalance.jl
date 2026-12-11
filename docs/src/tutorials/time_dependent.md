@@ -15,7 +15,7 @@ In the [background](@ref intro_hb), we showed that nonlinear driven systems may 
 \end{equation}
 ```
 
-As long as the chosen harmonics constituting $\mathbf{u}(T)$ capture the system's behaviour, we may numerically evolve the new effective differential equations instead of the full problem. Since the components of $\mathbf{u}(T)$ only vary very slowly (and are constant in a steady state), this is usually _vastly_ more efficient than evolving the full problem.
+As long as the chosen harmonics constituting ``\mathbf{u}(T)`` capture the system's behaviour, we may numerically evolve the new effective differential equations instead of the full problem. Since the components of ``\mathbf{u}(T)`` only vary very slowly (and are constant in a steady state), this is usually _vastly_ more efficient than evolving the full problem.
 
 Here we primarily demonstrate on the parametrically driven oscillator.
 
@@ -39,7 +39,7 @@ We now wish to parse this input into [OrdinaryDiffEq.jl](https://diffeq.sciml.ai
 
 ## Evolving from an initial condition
 
-Given $\mathbf{u}(T_0)$, what is $\mathbf{u}(T)$ at future times?
+Given ``\mathbf{u}(T_0)``, what is ``\mathbf{u}(T)`` at future times?
 
 For constant parameters, a [`HarmonicEquation`](@ref HarmonicBalance.HarmonicEquation) object can be fed into the constructor of [`ODEProblem`](@ref ODEProblem). The syntax is similar to DifferentialEquations.jl :
 
@@ -88,7 +88,7 @@ The object [`AdiabaticSweep`](@ref AdiabaticSweep) specifies a sweep, which is t
 sweep = AdiabaticSweep(ω => (0.9,1.1), (0, 2e4))
 ```
 
-The sweep linearly interpolates between $\omega = 0.9$ at time 0 and $\omega  = 1.1$ at time 2e4. For earlier/later times, $\omega$ is constant.
+The sweep linearly interpolates between ``\omega = 0.9`` at time 0 and ``\omega  = 1.1`` at time 2e4. For earlier/later times, ``\omega`` is constant.
 
 Let us now define a new `ODEProblem` which incorporates `sweep` and again use `solve`:
 
@@ -98,4 +98,4 @@ time_evo = solve(ode_problem, Tsit5(), saveat=100)
 plot(time_evo, "sqrt(u1^2 + v1^2)", harmonic_eq)
 ```
 
-We see the system first evolves from the initial condition towards the low-amplitude steady state. The amplitude increases as the sweep proceeds, with a jump occurring around $\omega = 1.08$ (i.e., time 18000).
+We see the system first evolves from the initial condition towards the low-amplitude steady state. The amplitude increases as the sweep proceeds, with a jump occurring around ``\omega = 1.08`` (i.e., time 18000).

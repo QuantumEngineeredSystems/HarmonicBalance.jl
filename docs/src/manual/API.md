@@ -32,6 +32,8 @@ QuestBase.substitute_all
 get_harmonic_equations
 get_krylov_equations
 add_harmonic!
+QuestBase.natural_variables
+QuestBase.parts
 HarmonicBalance.add_jacobian!
 ```
 

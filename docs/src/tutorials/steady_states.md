@@ -1,6 +1,6 @@
 # [Finding the steady states of a Duffing oscillator](@id Duffing)
 
-Here we show the workflow of HarmonicBalance.jl on a simple example - the driven Duffing oscillator. The equation of motion for the displacement $x(t)$ reads
+Here we show the workflow of HarmonicBalance.jl on a simple example - the driven Duffing oscillator. The equation of motion for the displacement ``x(t)`` reads
 
 ```math
 \begin{equation}

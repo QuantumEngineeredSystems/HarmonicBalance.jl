@@ -66,8 +66,8 @@ function complex_amplitude_variables(a::Num, ω::Num, time::Num, index::Int)
 end
 
 """
-The harmonics of the variable `x` of `diff_eom`, or its zero harmonic if it has none: a
-variable that is not rotated into the frame of a harmonic is slow as it is.
+The harmonics of the natural variable `x` of `diff_eom`, or the zero harmonic if it has
+none.
 """
 function rotations(diff_eom::DifferentialEquation, x::Num)
     harmonics = diff_eom.harmonics[x]
@@ -75,10 +75,9 @@ function rotations(diff_eom::DifferentialEquation, x::Num)
 end
 
 """
-The terms of the harmonic ansatz of each variable of `diff_eom` in the harmonic variables
-`vars`, as a sign and a harmonic variable of kind `CosineQuadrature`, `SineQuadrature` or
-`ZeroHarmonic` whose carrier `cos(ωt)`, `sin(ωt)` or `1` it multiplies. A complex variable
-`a = aᵣ + i aᵢ = (u + i v) e^{-iωt}` has the parts `aᵣ = u cos(ωt) + v sin(ωt)` and
+The terms of the harmonic ansatz of each variable of `diff_eom`, as a sign and a harmonic
+variable of `vars` whose carrier `cos(ωt)`, `sin(ωt)` or `1` it multiplies. The parts of a
+complex variable `(u + i v) e^{-iωt}` are `aᵣ = u cos(ωt) + v sin(ωt)` and
 `aᵢ = v cos(ωt) - u sin(ωt)`.
 """
 function ansatz_contributions(
@@ -151,9 +150,9 @@ end
 """
 $(TYPEDSIGNATURES)
 
-The harmonic ansatz of `diff_eom` followed by the slow flow. For rotated variables it equals
-`slow_flow(harmonic_ansatz(diff_eom, fast_time); fast_time, slow_time, degree)`, which also
-drops the derivatives of a variable that is not rotated from `degree` on.
+The harmonic ansatz of `diff_eom` followed by the slow flow, equal to
+`slow_flow(harmonic_ansatz(diff_eom, fast_time); fast_time, slow_time, degree)` for rotated
+variables.
 
 Rather than substituting the ansatz into the equations, expanding every derivative there
 and then rewriting the result, each derivative of a natural variable is written down in
@@ -162,8 +161,8 @@ closed form and substituted once. For a harmonic `u(t) f(ωt)`, Leibniz' rule gi
     dᵏ/dtᵏ [u f(ωt)] = Σⱼ binomial(k, j) u⁽ʲ⁾ ωᵏ⁻ʲ f⁽ᵏ⁻ʲ⁾(ωt),
 
 and the slow flow turns `u⁽ʲ⁾` into the `j`-th derivative of `u(T)` in the slow time for
-`j < degree` and drops it for `j ≥ degree`. A variable without harmonics is not rotated, so
-it is its own slow variable and keeps all its derivatives.
+`j < degree` and drops it for `j ≥ degree`. A variable without harmonics keeps all its
+derivatives.
 """
 function slow_flow_ansatz(
     diff_eom::DifferentialEquation; fast_time::Num, slow_time::Num, degree::Int=2
@@ -379,7 +378,7 @@ function fourier_transform!(eom::HarmonicEquation, time::Num)
 end
 
 """
-    $(TYPEDSIGNATURES)
+$(TYPEDSIGNATURES)
 
 Apply the harmonic ansatz, followed by the slow-flow, Fourier transform and dropping
 higher-order derivatives to obtain a set of ODEs (the harmonic equations) governing the
@@ -394,9 +393,8 @@ the equations are linear in the time-derivatives.
 
 `degree` is the order of the first `slow_time` derivative that is dropped. The default
 `degree=2` gives the first-order slow flow; `degree=3` keeps the second derivatives so that
-stability and linear response use the Floquet exponents of the quadratic eigenvalue problem
-(recommended for multi-harmonic ansätze). The steady states do not depend on `degree`; time
-evolution takes the kept derivatives as states of their own.
+stability and linear response use the Floquet exponents of the polynomial eigenvalue problem
+(recommended for multi-harmonic ansätze). The steady states do not depend on `degree`.
 
 `explicit_jacobian` fills in the symbolic Jacobian of the rearranged system, see
 [`add_jacobian!`](@ref). It defaults to `false`: stability analysis evaluates the Jacobian
@@ -521,10 +519,10 @@ _set_zero_rhs(eqs::Vector{Equation}) = [_set_zero_rhs(eq) for eq in eqs]
 """
 $(TYPEDSIGNATURES)
 
-`diff_eom` with a symbolic force added to the right-hand side of the equation of each natural
-variable along each term of its harmonic ansatz in `time`, `f cos(ωt) + g sin(ωt)` for a
-harmonic `ω` and `f` for a zero harmonic. Also returns the force on each term, keyed by the
-natural variable, the harmonic and its `HarmonicKind`.
+`diff_eom` with a symbolic force added to the right-hand side of the equation of each
+natural variable along each term of its harmonic ansatz in `time`, `f cos(ωt) + g sin(ωt)`
+for a harmonic `ω` and `f` for a zero harmonic. Also returns the forces, keyed by natural
+variable, harmonic and `HarmonicKind`.
 """
 function add_probe_forces(diff_eom::DifferentialEquation, time::Num)
     probed = copy(diff_eom)

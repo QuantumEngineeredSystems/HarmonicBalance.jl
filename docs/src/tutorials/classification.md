@@ -15,7 +15,7 @@ add_harmonic!(diff_eq, x, ω);
 harmonic_eq = get_harmonic_equations(diff_eq)
 ```
 
-We perform a 2d sweep in the driving frequency $\omega$ and driving strength $\lambda$:
+We perform a 2d sweep in the driving frequency ``\omega`` and driving strength ``\lambda``:
 
 ```@example classification
 fixed = (ω₀ => 1.0, γ => 0.002, α => 1.0)
@@ -44,7 +44,7 @@ using Plots
 plot_phase_diagram(result_2D, class="stable")
 ```
 
-If we plot the a cut at $\lambda=0.01$, we see that in the blue region only one stable solution exists with zero amplitude:
+If we plot the a cut at ``\lambda=0.01``, we see that in the blue region only one stable solution exists with zero amplitude:
 
 ```@example classification
 plot(result_2D, y="√(u1^2+v1^2)", cut=λ => 0.01, class="stable") |> display

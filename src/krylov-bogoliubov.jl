@@ -3,18 +3,17 @@ $(TYPEDSIGNATURES)
 
 Apply the Krylov-Bogoliubov averaging method to a specific `order` to obtain a set of ODEs (the slow-flow equations) governing the harmonics of `diff_eom`.
 
-`diff_eom` is lowered to first order and put in the frames of its variables, giving
-`du/dT = f(u, t)` with `f` periodic in the fast time `t`. A second-order variable with a
-harmonic rotates by van der Pol, `x = u cos(ωt) - v sin(ωt)`, and a complex first-order
-variable as `a = (u + i v) e^{-iωt}`. A real variable without harmonics, of any order, is
-averaged as it is, so the method also gives the high-frequency expansion of an equation with
-fast terms. A real variable of an order other than two has no rotating frame, so a harmonic
-on it errors. A near-identity change of variables then removes the time dependence
-order by order, leaving the autonomous slow flow `Σₙ gₙ / n!`. Each order solves a
-homological equation `∂ₜWₙ = gₙ - Kₙ` for the generator `Wₙ` of the Lie transform, where
-`Kₙ` collects the lower orders through Deprit's recursion (Hori-Deprit averaging):
-`gₙ` is the average of `Kₙ` and `Wₙ` the zero-mean antiderivative of its oscillating part.
-Both are read off the Fourier series of `Kₙ` in `t`.
+`diff_eom` is lowered to first order and put in the frame of each harmonic, giving
+``\\dot u = f(u, t)`` with ``f`` periodic in the fast time ``t``: by van der Pol for a real
+second-order variable, as ``(u + i v) e^{-i\\omega t}`` for a complex first-order one. A
+variable without harmonics, of any order, is averaged as it is, which gives the
+high-frequency expansion. A near-identity change of variables then removes the time
+dependence order by order, leaving the autonomous slow flow ``\\sum_n g_n / n!``. Each order
+solves a homological equation ``\\partial_t W_n = g_n - K_n`` for the generator ``W_n`` of
+the Lie transform, where ``K_n`` collects the lower orders through Deprit's recursion
+(Hori-Deprit averaging): ``g_n`` is the average of ``K_n`` and ``W_n`` the zero-mean
+antiderivative of its oscillating part. Both are read off the Fourier series of ``K_n`` in
+``t``.
 
 The first two orders coincide with the classical Krylov-Bogoliubov expansion. Higher orders
 may differ from other averaging schemes by a near-identity change of the slow variables,
@@ -139,15 +138,10 @@ end
 """
 $(TYPEDSIGNATURES)
 
-The harmonic equations of `eom` lowered to first order and put in the frames of its
-variables, a system `du/dt = f(u, t)` in the slow variables `u` that Krylov-Bogoliubov
-averaging takes:
-- a second-order variable `x` with a harmonic rotates by van der Pol: `x = u cos(ωt) - v sin(ωt)`
-  and `ẋ = -ω u sin(ωt) - ω v cos(ωt)`;
-- a complex variable `a = aᵣ + i aᵢ` rotates as `a = (u + i v) e^{-iωt}`, at `ω = 0` if it has
-  no harmonic;
-- a real variable without harmonics is averaged as it is: it and its derivatives below its
-  order are slow variables.
+`eom` lowered to first order and put in the frame of each harmonic, the system
+`du/dt = f(u, t)` that Krylov-Bogoliubov averages: `x = u cos(ωt) - v sin(ωt)` for a real
+second-order variable, `a = (u + i v) e^{-iωt}` for a complex one, and a variable without
+harmonics as it is, with its derivatives below its order.
 """
 function van_der_Pol(eom::QuestBase.DifferentialEquation, t::Num)
     orders = QuestBase.derivative_orders(eom)

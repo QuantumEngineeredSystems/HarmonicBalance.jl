@@ -4,7 +4,7 @@ HarmonicBalance.jl focuses on systems with equations of motion that are subject 
 
 ## [Harmonic generation in oscillating nonlinear systems](@id prelude)
 
-The method applies to systems of ODEs of any order, with real or complex variables (see [Entering equations of motion](@ref)). We introduce it for a nonlinear system of $N$ second-order ODEs with real variables $x_i(t)$, $i = 1,2,\cdots,N$, and time $t$ as the independent variable,
+The method applies to systems of ODEs of any order, with real or complex variables (see [Entering equations of motion](@ref)). We introduce it for a nonlinear system of ``N`` second-order ODEs with real variables ``x_i(t)``, ``i = 1,2,\cdots,N``, and time ``t`` as the independent variable,
 
 ```math
 \begin{equation}
@@ -12,7 +12,7 @@ The method applies to systems of ODEs of any order, with real or complex variabl
 \end{equation}
 ```
 
-The vector $\mathbf{x}(t) = (x_1(t), ..., x_N(t))^{\text T}$ fully describes the state of the system.  In physics, the coordinates $\mathbf{x}(t)$ encode the amplitudes of oscillators, e.g., mechanical resonators, voltage oscillations in RLC circuits, oscillating electrical dipole moments, or standing modes of an optical cavity.
+The vector ``\mathbf{x}(t) = (x_1(t), ..., x_N(t))^{\text T}`` fully describes the state of the system.  In physics, the coordinates ``\mathbf{x}(t)`` encode the amplitudes of oscillators, e.g., mechanical resonators, voltage oscillations in RLC circuits, oscillating electrical dipole moments, or standing modes of an optical cavity.
 
 As an example, let us first solve the harmonic oscillator in frequency space. The equation of motion is
 
@@ -22,7 +22,7 @@ As an example, let us first solve the harmonic oscillator in frequency space. Th
 \end{equation}
 ```
 
-where $\gamma$ is the damping coefficient and $\omega_0$ the natural frequency. Fourier-transforming both sides of this equation yields
+where ``\gamma`` is the damping coefficient and ``\omega_0`` the natural frequency. Fourier-transforming both sides of this equation yields
 
 ```math
 \begin{equation}
@@ -30,9 +30,9 @@ where $\gamma$ is the damping coefficient and $\omega_0$ the natural frequency. 
 \end{equation}
 ```
 
-Evidently, $\tilde{x}(\omega)$ is only non-vanishing for $\omega = \pm \omega_d$. The system thus responds solely at the driving frequency, i.e., the time evolution can be captured by a single harmonic. This illustrates the general point that _linear systems are exactly solvable_ by transforming to Fourier space, where the equations are diagonal.
+Evidently, ``\tilde{x}(\omega)`` is only non-vanishing for ``\omega = \pm \omega_d``. The system thus responds solely at the driving frequency, i.e., the time evolution can be captured by a single harmonic. This illustrates the general point that _linear systems are exactly solvable_ by transforming to Fourier space, where the equations are diagonal.
 
-The situation becomes more complex if nonlinear terms are present, as these cause _frequency conversion_. Suppose we add a quadratic nonlinearity $\beta x^2(t)$ to the equations of motion; attempting to Fourier-transform, now, leads to
+The situation becomes more complex if nonlinear terms are present, as these cause _frequency conversion_. Suppose we add a quadratic nonlinearity ``\beta x^2(t)`` to the equations of motion; attempting to Fourier-transform, now, leads to
 
 ```math
 \begin{equation}
@@ -40,11 +40,11 @@ The situation becomes more complex if nonlinear terms are present, as these caus
 \end{equation}
 ```
 
-which couples all harmonics $\omega, \omega', \omega''$ such that $\omega + \omega' + \omega'' = 0$. To the lowest order, this means that the induced motion at the drive frequency generates a higher harmonic, $\omega_d \rightarrow 2\omega_d$. The frequency conversion couples the response at different frequencies and propagates through the spectrum, thus, _coupling an infinite number of harmonics_. Hence, the system is not easily solvable in Fourier space anymore!
+which couples all harmonics ``\omega, \omega', \omega''`` such that ``\omega + \omega' + \omega'' = 0``. To the lowest order, this means that the induced motion at the drive frequency generates a higher harmonic, ``\omega_d \rightarrow 2\omega_d``. The frequency conversion couples the response at different frequencies and propagates through the spectrum, thus, _coupling an infinite number of harmonics_. Hence, the system is not easily solvable in Fourier space anymore!
 
 ## Harmonic ansatz & harmonic equations
 
-Even though we need an infinity of Fourier components to describe our system exactly, some components are more important than others. The strategy of harmonic balance is to describe the motion of any variable $x_i(t)$ in a truncated Fourier space
+Even though we need an infinity of Fourier components to describe our system exactly, some components are more important than others. The strategy of harmonic balance is to describe the motion of any variable ``x_i(t)`` in a truncated Fourier space
 
 ```math
 \begin{equation}
@@ -60,7 +60,7 @@ Within this space, the system is described by a finite-dimensional vector
 \end{equation}
 ```
 
-Under the assumption that $\mathbf{u}(T)$ evolves at much slower timescales than the oscillatory harmonics, we may neglect all of its higher order time derivatives. Notice that once the ansatz is used in the equations of motion, all terms become oscillatory - each prefactor of $\cos(\omega_{i,j} t)$ and $\sin(\omega_{i,j} t)$ thus generates a separate equation. Collecting these, we obtain a set of coupled 1st order nonlinear ODEs,
+Under the assumption that ``\mathbf{u}(T)`` evolves at much slower timescales than the oscillatory harmonics, we may neglect all of its higher order time derivatives. Notice that once the ansatz is used in the equations of motion, all terms become oscillatory - each prefactor of ``\cos(\omega_{i,j} t)`` and ``\sin(\omega_{i,j} t)`` thus generates a separate equation. Collecting these, we obtain a set of coupled 1st order nonlinear ODEs,
 
 ```math
 \begin{equation}
@@ -68,7 +68,7 @@ Under the assumption that $\mathbf{u}(T)$ evolves at much slower timescales than
 \end{equation}
 ```
 
-which we call the _harmonic equations_. The main purpose of HarmonicBalance.jl is to obtain and solve these Harmonic equations. We are primarily interested in _steady states_ $\mathbf{u}_0$ defined by $\bar{\mathbf{F}}(\mathbf{u}_0) = 0$.
+which we call the _harmonic equations_. The main purpose of HarmonicBalance.jl is to obtain and solve these Harmonic equations. We are primarily interested in _steady states_ ``\mathbf{u}_0`` defined by ``\bar{\mathbf{F}}(\mathbf{u}_0) = 0``.
 
 The process of obtaining the harmonic equations is best shown using the example below:
 
@@ -82,11 +82,11 @@ Here, we derive the harmonic equations for a single Duffing resonator, governed 
 \end{equation}
 ```
 
-As explained [above](@ref prelude), for a periodic driving at frequency $\omega_d$ and a weak nonlinearity $\alpha$, we expect the response at frequency $\omega_d$ to dominate, followed by a response at $3\omega_d$ due to frequency conversion.
+As explained [above](@ref prelude), for a periodic driving at frequency ``\omega_d`` and a weak nonlinearity ``\alpha``, we expect the response at frequency ``\omega_d`` to dominate, followed by a response at ``3\omega_d`` due to frequency conversion.
 
 ### Single-frequency ansatz
 
-We first attempt to describe the steady states of the Duffing equations of motion using only a single harmonic, $\omega_d$, in the ansatz, i.e., our starting point is the following harmonic ansatz for $x$
+We first attempt to describe the steady states of the Duffing equations of motion using only a single harmonic, ``\omega_d``, in the ansatz, i.e., our starting point is the following harmonic ansatz for ``x``
 
 ```math
 \begin{equation}
@@ -94,7 +94,7 @@ We first attempt to describe the steady states of the Duffing equations of motio
 \end{equation}
 ```
 
-with the harmonic variables $u$ and $v$. The _slow time_ $T$ is, for now, equivalent to $t$. Substituting this ansatz into the Duffing equation of motion results in
+with the harmonic variables ``u`` and ``v``. The _slow time_ ``T`` is, for now, equivalent to ``t``. Substituting this ansatz into the Duffing equation of motion results in
 
 ```math
 \begin{align} 
@@ -104,7 +104,7 @@ with the harmonic variables $u$ and $v$. The _slow time_ $T$ is, for now, equiva
 \end{align}
 ```
 
-We see that the $x^3$ term has generated terms that oscillate at $3\omega_d$, describing the process of frequency upconversion. We now Fourier-transform both sides of the above equations with respect to $\omega_d$ to obtain the harmonic equations. This process is equivalent to extracting the respective coefficients of $\cos(\omega_d t)$ and $\sin(\omega_d t)$. Here, the distinction between $t$ and $T$ becomes important: since the evolution of $u(T)$ and $v(T)$ is assumed to be slow, they are treated as constant for the purpose of the Fourier transformation. Since we are interested in steady states, we drop the higher-order derivatives and rearrange the resulting equation to
+We see that the ``x^3`` term has generated terms that oscillate at ``3\omega_d``, describing the process of frequency upconversion. We now Fourier-transform both sides of the above equations with respect to ``\omega_d`` to obtain the harmonic equations. This process is equivalent to extracting the respective coefficients of ``\cos(\omega_d t)`` and ``\sin(\omega_d t)``. Here, the distinction between ``t`` and ``T`` becomes important: since the evolution of ``u(T)`` and ``v(T)`` is assumed to be slow, they are treated as constant for the purpose of the Fourier transformation. Since we are interested in steady states, we drop the higher-order derivatives and rearrange the resulting equation to
 
 ```math
 \begin{equation}
@@ -112,11 +112,11 @@ We see that the $x^3$ term has generated terms that oscillate at $3\omega_d$, de
 \end{equation}
 ```
 
-Steady states can now be found by setting the l.h.s. to zero, i.e., assuming $u(T)$ and $v(T)$ constant and neglecting any transient behaviour. This results in a set of 2 nonlinear polynomial equations of order 3, for which the maximum number of solutions set by [Bézout's theorem](https://en.wikipedia.org/wiki/B%C3%A9zout%27s_theorem) is $3^2=9$. Depending on the parameters, the number of real solutions is known to be between 1 and 3 [[see proof](https://www.sciencedirect.com/science/article/pii/S0021782423001563?via%3Dihub)].
+Steady states can now be found by setting the l.h.s. to zero, i.e., assuming ``u(T)`` and ``v(T)`` constant and neglecting any transient behaviour. This results in a set of 2 nonlinear polynomial equations of order 3, for which the maximum number of solutions set by [Bézout's theorem](https://en.wikipedia.org/wiki/B%C3%A9zout%27s_theorem) is ``3^2=9``. Depending on the parameters, the number of real solutions is known to be between 1 and 3 [[see proof](https://www.sciencedirect.com/science/article/pii/S0021782423001563?via%3Dihub)].
 
 ### Sidenote: perturbative approach
 
-The steady states describe a response that may be recast as $x_0(t) = X_0 \cos(\omega_d t + \phi)$, where $X_0=\sqrt{u^2+v^2}$ and $\phi=-\text{atan}(v/u)$. Frequency conversion from $\omega_d$ to $3 \omega_d$ can be found by setting $x(t) \equiv x_0(t) + \delta x(t)$ with $|\delta x(t)|\ll|x_0(t)|$ and expanding the equations of motion to first-order in $\delta x(t)$. The resulting equation
+The steady states describe a response that may be recast as ``x_0(t) = X_0 \cos(\omega_d t + \phi)``, where ``X_0=\sqrt{u^2+v^2}`` and ``\phi=-\text{atan}(v/u)``. Frequency conversion from ``\omega_d`` to ``3 \omega_d`` can be found by setting ``x(t) \equiv x_0(t) + \delta x(t)`` with ``|\delta x(t)|\ll|x_0(t)|`` and expanding the equations of motion to first-order in ``\delta x(t)``. The resulting equation
 
 ```math
 \begin{equation}
@@ -124,11 +124,11 @@ The steady states describe a response that may be recast as $x_0(t) = X_0 \cos(\
 \end{equation}
 ```
 
-describes a simple harmonic oscillator, which is exactly soluble. Correspondingly, a response of $\delta x(t)$ at frequency $3 \omega_d$ is observed. Since this response is obtained 'on top of' each steady state of the equations of motion, no previously-unknown solutions are generated in the process.
+describes a simple harmonic oscillator, which is exactly soluble. Correspondingly, a response of ``\delta x(t)`` at frequency ``3 \omega_d`` is observed. Since this response is obtained 'on top of' each steady state of the equations of motion, no previously-unknown solutions are generated in the process.
 
 ### Two-frequency ansatz
 
-An approach in the spirit of harmonic balance is to use both harmonics $\omega_d$ and $3 \omega_d$ on the same footing, i.e., to insert the ansatz
+An approach in the spirit of harmonic balance is to use both harmonics ``\omega_d`` and ``3 \omega_d`` on the same footing, i.e., to insert the ansatz
 
 ```math
 \begin{equation}
@@ -136,7 +136,7 @@ An approach in the spirit of harmonic balance is to use both harmonics $\omega_d
 \end{equation}
 ```
 
-with $u_1, u_2, v_1, v_2$ being the harmonic variables. As before we substitute the ansatz into the equations of motion, drop second derivatives with respect to $T$ and Fourier-transform both sides. Now, the respective coefficients correspond to $\cos(\omega_d t)$, $\sin(\omega_d t)$, $\cos(3 \omega_d t)$ and $\sin(3\omega_d t)$. Rearranging, we obtain
+with ``u_1, u_2, v_1, v_2`` being the harmonic variables. As before we substitute the ansatz into the equations of motion, drop second derivatives with respect to ``T`` and Fourier-transform both sides. Now, the respective coefficients correspond to ``\cos(\omega_d t)``, ``\sin(\omega_d t)``, ``\cos(3 \omega_d t)`` and ``\sin(3\omega_d t)``. Rearranging, we obtain
 
 ```math
  \begin{align}
@@ -152,4 +152,4 @@ with $u_1, u_2, v_1, v_2$ being the harmonic variables. As before we substitute 
  \end{align}
 ```
 
-In contrast to the single-frequency ansatz, we now have 4 equations of order 3, allowing up to $3^4=81$ solutions (the number of unique real ones is again generally far smaller). The larger number of solutions is explained by higher harmonics which cannot be captured perturbatively by the single-frequency ansatz. In particular, those where the $3 \omega_d$ component is significant. Such solutions appear, e.g., for $\omega_d \approx \omega_0 / 3$ where the generated $3 \omega_d$ harmonic is close to the natural resonant frequency. See the [examples](@ref Duffing) for numerical results.
+In contrast to the single-frequency ansatz, we now have 4 equations of order 3, allowing up to ``3^4=81`` solutions (the number of unique real ones is again generally far smaller). The larger number of solutions is explained by higher harmonics which cannot be captured perturbatively by the single-frequency ansatz. In particular, those where the ``3 \omega_d`` component is significant. Such solutions appear, e.g., for ``\omega_d \approx \omega_0 / 3`` where the generated ``3 \omega_d`` harmonic is close to the natural resonant frequency. See the [examples](@ref Duffing) for numerical results.
