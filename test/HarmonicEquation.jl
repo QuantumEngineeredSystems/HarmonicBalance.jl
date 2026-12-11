@@ -115,7 +115,6 @@ end
     cases = [
         # zero harmonic and an even power
         (system([d(x, t, 2) + ω0^2 * x + α * x^2 ~ F * cos(ω * t)], [x], [x => [0, ω]]), 2),
-        # only a zero harmonic: the slow flow removes the inertia `η`, a parameter still
         # harmonics that are sums of parameters
         (
             system(

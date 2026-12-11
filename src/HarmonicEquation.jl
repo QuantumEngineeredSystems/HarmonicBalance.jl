@@ -87,9 +87,10 @@ function ansatz_contributions(
     contributions = OrderedDict{Num,Vector{Tuple{Int,HarmonicVariable}}}(
         x => Tuple{Int,HarmonicVariable}[] for x in get_variables(diff_eom)
     )
-    carrier(hv, kind) = isequal(hv.ω, 0) ? ZeroHarmonic : kind
-    as(hv, kind) =
-        HarmonicVariable(hv.symbol, hv.name, carrier(hv, kind), hv.ω, hv.natural_variable)
+    # a component at zero frequency is the zero harmonic of its part
+    as(hv, kind) = HarmonicVariable(
+        hv.symbol, hv.name, isequal(hv.ω, 0) ? ZeroHarmonic : kind, hv.ω, hv.natural_variable
+    )
     for hv in vars
         hv.kind == ImaginaryPart && continue
         if hv.kind == RealPart
