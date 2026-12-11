@@ -63,4 +63,4 @@ diff_eq = DifferentialEquation(eqs, [a, x])
 add_harmonic!(diff_eq, a, ω)
 ```
 
-A variable without harmonics is not rotated. Harmonic balance takes its zero harmonic, here the static displacement of the mirror, and errors if its equation depends on time. Krylov-Bogoliubov averages it as it is, which gives the high-frequency expansion, e.g. of the [Kapitza pendulum](@ref "The Kapitza pendulum"). A harmonic on a real variable that is not of second order has no rotating frame, and `get_krylov_equations` errors.
+A variable without harmonics is not rotated. Harmonic balance takes its zero harmonic, here the static displacement of the mirror, and errors if its equation depends on time. Krylov-Bogoliubov averages it as it is, which gives the high-frequency expansion, e.g. of the [Kapitza pendulum](@ref "The Kapitza pendulum"). In `get_krylov_equations`, the rotating frame of a variable of order ``n`` takes one amplitude per state: ``n/2`` distinct harmonics for a real variable, plus the zero harmonic if ``n`` is odd, and ``n`` distinct harmonics for a complex one, such as ``\pm\omega`` for a complex oscillator of second order.

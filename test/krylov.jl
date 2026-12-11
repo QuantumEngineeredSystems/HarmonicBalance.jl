@@ -159,3 +159,73 @@ end
         Symbolics.simplify(substitute(third.cosine, v => 0) - α * u^3 / (32ω^2)), 0
     )
 end
+
+@testset "frames of variables of any order" begin
+    # one amplitude per state; the averaged flow of a linear system vanishes at its exact
+    # steady state
+    @variables t ω ω0 ω1 ω2 γ F G c k α y(t) b(t)::Complex
+    flow(eom, values) = [
+        Float64(Symbolics.value(substitute(eq.lhs, values; fold=Val(true)))) for
+        eq in eom.equations
+    ]
+    amplitudes(eom, values) = Dict(get_variables(eom) .=> values)
+    fourth = DifferentialEquation(
+        d(y, t, 4) + (ω1^2 + ω2^2) * d(y, t, 2) + γ * d(y, t) + ω1^2 * ω2^2 * y ~
+        F * cos(ω * t),
+        y,
+    )
+    add_harmonic!(fourth, y, [ω, 3ω])
+    eom = get_krylov_equations(fourth; order=1)
+    response = 0.1 / (0.7^4 - 5 * 0.7^2 + 4 + 0.01im * 0.7)
+    values = merge(
+        Dict(ω => 0.7, ω1 => 1.0, ω2 => 2.0, γ => 0.01, F => 0.1),
+        amplitudes(eom, [real(response), -imag(response), 0, 0]),
+    )
+    @test all(x -> abs(x) < 1e-12, flow(eom, values))
+
+    # a complex oscillator rotates both ways
+    complex = DifferentialEquation(d(b, t, 2) + γ * d(b, t) + ω0^2 * b ~ F * cos(ω * t), b)
+    add_harmonic!(complex, b, [ω, -ω])
+    eom = get_krylov_equations(complex; order=1)
+    z₊, z₋ = 0.05 / (0.19 - 0.045im), 0.05 / (0.19 + 0.045im)
+    values = merge(
+        Dict(ω => 0.9, ω0 => 1.0, γ => 0.05, F => 0.1),
+        amplitudes(eom, [real(z₊), imag(z₊), real(z₋), imag(z₋)]),
+    )
+    @test all(x -> abs(x) < 1e-12, flow(eom, values))
+
+    # an odd order takes the zero harmonic
+    third = DifferentialEquation(
+        d(y, t, 3) + c * d(y, t, 2) + ω0^2 * d(y, t) + k * y ~ F * cos(ω * t) + G, y
+    )
+    add_harmonic!(third, y, [0, ω])
+    eom = get_krylov_equations(third; order=1)
+    response = 0.1 / ((1.3im)^3 + 0.2 * (1.3im)^2 + 1.3im + 0.5)
+    values = merge(
+        Dict(ω => 1.3, c => 0.2, ω0 => 1.0, k => 0.5, F => 0.1, G => 0.05),
+        amplitudes(eom, [0.1, real(response), -imag(response)]),
+    )
+    @test all(x -> abs(x) < 1e-12, flow(eom, values))
+
+    # at first order, averaging has the steady state of harmonic balance
+    nonlinear = DifferentialEquation(
+        d(y, t, 4) + (ω1^2 + ω2^2) * d(y, t, 2) + γ * d(y, t) + ω1^2 * ω2^2 * y + α * y^3 ~
+        F * cos(ω * t),
+        y,
+    )
+    add_harmonic!(nonlinear, y, [ω, 3ω])
+    averaged = get_krylov_equations(nonlinear; order=1)
+    values = merge(
+        Dict(ω => 0.7, ω1 => 1.0, ω2 => 2.0, γ => 0.01, F => 0.1, α => 0.5),
+        amplitudes(averaged, [0.05582551, 0.00021816, -1.552e-5, -4.1e-7]),
+    )
+    @test all(x -> abs(x) < 1e-7, flow(averaged, values))
+
+    # a frame needs as many amplitudes as states
+    oscillator = DifferentialEquation(d(y, t, 2) + y ~ 0, y)
+    add_harmonic!(oscillator, y, [0, ω])
+    @test_throws ErrorException get_krylov_equations(oscillator; order=1)
+    one_way = DifferentialEquation(d(b, t, 2) + b ~ 0, b)
+    add_harmonic!(one_way, b, ω)
+    @test_throws ErrorException get_krylov_equations(one_way; order=1)
+end

@@ -587,8 +587,9 @@ end
 $(TYPEDSIGNATURES)
 
 The averaged flow of [`lie_transform_average`](@ref), and the natural variables in terms of
-the averaged variables. Each natural variable is ``\\sum_j c_j u_j``, with ``c_j`` =
-`carriers[j]`, over the variables ``j`` with `natural[j]` its index, such as
+the averaged variables. Each natural variable is ``\\sum_r c_r u_{s_r}``, with ``c_r`` =
+`carriers[r]` and ``s_r`` = `sources[r]`, over the read-outs ``r`` with `natural[r]` its
+index, such as
 ``u \\cos\\omega t - v \\sin\\omega t``, in the variables ``u_j`` before the near-identity
 transformation. These follow from the averaged ones by Deprit's triangle for the identity,
 ``u = \\sum_n F_{n,0} / n!`` with ``F_{0,0} = u``, ``F_{0,j} = 0`` and the Lie derivative
@@ -602,10 +603,18 @@ function lie_transform(
     reflected::Vector{Bool},
     carriers::Vector{FourierComponent},
     natural::Vector{Int},
+    sources::Vector{Int},
 )
     series = [fourier_series(component, t) for component in field]
     return lie_transform(
-        series, variables, order, reflected, carriers, natural, coefficient_type(series)
+        series,
+        variables,
+        order,
+        reflected,
+        carriers,
+        natural,
+        sources,
+        coefficient_type(series),
     )
 end
 
@@ -616,6 +625,7 @@ function lie_transform(
     reflected::Vector{Bool},
     carriers::Vector{FourierComponent},
     natural::Vector{Int},
+    sources::Vector{Int},
     ::Type{C},
 ) where {C}
     basis = FrequencyBasis([series; [carriers]])
@@ -654,6 +664,7 @@ function lie_transform(
         reflected,
         carrier_input,
         natural,
+        sources,
     )
 end
 
@@ -675,6 +686,7 @@ function average_packed(
         Tuple{FrequencyKey,Vector{Tuple{SparseMonomial,C}},Vector{Tuple{SparseMonomial,C}}}
     },
     natural::Vector{Int},
+    sources::Vector{Int},
 ) where {C,W}
     P = Polynomial{C,W}
     variable_atoms = [variable_index(atoms, j) for j in eachindex(atoms.variables)]
@@ -783,7 +795,7 @@ function average_packed(
         carrier = Spectrum{P}()
         isempty(cosine) || (carrier.cosines[key] = P(cosine))
         isempty(sine) || (carrier.sines[key] = P(sine))
-        add_product!(naturals[natural[j]], carrier, original[j], one(C))
+        add_product!(naturals[natural[j]], carrier, original[sources[j]], one(C))
     end
     components = map(naturals) do spectrum
         prune!(spectrum)
