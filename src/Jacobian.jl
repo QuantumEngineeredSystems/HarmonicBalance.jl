@@ -10,8 +10,7 @@ Obtain the symbolic Jacobian matrix of `eom`.
 This is the linearised left-hand side of F(u) = du/dT, so `eom` must be of first order.
 """
 function get_Jacobian(eom::HarmonicEquation)::Matrix{Num}
-    for var in get_variables(eom)
-        order = QuestBase.derivative_order(eom, var)
+    for (var, order) in QuestBase.derivative_orders(eom)
         order > 1 && throw(
             ArgumentError(
                 "The harmonic equations keep the derivative of order $order of $var, so \

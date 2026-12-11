@@ -116,13 +116,14 @@ end
 function proper_krylov_system(diff_eom::QuestBase.DifferentialEquation, order::Int)
     order < 1 && error("The order of the Krylov-Bogoliubov method must be at least 1!")
     imaginary_parts = [last(parts) for parts in values(diff_eom.complex_variables)]
+    orders = QuestBase.derivative_orders(diff_eom)
     for x in get_variables(diff_eom)
         any(isequal(x), imaginary_parts) && continue
         harmonics = diff_eom.harmonics[x]
         length(harmonics) > 1 &&
             error("Krylov-Bogoliubov method only supports a single harmonic per variable!")
         complex = any(parts -> isequal(first(parts), x), values(diff_eom.complex_variables))
-        n = QuestBase.derivative_order(diff_eom, x)
+        n = orders[x]
         if complex
             n == 1 || error(
                 "Krylov-Bogoliubov method supports complex variables of first order, but \
@@ -153,9 +154,7 @@ averaging takes:
   order are slow variables.
 """
 function van_der_Pol(eom::QuestBase.DifferentialEquation, t::Num)
-    orders = OrderedDict(
-        x => QuestBase.derivative_order(eom, x) for x in get_variables(eom)
-    )
+    orders = QuestBase.derivative_orders(eom)
     dEOM = deepcopy(eom)
     first_order_transform!(dEOM, t)
 
@@ -174,13 +173,9 @@ function van_der_Pol(eom::QuestBase.DifferentialEquation, t::Num)
         i = findfirst(parts -> isequal(first(parts), nvar), eom.complex_variables)
         if !isnothing(i)
             ω = Num(first(rotations(eom, nvar)))
-            u = declare_variable("u" * string(uv_idx), t)
-            v = declare_variable("v" * string(uv_idx), t)
-            for (symbol, kind) in ((u, RealPart), (v, ImaginaryPart))
-                name =
-                    QuestBase.kind_label(kind) * "_{" * var_name(i) * "," * string(ω) * "}"
-                push!(vars, HarmonicVariable(symbol, name, kind, ω, i))
-            end
+            hvar_u, hvar_v = complex_amplitude_variables(i, ω, t, uv_idx)
+            append!(vars, (hvar_u, hvar_v))
+            u, v = hvar_u.symbol, hvar_v.symbol
             re, im = eom.complex_variables[i]
             c, s = cos(ω * t), sin(ω * t)
             rules[re] = u * c + v * s

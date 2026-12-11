@@ -27,17 +27,7 @@ function harmonic_variables(diff_eom::DifferentialEquation, time::Num)
         i = findfirst(parts -> isequal(first(parts), nvar), diff_eom.complex_variables)
         for ω in rotations(diff_eom, nvar)
             if !isnothing(i) # a complex variable, (u + i v) e^{-iωt}
-                for (kind, symbol) in ((RealPart, "u"), (ImaginaryPart, "v"))
-                    u = declare_variable(symbol * string(uv_idx), time)
-                    name =
-                        QuestBase.kind_label(kind) *
-                        "_{" *
-                        var_name(i) *
-                        "," *
-                        string(ω) *
-                        "}"
-                    push!(vars, HarmonicVariable(u, name, kind, Num(ω), i))
-                end
+                append!(vars, complex_amplitude_variables(i, Num(ω), time, uv_idx))
                 uv_idx += 1
             elseif !isequal(ω, 0) # nonzero harmonic - create u,v
                 for (kind, symbol) in ((CosineQuadrature, "u"), (SineQuadrature, "v"))
@@ -62,6 +52,19 @@ function harmonic_variables(diff_eom::DifferentialEquation, time::Num)
         end for (x, terms) in ansatz_contributions(diff_eom, vars)
     )
     return rules, vars
+end
+
+"""
+The real and imaginary parts `u` and `v` of the amplitude `(u + i v) e^{-iωt}` of the complex
+variable `a`, as harmonic variables numbered `index`.
+"""
+function complex_amplitude_variables(a::Num, ω::Num, time::Num, index::Int)
+    return map(((RealPart, "u"), (ImaginaryPart, "v"))) do (kind, symbol)
+        name = QuestBase.kind_label(kind) * "_{" * var_name(a) * "," * string(ω) * "}"
+        return HarmonicVariable(
+            declare_variable(symbol * string(index), time), name, kind, ω, a
+        )
+    end
 end
 
 """
