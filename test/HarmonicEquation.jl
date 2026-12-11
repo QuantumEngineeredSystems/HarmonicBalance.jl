@@ -115,8 +115,6 @@ end
     cases = [
         # zero harmonic and an even power
         (system([d(x, t, 2) + ω0^2 * x + α * x^2 ~ F * cos(ω * t)], [x], [x => [0, ω]]), 2),
-        # only a zero harmonic: the slow flow removes the inertia `η`, a parameter still
-        (system([η * d(x, t, 2) + ω0^2 * x + α * x^3 ~ F], [x], [x => [0]]), 2),
         # harmonics that are sums of parameters
         (
             system(
@@ -166,9 +164,14 @@ end
         )
         @test isequal(closed.parameters, generic.parameters)
     end
+    # a zero harmonic alone rotates nothing, so it keeps the derivatives the slow flow drops
+    static = system([η * d(x, t, 2) + ω0^2 * x + α * x^3 ~ F], [x], [x => [0]])
+    closed = HarmonicBalance.slow_flow_ansatz(static; fast_time=t, slow_time=T, degree=2)
+    @variables a1(T)
+    @test isequal(only(closed.equations), η * d(a1, T, 2) + ω0^2 * a1 + α * a1^3 ~ F)
 end
 
-@testset "forcing" begin
+@testset "probe" begin
     # how a force f on the right-hand side of the natural equation enters the harmonic
     # equations, as -∂(lhs - rhs)/∂f along cos(ωt), sin(ωt) and 1
     @variables m, ω0, γ, ω, t, x(t)
@@ -178,7 +181,7 @@ end
     # projections of the natural equation: the identity
     for degree in (2, 3)
         eom = get_harmonic_equations(diff_eq; degree)
-        @test isequal(eom.forcing, Symbolics.Num[1 0 0; 0 1 0; 0 0 1])
+        @test isequal(eom.probe, Symbolics.Num[1 0 0; 0 1 0; 0 0 1])
         @test length(eom.parameters) == 4 # no force among the parameters
         @test HarmonicBalance.QuestBase.source(eom) === diff_eq # without the forces
     end
@@ -188,7 +191,7 @@ end
     add_harmonic!(kb_eq, y, ω)
     eom = get_krylov_equations(kb_eq; order=1)
     @test isequal(
-        Symbolics.simplify.(eom.forcing - [0 1 / (2m * ω); -1 / (2m * ω) 0]),
+        Symbolics.simplify.(eom.probe - [0 1 / (2m * ω); -1 / (2m * ω) 0]),
         Symbolics.Num[0 0; 0 0],
     )
     @test length(eom.parameters) == 4

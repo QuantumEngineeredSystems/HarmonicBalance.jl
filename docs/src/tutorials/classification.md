@@ -15,7 +15,7 @@ add_harmonic!(diff_eq, x, ω);
 harmonic_eq = get_harmonic_equations(diff_eq)
 ```
 
-We perform a 2d sweep in the driving frequency $\omega$ and driving strength $\lambda$:
+We perform a 2d sweep in the driving frequency ``\omega`` and driving strength ``\lambda``:
 
 ```@example classification
 fixed = (ω₀ => 1.0, γ => 0.002, α => 1.0)
@@ -27,7 +27,7 @@ result_2D = get_steady_states(harmonic_eq, varied, fixed)
 By default the steady states of the system are classified by four different catogaries:
 
 * `physical`: Solutions that are physical, i.e., all variables are purely real.
-* `stable`: Solutions that are stable, i.e., all eigenvalues of [`stability_spectrum`](@ref HarmonicSteadyState.stability_spectrum) have negative real parts. These are the eigenvalues of the slow-flow Jacobian, or the Floquet exponents if the harmonic equations keep the second slow-time derivatives (see the [background](@ref linresp_background)).
+* `stable`: Solutions that are stable, i.e., all eigenvalues of [`eigenmodes`](@ref HarmonicSteadyState.eigenmodes) have negative real parts. These are the eigenvalues of the slow-flow Jacobian, or the Floquet exponents if the harmonic equations keep the second slow-time derivatives (see the [background](@ref linresp_background)).
 * `Hopf`: Solutions that are physical and have exactly two eigenvalues with positive real parts, which are complex conjugates of each other. The class can help to identify regions where a limit cycle is present due to a [Hopf bifurcation](https://en.wikipedia.org/wiki/Hopf_bifurcation). See also the tutorial on [limit cycles](@ref limit_cycles).
 * `binary_labels`: each region in the parameter sweep receives an identifier based on its permutation of stable branches. This allows to distinguish between different phases, which may have the same number of stable solutions.
 
@@ -44,7 +44,7 @@ using Plots
 plot_phase_diagram(result_2D, class="stable")
 ```
 
-If we plot the a cut at $\lambda=0.01$, we see that in the blue region only one stable solution exists with zero amplitude:
+If we plot the a cut at ``\lambda=0.01``, we see that in the blue region only one stable solution exists with zero amplitude:
 
 ```@example classification
 plot(result_2D, y="√(u1^2+v1^2)", cut=λ => 0.01, class="stable") |> display

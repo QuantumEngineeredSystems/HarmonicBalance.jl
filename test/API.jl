@@ -1,5 +1,6 @@
 using HarmonicBalance
 using HarmonicBalance: OrderedDict
+using QuestBase: QuestBase
 using Test
 
 @testset "Equation{Vector}" begin
@@ -16,7 +17,7 @@ using Test
     @test_throws ArgumentError DifferentialEquation(rhs ~ [F * cos(ω * t), 0], [x, y])
 end
 
-@testset "forgot variable" begin
+@testset "variable without harmonics" begin
     @variables Ω γ λ F x θ η α ω0 ω t T ψ
     @variables x(t) y(t)
 
@@ -26,11 +27,12 @@ end
     ]
     dEOM = DifferentialEquation(natural_equation, [x, y])
 
-    @test_throws ErrorException get_harmonic_equations(dEOM)
+    # a variable without harmonics is not rotated: harmonic balance takes its zero harmonic,
+    # which would drop the drive of x
+    @test_throws ArgumentError get_harmonic_equations(dEOM)
 
     add_harmonic!(dEOM, x, ω)
-    # add_harmonic!(dEOM, y, ω)
-    @test_throws ErrorException get_harmonic_equations(dEOM)
+    @test [hv.kind for hv in get_harmonic_equations(dEOM).variables] == [QuestBase.CosineQuadrature, QuestBase.SineQuadrature, QuestBase.ZeroHarmonic]
 end
 
 @testset "explicit harmonic equation Jacobian is opt-in" begin

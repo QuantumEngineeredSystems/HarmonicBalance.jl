@@ -3,8 +3,8 @@
 """
 The base frequencies of a periodic field. Every frequency the recursion produces is an
 integer combination of the frequencies of the field itself, hence a rational combination
-`Σ kᵢ atomᵢ` of their monomials, stored as the vector `k`. Its sign is canonical: the
-first nonzero entry is positive.
+``\\sum_i k_i a_i`` of their monomials `atoms`, stored as the vector `k`. Its sign is
+canonical: the first nonzero entry is positive.
 """
 struct FrequencyBasis
     atoms::Vector{Num}
@@ -375,8 +375,8 @@ end
 ### Spectra ###
 
 """
-One component `Σ_ν cᵥ cos(νt) + sᵥ sin(νt)` of a periodic field, by its coefficients. The
-time-independent part is the cosine coefficient at the zero frequency.
+One component ``\\sum_\\nu c_\\nu \\cos\\nu t + s_\\nu \\sin\\nu t`` of a periodic field, by
+its coefficients. The time-independent part is the cosine coefficient at the zero frequency.
 """
 struct Spectrum{P<:Polynomial}
     cosines::Dict{FrequencyKey,P}
@@ -513,9 +513,10 @@ function add_lie_derivative!(
 end
 
 """
-The zero-mean generator `W` with `∂ₜW = g - known`: the antiderivative of the oscillating
-part of `known` with opposite sign, `(s cos νt - c sin νt)/ν` for every harmonic.
-`inverses` holds `1/ν` for every frequency.
+The zero-mean generator ``W`` with ``\\partial_t W = g - K``, for ``K`` = `known`: the
+antiderivative of the oscillating part of ``K`` with opposite sign,
+``(s \\cos\\nu t - c \\sin\\nu t)/\\nu`` for every harmonic. `inverses` holds ``1/\\nu`` for
+every frequency.
 """
 function homological_generator(
     known::SpectralField{P},
@@ -543,21 +544,26 @@ end
 """
 $(TYPEDSIGNATURES)
 
-The autonomous slow flow of `du/dT = field(u, t)` to the given `order`, by Hori-Deprit
-averaging.
+The autonomous slow flow of ``\\dot u = f(u, t)``, with ``f`` = `field`, to the given
+`order`, by Hori-Deprit averaging.
 
-The flow is the vector field `X = ∂ₜ + ε X₁` with `X₁ = field`, and the generator of the
-near-identity transformation is `W = Σₙ εⁿ⁻¹/(n-1)! Wₙ`. Deprit's triangle
+The flow is the vector field ``X = \\partial_t + \\varepsilon X_1`` with ``X_1 = f``, and
+the generator of the near-identity transformation is
+``W = \\sum_n \\varepsilon^{n-1} W_n / (n-1)!``. Deprit's triangle
 
-    T(k, j) = T(k-1, j+1) + Σₘ binomial(j, m) L(Wₘ₊₁) T(k-1, j-m),   T(0, j) = Xⱼ,
+```math
+T_{k,j} = T_{k-1,j+1} + \\sum_m \\binom{j}{m} L_{W_{m+1}} T_{k-1,j-m} \\,, \\qquad T_{0,j} = X_j \\,,
+```
 
-with the Lie derivative `L(W) Z = DW⋅Z - DZ⋅W` and `L(W) ∂ₜ = ∂ₜW`, gives the
-transformed field `Σₙ εⁿ/n! T(n, 0)`. Only `T(1, n-1)` contains `Wₙ`, through `∂ₜWₙ`, and it
-passes unchanged into every `T(k, n-k)`. Without it, `T(n, 0)` is the known part `Kₙ`, and
-the homological equation `∂ₜWₙ = gₙ - Kₙ` makes `T(n, 0) = gₙ` autonomous.
+with the Lie derivative ``L_W Z = DW \\cdot Z - DZ \\cdot W`` and
+``L_W \\partial_t = \\partial_t W``, gives the transformed field
+``\\sum_n \\varepsilon^n T_{n,0} / n!``. Only ``T_{1,n-1}`` contains ``W_n``, through
+``\\partial_t W_n``, and it passes unchanged into every ``T_{k,n-k}``. Without it,
+``T_{n,0}`` is the known part ``K_n``, and the homological equation
+``\\partial_t W_n = g_n - K_n`` makes ``T_{n,0} = g_n`` autonomous.
 
-The variables marked `reflected` change sign in the result, `vᵢ → -vᵢ` in the averaged
-flow as in its time derivatives.
+The variables marked `reflected` change sign in the result, ``v_i \\to -v_i`` in the
+averaged flow as in its time derivatives.
 
 Every field is held by its Fourier coefficients in `t`, which are sparse Laurent
 polynomials over the factors of the coefficients of `field`, with packed exponents.
@@ -581,11 +587,12 @@ end
 $(TYPEDSIGNATURES)
 
 The averaged flow of [`lie_transform_average`](@ref), and the natural variables in terms of
-the averaged variables. Each natural variable is `Σⱼ carriers[j] uⱼ` over the variables `j`
-with `natural[j]` its index, such as `u cos(ωt) - v sin(ωt)`, in the variables `uⱼ` before
-the near-identity transformation. These follow from the averaged ones by Deprit's triangle
-for the identity, `u = Σₙ F(n, 0)/n!` with `F(0, 0) = u`, `F(0, j) = 0` and the Lie
-derivative `L(W) F = -DF⋅W` of a function, as one [`FourierComponent`](@ref) per harmonic.
+the averaged variables. Each natural variable is ``\\sum_j c_j u_j``, with ``c_j`` =
+`carriers[j]`, over the variables ``j`` with `natural[j]` its index, such as
+``u \\cos\\omega t - v \\sin\\omega t``, in the variables ``u_j`` before the near-identity
+transformation. These follow from the averaged ones by Deprit's triangle for the identity,
+``u = \\sum_n F_{n,0} / n!`` with ``F_{0,0} = u``, ``F_{0,j} = 0`` and the Lie derivative
+``L_W F = -DF \\cdot W`` of a function, as one [`FourierComponent`](@ref) per harmonic.
 """
 function lie_transform(
     field::Vector{Num},

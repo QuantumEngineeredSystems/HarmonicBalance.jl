@@ -13,13 +13,13 @@ get_harmonic_equations
 
 ## HarmonicVariable and HarmonicEquation types
 
-The equations governing the harmonics are stored using the two following structs. When going from the original to the harmonic equations, the harmonic ansatz $x_i(t) = \sum_{j=1}^M u_{i,j}  (T)  \cos(\omega_{i,j} t)+ v_{i,j}(T) \sin(\omega_{i,j} t)$ is used. Internally, each pair $(u_{i,j}, v_{i,j})$ is stored as a `HarmonicVariable`. This includes the identification of $\omega_{i,j}$ and $x_i(t)$, which is needed to later reconstruct $x_i(t)$.
+The equations governing the harmonics are stored using the two following structs. When going from the original to the harmonic equations, the harmonic ansatz ``x_i(t) = \sum_{j=1}^M u_{i,j}  (T)  \cos(\omega_{i,j} t)+ v_{i,j}(T) \sin(\omega_{i,j} t)`` is used. Internally, each pair ``(u_{i,j}, v_{i,j})`` is stored as a `HarmonicVariable`. This includes the identification of ``\omega_{i,j}`` and ``x_i(t)``, which is needed to later reconstruct ``x_i(t)``. A complex variable has the ansatz ``a(t) = \sum_j (u_j + i v_j)\, e^{-i\omega_j t}``, and a variable without harmonics keeps only its zero harmonic.
 
 ```@docs; canonical=false
 QuestBase.HarmonicVariable
 ```
 
-When the full set of equations of motion is expanded using the harmonic ansatz, the result is stored as a `HarmonicEquation`. For an initial equation of motion consisting of $M$ variables, each expanded in $N$ harmonics, the resulting `HarmonicEquation` holds $2NM$ equations of $2NM$ variables. Each symbol not corresponding to a variable is identified as a parameter.
+When the full set of equations of motion is expanded using the harmonic ansatz, the result is stored as a `HarmonicEquation`. Each nonzero harmonic of a variable gives two harmonic variables and equations, and a zero harmonic one. Each symbol not corresponding to a variable is identified as a parameter.
 
 A `HarmonicEquation` can be either parsed into a steady-state [`HarmonicSteadyState.HomotopyContinuationProblem`](@ref) or solved using a dynamical ODE solver.
 
@@ -29,7 +29,7 @@ HarmonicEquation
 
 ## [Krylov-Bogoliubov Averaging Method](@id Krylov-Bogoliubov)
 
-The Krylov-Bogoliubov averaging method is an alternative high-frequency expansion technique used to analyze dynamical systems. Unlike the [Harmonic Balance method](https://en.wikipedia.org/wiki/Harmonic_balance), which is detailed in the [background section](@ref intro_hb), the Krylov-Bogoliubov method excels in computing higher orders in $1/\omega$, enabling the capture of faster dynamics within a system.
+The Krylov-Bogoliubov averaging method is an alternative high-frequency expansion technique used to analyze dynamical systems. Unlike the [Harmonic Balance method](https://en.wikipedia.org/wiki/Harmonic_balance), which is detailed in the [background section](@ref intro_hb), the Krylov-Bogoliubov method excels in computing higher orders in ``1/\omega``, enabling the capture of faster dynamics within a system.
 
 ```@docs; canonical=false
 get_krylov_equations
@@ -39,7 +39,7 @@ get_krylov_equations
 
 The primary advantage of the Krylov-Bogoliubov method lies in its ability to delve deeper into high-frequency components, allowing a more comprehensive understanding of fast dynamical behaviors. By leveraging this technique, one can obtain higher-order approximations that shed light on intricate system dynamics.
 
-Any `order` is supported. The averaging is carried out as a Lie transform (Hori-Deprit averaging), which reduces to the classical Krylov-Bogoliubov expansion at orders 1 and 2. To first order, the slow flow coincides with the harmonic equations of [`get_harmonic_equations`](@ref) for the same ansatz $x = u \cos(\omega t) + v \sin(\omega t)$.
+Any `order` is supported. The averaging is carried out as a Lie transform (Hori-Deprit averaging), which reduces to the classical Krylov-Bogoliubov expansion at orders 1 and 2. To first order, the slow flow coincides with the harmonic equations of [`get_harmonic_equations`](@ref) for the same ansatz ``x = u \cos(\omega t) + v \sin(\omega t)``.
 
 However, it's essential to note a limitation: this method cannot handle multiple harmonics within a single variable, unlike some other high-frequency expansion methods.
 

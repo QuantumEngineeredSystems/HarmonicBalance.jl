@@ -25,6 +25,7 @@ get_equations
 get_harmonic_equations
 get_krylov_equations
 add_harmonic!
+HarmonicBalance.add_jacobian!
 ```
 
 ```@docs

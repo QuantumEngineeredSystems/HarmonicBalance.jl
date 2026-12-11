@@ -62,11 +62,11 @@ So far, we have largely focused on finding and analysing steady states, i.e., fi
 \end{equation}
 ```
 
-Fixed points are however merely a subset of possible solutions of the slow-flow equations -- strictly speaking, solutions where $\mathbf{u}(T)$ remains time-dependent are allowed. These are quite unusual, since $\bar{\mathbf{F}} (\mathbf{u})$ [is by construction time-independent](@ref intro_hb) and the effective equations thus possesses _continuous time-translation symmetry_. The appearance of explicitly time-dependent solutions then constitutes spontaneous time-translation symmetry breaking.
+Fixed points are however merely a subset of possible solutions of the slow-flow equations -- strictly speaking, solutions where ``\mathbf{u}(T)`` remains time-dependent are allowed. These are quite unusual, since ``\bar{\mathbf{F}} (\mathbf{u})`` [is by construction time-independent](@ref intro_hb) and the effective equations thus possesses _continuous time-translation symmetry_. The appearance of explicitly time-dependent solutions then constitutes spontaneous time-translation symmetry breaking.
 
-Such solutions, known as _limit cycles_, typically appear as closed periodic trajectories of the harmonic variables $\mathbf{u}(T)$. The simplest way to numerically characterise them is a time-dependent simulation, using a steady-state diagram as a guide.
+Such solutions, known as _limit cycles_, typically appear as closed periodic trajectories of the harmonic variables ``\mathbf{u}(T)``. The simplest way to numerically characterise them is a time-dependent simulation, using a steady-state diagram as a guide.
 
-Here we reconstruct the results of [Zambon et al., Phys Rev. A 102, 023526 (2020)](https://journals.aps.org/pra/abstract/10.1103/PhysRevA.102.023526), where limit cycles are shown to appear in a system of two coupled nonlinear oscillators. In this problem, two oscillators $x_1$ and $x_2$, have (the same) damping and Kerr nonlinearity and are linearly coupled,
+Here we reconstruct the results of [Zambon et al., Phys Rev. A 102, 023526 (2020)](https://journals.aps.org/pra/abstract/10.1103/PhysRevA.102.023526), where limit cycles are shown to appear in a system of two coupled nonlinear oscillators. In this problem, two oscillators ``x_1`` and ``x_2``, have (the same) damping and Kerr nonlinearity and are linearly coupled,
 
 ```math
 \begin{align}
@@ -83,7 +83,7 @@ eqs = [d(x,t,2) + γ*d(x,t) + ω0^2*x + α*x^3 + 2*J*ω0*(x-y) - F0*cos(ω*t),
 diff_eq = DifferentialEquation(eqs, [x,y])
 ```
 
-The analysis of Zambon et al. uses a frame rotating at the pump frequency $\omega$ to describe both oscillators. For us, this means we expand both modes using $\omega$ to obtain the harmonic equations.
+The analysis of Zambon et al. uses a frame rotating at the pump frequency ``\omega`` to describe both oscillators. For us, this means we expand both modes using ``\omega`` to obtain the harmonic equations.
 
 ```@example lc
 add_harmonic!(diff_eq, x, ω)
@@ -92,7 +92,7 @@ add_harmonic!(diff_eq, y, ω)
 harmonic_eq = get_harmonic_equations(diff_eq)
 ```
 
-Solving for a range of drive amplitudes $F_0$,
+Solving for a range of drive amplitudes ``F_0``,
 
 ```@example lc
 fixed = (
@@ -116,9 +116,9 @@ p2 = plot(result, "u2^2 + v2^2")
 plot(p1, p2)
 ```
 
-According to Zambon et al., a limit cycle solution exists around $F_0 \cong 0.011$, which can be accessed by a jump from branch 1 in an upwards sweep of $F_0$. Since a limit cycle is not a steady state of our harmonic equations, it does not appear in the diagram. We do however see that branch 1 ceases to be stable around $F_0 \cong 0.010$, meaning a jump should occur.
+According to Zambon et al., a limit cycle solution exists around ``F_0 \cong 0.011``, which can be accessed by a jump from branch 1 in an upwards sweep of ``F_0``. Since a limit cycle is not a steady state of our harmonic equations, it does not appear in the diagram. We do however see that branch 1 ceases to be stable around ``F_0 \cong 0.010``, meaning a jump should occur.
 
-Let us try and simulate the limit cycle. We could in principle run a time-dependent simulation with a fixed value of $F_0$, but this would require a suitable initial condition. Instead, we will sweep $F_0$ upwards from a low starting value. To observe the dynamics just after the jump has occurred, we follow the sweep by a time interval where the system evolves under fixed parameters.
+Let us try and simulate the limit cycle. We could in principle run a time-dependent simulation with a fixed value of ``F_0``, but this would require a suitable initial condition. Instead, we will sweep ``F_0`` upwards from a low starting value. To observe the dynamics just after the jump has occurred, we follow the sweep by a time interval where the system evolves under fixed parameters.
 
 ```@example lc
 using OrdinaryDiffEqTsit5
@@ -139,9 +139,9 @@ Inspecting the amplitude as a function of time,
 plot(time_evo, "sqrt(u1^2 + v1^2)", harmonic_eq)
 ```
 
-we see that initially the sweep is adiabatic as it proceeds along the steady-state branch 1. At around $T = 2e6$, an instability occurs and $u_1(T)$ starts to rapidly oscillate. At that point, the sweep is stopped. Under free time evolution, the system then settles into a limit-cycle solution where the coordinates move along closed trajectories.
+we see that initially the sweep is adiabatic as it proceeds along the steady-state branch 1. At around ``T = 2e6``, an instability occurs and ``u_1(T)`` starts to rapidly oscillate. At that point, the sweep is stopped. Under free time evolution, the system then settles into a limit-cycle solution where the coordinates move along closed trajectories.
 
-By plotting the $u$ and $v$ variables against each other, we observe the limit cycle shapes in phase space,
+By plotting the ``u`` and ``v`` variables against each other, we observe the limit cycle shapes in phase space,
 
 ```@example lc
 p1 = plot(time_evo, ["u1", "v1"], harmonic_eq)

@@ -8,7 +8,7 @@ EditURL = "../../../examples/forward_transmission.jl"
 using HarmonicSteadyState, QuantumCumulants, Plots
 ````
 
-Consider a model of nonlinear magnon-magnon coupling, as described in [this](https://arxiv.org/abs/2506.11527) paper. The model describes  a three-wave mixing interaction between a strongly driven $k=0$ FMR mode and two parametricallly excited propagating modes with opposite momentum $\pm k$ and at half frequency. In this notebook, we will show how the mean-field approximation can be used to calculate steady states, and to calculate the $S_{21}$ transmission coefficient.
+Consider a model of nonlinear magnon-magnon coupling, as described in [this](https://arxiv.org/abs/2506.11527) paper. The model describes  a three-wave mixing interaction between a strongly driven ``k=0`` FMR mode and two parametricallly excited propagating modes with opposite momentum ``\pm k`` and at half frequency. In this notebook, we will show how the mean-field approximation can be used to calculate steady states, and to calculate the ``S_{21}`` transmission coefficient.
 
 ````@example forward_transmission
 hm = FockSpace(:magnon)
@@ -35,7 +35,7 @@ We can use this meanfield equations to construct a `HarmonicEquation` object in 
 harmonic_eq = HarmonicEquation(eqs_completed_RWA, param)
 ````
 
-Let's sweep the power of the drive $\Omega_d$, with $\Delta=0$, and solve for the steady state. The steady-state solutions show that the FMR mode saturates after a threshold power, followed by the coherent excitation of the parametrically induced counter-propagating modes.
+Let's sweep the power of the drive ``\Omega_d``, with ``\Delta=0``, and solve for the steady state. The steady-state solutions show that the FMR mode saturates after a threshold power, followed by the coherent excitation of the parametrically induced counter-propagating modes.
 
 ````@example forward_transmission
 drive_range = range(0, 1.8, 100)
@@ -44,13 +44,17 @@ varied = (Ωd => drive_range)
 result = get_steady_states(harmonic_eq, TotalDegree(), varied, fixed)
 
 plot(plot(result; y="sqrt(mᵣ^2 + mᵢ^2)"), plot(result; y="sqrt(cᵣ^2 + cᵢ^2)"))
-
-# Linear response and S21
 ````
 
-To find the response of the driven system to a second, weak probe, we use the method described [here](https://quantumengineeredsystems.github.io/HarmonicBalance.jl/stable/background/stability_response#linresp_background). Here, we calculate the response in the same rotating frame as the Hamiltonian. The linear response is related to the scattering parameter $S_{21}$ by
-$$S_{21}(\omega)=1-\sqrt{\kappa_{ext}} \chi(\omega),$$
-where $\kappa_{ext}$ is the coupling of the system to the measurement apparatus.
+# Linear response and S21
+
+To find the response of the driven system to a second, weak probe, we use the method described [here](https://quantumengineeredsystems.github.io/HarmonicBalance.jl/stable/background/stability_response#linresp_background). Here, we calculate the response in the same rotating frame as the Hamiltonian. The linear response is related to the scattering parameter ``S_{21}`` by
+
+```math
+S_{21}(\omega)=1-\sqrt{\kappa_{ext}} \chi(\omega),
+```
+
+where ``\kappa_{ext}`` is the coupling of the system to the measurement apparatus.
 
 The result below shows the characteristic splitting of the magnon resonance above the power threshold, which matches the experiment.
 
