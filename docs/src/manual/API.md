@@ -14,26 +14,17 @@ HarmonicEquation
 ```
 
 ```@docs
-QuestBase.source
-QuestBase.source_type
-```
-
-```@docs
 rearrange_standard
 rearrange_standard!
-QuestBase.rearrange!
 first_order_transform!
 is_rearranged_standard
 get_equations
-QuestBase.substitute_all
 ```
 
 ```@docs
 get_harmonic_equations
 get_krylov_equations
 add_harmonic!
-QuestBase.natural_variables
-QuestBase.parts
 HarmonicBalance.add_jacobian!
 ```
 

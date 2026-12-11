@@ -67,9 +67,9 @@ function get_krylov_equations(
 
     dEOM = deepcopy(diff_eom)
     !is_rearranged_standard(dEOM) ? rearrange_standard!(dEOM) : nothing
-    # a force on each natural equation, before dividing by the mass, follows the averaging
-    # to give the `forcing`
-    probed, forces = add_probe_forces(diff_eom, fast_time)
+    # a probe on each natural equation, before dividing by the mass, follows the averaging
+    # to give the `probe`
+    probed, probes = add_probes(diff_eom, fast_time)
     !is_rearranged_standard(probed) ? rearrange_standard!(probed) : nothing
     eom = van_der_Pol(probed, fast_time)
 
@@ -110,7 +110,7 @@ function get_krylov_equations(
             complex_amplitude(series[k], series[j], ω)
         end
     end
-    return remove_probe_forces!(eom, forces, dEOM)
+    return remove_probes!(eom, probes, dEOM)
 end
 function proper_krylov_system(diff_eom::QuestBase.DifferentialEquation, order::Int)
     order < 1 && error("The order of the Krylov-Bogoliubov method must be at least 1!")
