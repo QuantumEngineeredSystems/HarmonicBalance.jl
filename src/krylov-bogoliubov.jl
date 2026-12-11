@@ -99,9 +99,9 @@ function get_krylov_equations(
     eom.equations = averaged .~ getfield.(eom.equations, :rhs)
     # the natural variables follow from the averaged ones by the near-identity transformation
     eom.ansatz = Dict{Num,Vector{FourierComponent}}()
-    natural_variables = [collect(keys(dEOM.complex_variables)); get_variables(dEOM)]
+    natural_variables = QuestBase.natural_variables(dEOM)
     for (k, (x, imaginary)) in enumerate(outputs)
-        # the derivatives a lowering adds are no variables of the system
+        # the derivatives a lowering adds are no natural variables
         (imaginary || !any(isequal(x), natural_variables)) && continue
         j = findfirst(isequal((x, true)), outputs)
         eom.ansatz[x] = if isnothing(j)
@@ -115,16 +115,12 @@ function get_krylov_equations(
 end
 function proper_krylov_system(diff_eom::QuestBase.DifferentialEquation, order::Int)
     order < 1 && error("The order of the Krylov-Bogoliubov method must be at least 1!")
-    imaginary_parts = [last(parts) for parts in values(diff_eom.complex_variables)]
     orders = QuestBase.derivative_orders(diff_eom)
-    for x in get_variables(diff_eom)
-        any(isequal(x), imaginary_parts) && continue
-        harmonics = diff_eom.harmonics[x]
-        length(harmonics) > 1 &&
+    for x in QuestBase.natural_variables(diff_eom)
+        length(diff_eom.harmonics[x]) > 1 &&
             error("Krylov-Bogoliubov method only supports a single harmonic per variable!")
-        complex = any(parts -> isequal(first(parts), x), values(diff_eom.complex_variables))
-        n = orders[x]
-        if complex
+        n = orders[first(QuestBase.parts(diff_eom, x))]
+        if haskey(diff_eom.complex_variables, x)
             n == 1 || error(
                 "Krylov-Bogoliubov method supports complex variables of first order, but \
                 $x is of order $n.",
@@ -167,16 +163,13 @@ function van_der_Pol(eom::QuestBase.DifferentialEquation, t::Num)
     uv_idx = 1
     a_idx = 1
     D = Differential(t)
-    imaginary_parts = [last(parts) for parts in values(eom.complex_variables)]
-    for (nvar, n) in orders
-        any(isequal(nvar), imaginary_parts) && continue
-        i = findfirst(parts -> isequal(first(parts), nvar), eom.complex_variables)
-        if !isnothing(i)
+    for nvar in QuestBase.natural_variables(eom)
+        if haskey(eom.complex_variables, nvar)
             ω = Num(first(rotations(eom, nvar)))
-            hvar_u, hvar_v = complex_amplitude_variables(i, ω, t, uv_idx)
+            hvar_u, hvar_v = complex_amplitude_variables(nvar, ω, t, uv_idx)
             append!(vars, (hvar_u, hvar_v))
             u, v = hvar_u.symbol, hvar_v.symbol
-            re, im = eom.complex_variables[i]
+            re, im = eom.complex_variables[nvar]
             c, s = cos(ω * t), sin(ω * t)
             rules[re] = u * c + v * s
             rules[im] = v * c - u * s
@@ -184,7 +177,7 @@ function van_der_Pol(eom::QuestBase.DifferentialEquation, t::Num)
         elseif !is_rotated(eom, nvar)
             # the variable and its derivatives below its order, as the lowering names them;
             # each reads out as itself
-            for k in 0:(n - 1)
+            for k in 0:(orders[nvar] - 1)
                 state = Num(lower_varname(unwrap(nvar), unwrap(t), k))
                 rule, hvar = create_harmonic_variable(
                     state, Num(0), t, ZeroHarmonic; new_symbol="a" * string(a_idx)

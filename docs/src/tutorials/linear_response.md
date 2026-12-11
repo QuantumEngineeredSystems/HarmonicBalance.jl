@@ -124,8 +124,8 @@ end
 We can compute the squeezing of the steady states as follows:
 
 ```@example linresp
-eigvecs = eigenvectors(result, 1)
-squeezed = [squeeze.(eachcol(mat))[1] for mat in eigvecs]
+modes = eigenmodes(result, 1)
+squeezed = [squeeze(first(eachcol(m.vectors))) for m in modes]
 plot(range(0.95, 1.05, 100), squeezed, label="Squeezing of branch 1")
 ```
 

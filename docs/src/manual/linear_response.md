@@ -46,7 +46,7 @@ Harmonic
 
 ```@docs; canonical=false
 eigenvalues
-eigenvectors
+eigenmodes
 ```
 
 ## Plotting
