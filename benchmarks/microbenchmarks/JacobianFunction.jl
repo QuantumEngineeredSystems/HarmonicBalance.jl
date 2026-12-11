@@ -1,7 +1,8 @@
-using HarmonicBalance, BenchmarkTools
+using HarmonicBalance, HarmonicSteadyState, BenchmarkTools
 using Test
 
-using HarmonicBalance: Problem, substitute_all, _free_symbols, OrderedDict
+using HarmonicBalance: substitute_all, OrderedDict
+using HarmonicSteadyState: Problem, _free_symbols
 using Symbolics: build_function
 using FunctionWrappers: FunctionWrapper
 

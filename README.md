@@ -14,10 +14,10 @@
 
 ## Installation
 
-To install HarmonicBalance.jl, you can use the github repo or the Julia package manager,
+To install HarmonicBalance.jl, you can use the github repo or the Julia package manager. HarmonicBalance.jl derives the harmonic equations; [HarmonicSteadyState.jl](https://github.com/QuantumEngineeredSystems/HarmonicSteadyState.jl) solves them, so install both:
 ```julia
 using Pkg
-Pkg.add("HarmonicBalance")
+Pkg.add(["HarmonicBalance", "HarmonicSteadyState"])
 ```
 
 ## Documentation
@@ -32,7 +32,7 @@ Let's find the steady states of a driven Duffing resonator with nonlinear dampin
 <img src="/docs/images/github_readme_eq.png" width="450">
 
 ```julia
-using HarmonicBalance, Plots
+using HarmonicBalance, HarmonicSteadyState, Plots
 @variables α ω ω0 F η t x(t) # declare constant variables and a function x(t)
 diff_eq = DifferentialEquation(d(x,t,2) + ω0^2*x + α*x^3 + η*d(x,t)*x^2 ~ F*cos(ω*t), x)
 add_harmonic!(diff_eq, x, ω) # specify the ansatz x = u(T) cos(ωt) + v(T) sin(ωt)

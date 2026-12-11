@@ -1,4 +1,4 @@
-using HarmonicBalance, Plots
+using HarmonicBalance, HarmonicSteadyState, Plots
 using BenchmarkTools
 using HomotopyContinuation
 

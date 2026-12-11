@@ -9,7 +9,7 @@ In this example, we will show how we can understand the bifurcation lines of two
 Let us load the following packages into our environment:
 
 ````@example state_dependent_perturbation
-using HarmonicBalance, Plots;
+using HarmonicBalance, HarmonicSteadyState, Plots;
 HB = HarmonicBalance;
 HSS = HarmonicSteadyState;
 crange = (0, 9);

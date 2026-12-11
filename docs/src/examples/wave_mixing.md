@@ -9,7 +9,7 @@ EditURL = "../../../examples/wave_mixing.jl"
 We load the following packages into our environment:
 
 ````@example wave_mixing
-using HarmonicBalance, Plots
+using HarmonicBalance, HarmonicSteadyState, Plots
 using Plots.Measures
 using Random
 

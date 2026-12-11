@@ -5,7 +5,7 @@
 # a choice: `add_harmonic!` rotates a variable, and a variable without harmonics is averaged
 # as it is.
 
-using HarmonicBalance, Plots
+using HarmonicBalance, HarmonicSteadyState, Plots
 
 # ## A driven Kerr cavity
 # A complex variable is declared as `a(t)::Complex`. Its harmonic ansatz is

@@ -5,7 +5,7 @@ EditURL = "../../../examples/steady_state_sweep.jl"
 # Steady state sweeps
 
 ````@example steady_state_sweep
-using HarmonicBalance, SteadyStateDiffEq, ModelingToolkit
+using HarmonicBalance, HarmonicSteadyState, SteadyStateDiffEq, ModelingToolkit
 using BenchmarkTools, Plots, StaticArrays, LinearAlgebra
 using OrdinaryDiffEqRosenbrock, OrdinaryDiffEqTsit5
 using HarmonicBalance: OrderedDict

@@ -1,6 +1,6 @@
 # # Steady state sweeps
 
-using HarmonicBalance, SteadyStateDiffEq, ModelingToolkit
+using HarmonicBalance, HarmonicSteadyState, SteadyStateDiffEq, ModelingToolkit
 using BenchmarkTools, Plots, StaticArrays, LinearAlgebra
 using OrdinaryDiffEqRosenbrock, OrdinaryDiffEqTsit5
 using HarmonicBalance: OrderedDict
