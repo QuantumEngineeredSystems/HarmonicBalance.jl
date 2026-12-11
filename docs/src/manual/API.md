@@ -122,6 +122,4 @@ steady_state_sweep
 ```@docs
 ODEProblem
 ModelingToolkit.System
-ModelingToolkit.SciMLBase.SteadyStateProblem
-ModelingToolkit.SciMLBase.NonlinearProblem
 ```

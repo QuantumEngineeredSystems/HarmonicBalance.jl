@@ -32,9 +32,9 @@ plot(result_HB, "sqrt(u1^2+v1^2)")
 ````@example steady_state_sweep
 param = OrderedDict(merge(Dict(fixed), Dict(ω => 1.1)))
 x0 = [0, 0.0];
-prob_ss = SteadyStateProblem(
-    harmonic_eq, x0, param; in_place=false, u0_constructor=x -> SVector(x...)
-)
+sys = System(harmonic_eq)
+values = merge(Dict(unknowns(sys) .=> x0), param)
+prob_ss = SteadyStateProblem{false}(sys, values; jac=true, u0_constructor=x -> SVector(x...))
 
 varied = 6 => ω_range
 result_ss = steady_state_sweep(

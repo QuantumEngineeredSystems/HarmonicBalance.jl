@@ -1,6 +1,6 @@
 using HarmonicBalance
 using ModelingToolkitBase
-using OrdinaryDiffEqTsit5: Tsit5, solve, isinplace, ReturnCode
+using OrdinaryDiffEqTsit5: Tsit5, solve, ReturnCode
 using Test
 using Symbolics: Num
 
@@ -84,34 +84,14 @@ end
         end
     end
 
-    @testset "ODEProblem" begin
-        prob = ODEProblem(harmonic_eq, [1.0, 0.0], (0, 100), param)
+    @testset "problems from the System" begin
+        # `ODEProblem(::HarmonicEquation, ...)` belongs to HarmonicSteadyState; the
+        # ModelingToolkit route goes through the System
+        sys = System(harmonic_eq)
+        values = merge(Dict(unknowns(sys) .=> [1.0, 0.0]), Dict(param))
+        prob = ODEProblem(sys, values, (0, 100); jac=true)
         @test solve(prob, Tsit5()).retcode == ReturnCode.Success
-
-        @testset "parameter map types" begin
-            # https://github.com/QuantumEngineeredSystems/HarmonicBalance.jl/issues/452
-            for p in (Tuple(param), collect(param), Dict(param))
-                prob = ODEProblem(harmonic_eq, [1.0, 0.0], (0, 100), p)
-                @test solve(prob, Tsit5()).retcode == ReturnCode.Success
-            end
-        end
-
-        @testset "in-placeness" begin
-            oop = ODEProblem(harmonic_eq, [1.0, 0.0], (0, 100), param; in_place=false)
-            @test !isinplace(oop)
-            @test isinplace(ODEProblem{true}(harmonic_eq, [1.0, 0.0], (0, 100), param))
-            @test !isinplace(ODEProblem{false}(harmonic_eq, [1.0, 0.0], (0, 100), param))
-            @test solve(oop, Tsit5()).retcode == ReturnCode.Success
-        end
-    end
-
-    @testset "SteadyStateProblem" begin
-        for p in (Tuple(param), collect(param), Dict(param))
-            @test SteadyStateProblem(harmonic_eq, [1.0, 0.0], p).u0 == [1.0, 0.0]
-            @test NonlinearProblem(harmonic_eq, [1.0, 0.0], p).u0 == [1.0, 0.0]
-        end
-        @test !isinplace(SteadyStateProblem{false}(harmonic_eq, [1.0, 0.0], param))
-        @test !isinplace(NonlinearProblem{false}(harmonic_eq, [1.0, 0.0], param))
+        @test SteadyStateProblem(sys, values; jac=true).u0 == [1.0, 0.0]
     end
 end
 

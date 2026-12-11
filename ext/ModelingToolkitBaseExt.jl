@@ -2,7 +2,7 @@ module ModelingToolkitBaseExt
 
 using DocStringExtensions
 
-export System, ODEProblem, SteadyStateProblem, NonlinearProblem
+export System, ODEProblem
 
 using QuestBase: is_rearranged, rearrange_standard
 
@@ -15,8 +15,6 @@ using ModelingToolkitBase:
     ModelingToolkitBase,
     System,
     ODEProblem,
-    NonlinearProblem,
-    SteadyStateProblem,
     unknowns,
     @parameters,
     @mtkcompile,
@@ -64,8 +62,10 @@ add_harmonic!(diff_eq, x, ω) #
 harmonic_eq = get_harmonic_equations(diff_eq)
 
 sys = System(harmonic_eq)
-param = (α => 1.0, ω0 => 1.1, F => 0.01, γ => 0.01, ω => 1.1)
-ODEProblem(sys, [1.0, 0.0], (0, 100), param)
+param = Dict(α => 1.0, ω0 => 1.1, F => 0.01, γ => 0.01, ω => 1.1)
+u0 = Dict(unknowns(sys) .=> [1.0, 0.0])
+ODEProblem(sys, merge(u0, param), (0, 100); jac=true)
+SteadyStateProblem(sys, merge(u0, param); jac=true)
 ```
 """
 function ModelingToolkitBase.System(eom::HarmonicEquation)
@@ -109,9 +109,9 @@ diff_eq = DifferentialEquation(
 )
 sys = System(diff_eq)
 
-param = (α => 1.0, ω0 => 1.1, F => 0.01, γ => 0.01, ω => 1.1)
-
-ODEProblem(sys, [1.0, 0.0], (0, 100), param)
+param = Dict(α => 1.0, ω0 => 1.1, F => 0.01, γ => 0.01, ω => 1.1)
+u0 = Dict(unknowns(sys) .=> [1.0, 0.0])
+ODEProblem(sys, merge(u0, param), (0, 100))
 ```
 """
 function ModelingToolkitBase.System(diff_eq::DifferentialEquation)
@@ -139,7 +139,9 @@ end
 @doc """
 $(TYPEDSIGNATURES)
 
-Creates and ModelingToolkitBase.ODEProblem from a DifferentialEquation or HarmonicEquation.
+Creates and ModelingToolkitBase.ODEProblem from a DifferentialEquation. For a
+`HarmonicEquation`, `ODEProblem` is defined by HarmonicSteadyState; to use ModelingToolkit,
+build the problem from its `System(eom)`.
 
 The parameters `p` can be any map of symbolic variables to values: a `Dict`, or a
 `Vector` or `Tuple` of pairs. Whether the generated function is in-place is set with
@@ -155,32 +157,25 @@ using ModelingToolkitBase, StaticArrays
 diff_eq = DifferentialEquation(
     d(x, t, 2) + ω0^2 * x + α * x^3 + γ * d(x, t) ~ F * cos(ω * t), x
 )
-add_harmonic!(diff_eq, x, ω) #
-harmonic_eq = get_harmonic_equations(diff_eq)
 
 param = (α => 1.0, ω0 => 1.1, F => 0.01, γ => 0.01, ω => 1.1)
 
 # in place (most performant for large systems)
-ODEProblem(harmonic_eq, [1.0, 0.0], (0, 100), param)
+ODEProblem(diff_eq, [1.0, 0.0], (0, 100), param)
 
 # out of place (most performant for small systems with StaticArrays)
 ODEProblem(
-    harmonic_eq, [1.0, 0.0], (0, 100), param;
+    diff_eq, [1.0, 0.0], (0, 100), param;
     in_place=false, u0_constructor=x -> SVector(x...)
 )
 
 # the in-placeness can also be set with a type parameter
-ODEProblem{false}(harmonic_eq, [1.0, 0.0], (0, 100), param)
+ODEProblem{false}(diff_eq, [1.0, 0.0], (0, 100), param)
 ```
 
 """
 function ModelingToolkitBase.ODEProblem(
-    eom::Union{HarmonicEquation,DifferentialEquation},
-    u0,
-    tspan::Tuple,
-    p;
-    in_place=true,
-    kwargs...,
+    eom::DifferentialEquation, u0, tspan::Tuple, p; in_place=true, kwargs...
 )
     sys = System(eom)
     dict = merge(isempty(u0) ? Dict() : Dict(unknowns(sys) .=> u0), varmap_to_dict(p))
@@ -193,94 +188,9 @@ function ModelingToolkitBase.ODEProblem(
 end
 
 function ModelingToolkitBase.ODEProblem{iip}(
-    eom::Union{HarmonicEquation,DifferentialEquation}, u0, tspan::Tuple, p; kwargs...
+    eom::DifferentialEquation, u0, tspan::Tuple, p; kwargs...
 ) where {iip}
     return ODEProblem(eom, u0, tspan, p; in_place=iip, kwargs...)
-end
-
-@doc """
-$(TYPEDSIGNATURES)
-
-Creates and ModelingToolkitBase.NonlinearProblem from a HarmonicEquation.
-
-The parameters `p` can be any map of symbolic variables to values: a `Dict`, or a
-`Vector` or `Tuple` of pairs. Whether the generated function is in-place is set with
-the `in_place` keyword or, equivalently, with the `NonlinearProblem{iip}` type parameter.
-
-### Example
-```julia
-using ModelingToolkitBase, StaticArrays
-
-@variables α ω ω0 F γ t x(t)
-diff_eq = DifferentialEquation(
-    d(x, t, 2) + ω0^2 * x + α * x^3 + γ * d(x, t) ~ F * cos(ω * t), x
-)
-add_harmonic!(diff_eq, x, ω) #
-harmonic_eq = get_harmonic_equations(diff_eq)
-
-
-param = (α => 1.0, ω0 => 1.1, F => 0.01, γ => 0.01, ω => 1.1)
-
-NonlinearProblem(harmonic_eq, [1.0, 0.0], param)
-```
-"""
-function ModelingToolkitBase.NonlinearProblem(
-    eom::HarmonicEquation, u0, p; in_place=true, kwargs...
-)
-    ss_prob = SteadyStateProblem(eom, u0, p; in_place, kwargs...)
-    return NonlinearProblem(ss_prob)
-end
-
-function ModelingToolkitBase.NonlinearProblem{iip}(
-    eom::HarmonicEquation, u0, p; kwargs...
-) where {iip}
-    return NonlinearProblem(eom, u0, p; in_place=iip, kwargs...)
-end
-
-@doc """
-$(TYPEDSIGNATURES)
-
-Creates and ModelingToolkitBase.SteadyStateProblem from a HarmonicEquation.
-
-The parameters `p` can be any map of symbolic variables to values: a `Dict`, or a
-`Vector` or `Tuple` of pairs. Whether the generated function is in-place is set with
-the `in_place` keyword or, equivalently, with the `SteadyStateProblem{iip}` type
-parameter.
-
-### Example
-```julia
-using ModelingToolkitBase, StaticArrays
-
-@variables α ω ω0 F γ t x(t)
-diff_eq = DifferentialEquation(
-    d(x, t, 2) + ω0^2 * x + α * x^3 + γ * d(x, t) ~ F * cos(ω * t), x
-)
-add_harmonic!(diff_eq, x, ω) #
-harmonic_eq = get_harmonic_equations(diff_eq)
-
-
-param = (α => 1.0, ω0 => 1.1, F => 0.01, γ => 0.01, ω => 1.1)
-
-SteadyStateProblem(harmonic_eq, [1.0, 0.0], param)
-```
-"""
-function ModelingToolkitBase.SteadyStateProblem(
-    eom::HarmonicEquation, u0, p; in_place=true, kwargs...
-)
-    sys = System(eom)
-    dict = merge(isempty(u0) ? Dict() : Dict(unknowns(sys) .=> u0), varmap_to_dict(p))
-    if !in_place # out-of-place
-        prob = SteadyStateProblem{false}(sys, dict; jac=true, kwargs...)
-    else # in-place
-        prob = SteadyStateProblem{true}(sys, dict; jac=true, kwargs...)
-    end # compute jacobian for performance
-    return prob
-end
-
-function ModelingToolkitBase.SteadyStateProblem{iip}(
-    eom::HarmonicEquation, u0, p; kwargs...
-) where {iip}
-    return SteadyStateProblem(eom, u0, p; in_place=iip, kwargs...)
 end
 
 end # module
