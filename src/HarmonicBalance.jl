@@ -58,9 +58,6 @@ include("HarmonicEquation.jl")
 include("lie_transform.jl")
 include("krylov-bogoliubov.jl")
 
-using Reexport: @reexport
-@reexport using HarmonicSteadyState
-
 # Precompilation setup
 using PrecompileTools: @setup_workload, @compile_workload
 @setup_workload begin

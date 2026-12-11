@@ -5,15 +5,17 @@ You can simply run the following command in the Julia REPL:
 
 ```julia
 julia> using Pkg
-julia> Pkg.add("HarmonicBalance")
+julia> Pkg.add(["HarmonicBalance", "HarmonicSteadyState"])
 ```
 
 or
 
 ```julia
 julia> ] # `]` should be pressed
-julia> Pkg.add("HarmonicBalance")
+pkg> add HarmonicBalance HarmonicSteadyState
 ```
+
+HarmonicBalance.jl derives the harmonic equations and HarmonicSteadyState.jl solves them, so a complete workflow loads both: `using HarmonicBalance, HarmonicSteadyState`.
 
 You can check which version you have installed with the command
 
@@ -33,7 +35,7 @@ Let us find the steady states of an external driven Duffing oscillator with nonl
 ```
 
 ```@example getting_started
-using HarmonicBalance, Plots
+using HarmonicBalance, HarmonicSteadyState, Plots
 @variables α ω ω0 F t η x(t) # declare constant variables and a function x(t)
 eom = d(x,t,2) + ω0^2*x + α*x^3 + η*d(x,t)*x^2 ~ F*cos(ω*t)
 diff_eq = DifferentialEquation(eom, x)

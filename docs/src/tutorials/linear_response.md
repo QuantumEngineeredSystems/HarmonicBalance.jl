@@ -6,7 +6,7 @@ Here we calculate the white noise response of a simple nonlinear system. A set o
 We start by defining the [Duffing oscillator](@ref Duffing)
 
 ```@example linresp
-using HarmonicBalance
+using HarmonicBalance, HarmonicSteadyState
 using Plots.Measures: mm
 @variables α, ω, ω0, F, γ, t, x(t); # declare constant variables and a function x(t)
 

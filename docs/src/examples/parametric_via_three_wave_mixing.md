@@ -5,7 +5,7 @@ EditURL = "../../../examples/parametric_via_three_wave_mixing.jl"
 # Parametric Pumping via Three-Wave Mixing
 
 ````@example parametric_via_three_wave_mixing
-using HarmonicBalance, Plots
+using HarmonicBalance, HarmonicSteadyState, Plots
 using Plots.Measures
 using Random
 ````

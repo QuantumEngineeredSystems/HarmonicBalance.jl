@@ -5,7 +5,7 @@ EditURL = "../../../examples/harmonic_oscillator_KB_vs_HB.jl"
 Harmonic oscillator: comparison of KB and HB methods
 
 ````@example harmonic_oscillator_KB_vs_HB
-using HarmonicBalance, Plots
+using HarmonicBalance, HarmonicSteadyState, Plots
 
 @variables ω ω0 F γ t x(t)
 diff_eq = DifferentialEquation(d(x, t, 2) + ω0^2 * x + γ * d(x, t) ~ F * cos(ω * t), x)
