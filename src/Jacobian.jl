@@ -7,9 +7,19 @@ function that takes a solution dictionary to give the numerical Jacobian.
 $(SIGNATURES)
 
 Obtain the symbolic Jacobian matrix of `eom`.
-This is the linearised left-hand side of F(u) = du/dT.
+This is the linearised left-hand side of F(u) = du/dT, so `eom` must be of first order.
 """
 function get_Jacobian(eom::HarmonicEquation)::Matrix{Num}
+    for var in get_variables(eom)
+        order = QuestBase.derivative_order(eom, var)
+        order > 1 && throw(
+            ArgumentError(
+                "The harmonic equations keep the derivative of order $order of $var, so \
+                they are no first-order flow du/dT = F(u) with a Jacobian. Stability \
+                analysis uses the polynomial eigenvalue problem of all derivatives instead.",
+            ),
+        )
+    end
     rearr = !is_rearranged(eom) ? rearrange_standard(eom) : eom
     lhs = remove_brackets(rearr)
     vars = Num[remove_brackets(var) for var in eom.variables]

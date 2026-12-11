@@ -99,8 +99,10 @@ function get_krylov_equations(
     eom.equations = averaged .~ getfield.(eom.equations, :rhs)
     # the natural variables follow from the averaged ones by the near-identity transformation
     eom.ansatz = Dict{Num,Vector{FourierComponent}}()
+    natural_variables = [collect(keys(dEOM.complex_variables)); get_variables(dEOM)]
     for (k, (x, imaginary)) in enumerate(outputs)
-        imaginary && continue
+        # the derivatives a lowering adds are no variables of the system
+        (imaginary || !any(isequal(x), natural_variables)) && continue
         j = findfirst(isequal((x, true)), outputs)
         eom.ansatz[x] = if isnothing(j)
             series[k]
@@ -126,7 +128,7 @@ function proper_krylov_system(diff_eom::QuestBase.DifferentialEquation, order::I
                 "Krylov-Bogoliubov method supports complex variables of first order, but \
                 $x is of order $n.",
             )
-        elseif !isempty(harmonics) && n != 2
+        elseif is_rotated(diff_eom, x) && n != 2
             error(
                 "The real variable $x is of order $n, so it has no rotating frame: only a \
                 second-order variable rotates, as `u cos(ωt) - v sin(ωt)`. Remove its \
@@ -184,7 +186,7 @@ function van_der_Pol(eom::QuestBase.DifferentialEquation, t::Num)
             rules[re] = u * c + v * s
             rules[im] = v * c - u * s
             uv_idx += 1
-        elseif isempty(eom.harmonics[nvar])
+        elseif !is_rotated(eom, nvar)
             # the variable and its derivatives below its order, as the lowering names them;
             # each reads out as itself
             for k in 0:(n - 1)
@@ -244,14 +246,15 @@ function complex_amplitude(
     terms = FourierComponent[]
     for ν in frequencies
         (cᵣ, sᵣ), (cᵢ, sᵢ) = coefficients(real, ν), coefficients(imaginary, ν)
-        if isequal(ν, 0)
-            push!(terms, FourierComponent(ω, cᵣ, cᵢ))
+        candidates = if isequal(ν, 0)
+            [(ω, cᵣ, cᵢ)]
         else
-            push!(
-                terms,
-                FourierComponent(ω + ν, (cᵣ - sᵢ) / 2, (cᵢ + sᵣ) / 2),
-                FourierComponent(ω - ν, (cᵣ + sᵢ) / 2, (cᵢ - sᵣ) / 2),
-            )
+            [(ω + ν, (cᵣ - sᵢ) / 2, (cᵢ + sᵣ) / 2), (ω - ν, (cᵣ + sᵢ) / 2, (cᵢ - sᵣ) / 2)]
+        end
+        for (frequency, cosine, sine) in candidates
+            cosine, sine = Symbolics.expand(cosine), Symbolics.expand(sine)
+            iszero(cosine) && iszero(sine) && continue
+            push!(terms, FourierComponent(frequency, cosine, sine))
         end
     end
     return terms

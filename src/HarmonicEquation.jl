@@ -154,8 +154,9 @@ end
 """
 $(TYPEDSIGNATURES)
 
-The harmonic ansatz of `diff_eom` followed by the slow flow, equal to
-`slow_flow(harmonic_ansatz(diff_eom, fast_time); fast_time, slow_time, degree)`.
+The harmonic ansatz of `diff_eom` followed by the slow flow. For rotated variables it equals
+`slow_flow(harmonic_ansatz(diff_eom, fast_time); fast_time, slow_time, degree)`, which also
+drops the derivatives of a variable that is not rotated from `degree` on.
 
 Rather than substituting the ansatz into the equations, expanding every derivative there
 and then rewriting the result, each derivative of a natural variable is written down in
@@ -198,7 +199,7 @@ function slow_flow_ansatz(
         nvar, order = derivative_of(node, natural_variables, fast_time)
         order < 0 && continue
         # a variable that is not rotated is its own slow variable, and keeps every derivative
-        kept = isempty(diff_eom.harmonics[nvar]) ? order + 1 : degree
+        kept = is_rotated(diff_eom, nvar) ? degree : order + 1
         rules[Num(node)] = sum(contributions[nvar]; init=Num(0)) do (sign, hvar)
             return sign * harmonic_derivative(
                 hvar, order, pieces; fast_time, slow_time, degree=kept
@@ -440,6 +441,21 @@ function get_harmonic_equations(
 )
     slow_time = isnothing(slow_time) ? (@variables T; T) : slow_time
     fast_time = isnothing(fast_time) ? get_independent_variables(diff_eom)[1] : fast_time
+    # the zero harmonic of a variable that is not rotated drops the time dependence of its
+    # equation, such as a drive
+    for (x, eq) in diff_eom.equations
+        is_rotated(diff_eom, x) && continue
+        any(isequal(unwrap(fast_time)), Symbolics.get_variables(eq.lhs - eq.rhs)) ||
+            continue
+        throw(
+            ArgumentError(
+                "The equation of $x depends on $fast_time, but $x has no harmonics, so \
+                harmonic balance keeps only its zero harmonic and drops that dependence. \
+                Add a harmonic with `add_harmonic!`, or average the fast oscillation with \
+                `get_krylov_equations`."
+            ),
+        )
+    end
 
     # a force on each natural equation follows the derivation, to give its `forcing`
     probed, forces = add_probe_forces(diff_eom, fast_time)
@@ -448,12 +464,29 @@ function get_harmonic_equations(
     eom = slow_flow_ansatz(probed; fast_time, slow_time, degree)
     # perform averaging over the frequencies originally specified in dEOM
     fourier_transform!(eom, fast_time)
-    # drop higher powers of the first-order derivatives
-    eom = drop_powers(eom, d(get_variables(eom), slow_time), 2)
+    # drop higher powers of the first-order derivatives of the rotated variables; those of a
+    # variable that is not rotated are not small
+    rotated = Num[
+        hvar.symbol for hvar in eom.variables if is_rotated(diff_eom, hvar.natural_variable)
+    ]
+    eom = drop_powers(eom, d(rotated, slow_time), 2)
     remove_probe_forces!(eom, forces, diff_eom)
 
     explicit_jacobian == true ? add_jacobian!(eom) : nothing
     return eom
+end
+
+"""
+Whether the natural variable `var` of `diff_eom`, or the complex variable whose parts it
+holds, rotates: whether it has a harmonic other than zero.
+"""
+function is_rotated(diff_eom::DifferentialEquation, var::Num)
+    key = if haskey(diff_eom.complex_variables, var)
+        first(diff_eom.complex_variables[var])
+    else
+        var
+    end
+    return any(ω -> !isequal(ω, 0), diff_eom.harmonics[key])
 end
 
 """

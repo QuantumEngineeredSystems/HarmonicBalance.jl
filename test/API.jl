@@ -27,8 +27,9 @@ end
     ]
     dEOM = DifferentialEquation(natural_equation, [x, y])
 
-    # a variable without harmonics is not rotated: harmonic balance takes its zero harmonic
-    @test [hv.kind for hv in get_harmonic_equations(dEOM).variables] == [QuestBase.ZeroHarmonic, QuestBase.ZeroHarmonic]
+    # a variable without harmonics is not rotated: harmonic balance takes its zero harmonic,
+    # which would drop the drive of x
+    @test_throws ArgumentError get_harmonic_equations(dEOM)
 
     add_harmonic!(dEOM, x, ω)
     @test [hv.kind for hv in get_harmonic_equations(dEOM).variables] == [QuestBase.CosineQuadrature, QuestBase.SineQuadrature, QuestBase.ZeroHarmonic]

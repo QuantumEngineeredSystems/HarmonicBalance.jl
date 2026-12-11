@@ -116,7 +116,6 @@ end
         # zero harmonic and an even power
         (system([d(x, t, 2) + ω0^2 * x + α * x^2 ~ F * cos(ω * t)], [x], [x => [0, ω]]), 2),
         # only a zero harmonic: the slow flow removes the inertia `η`, a parameter still
-        (system([η * d(x, t, 2) + ω0^2 * x + α * x^3 ~ F], [x], [x => [0]]), 2),
         # harmonics that are sums of parameters
         (
             system(
@@ -166,6 +165,11 @@ end
         )
         @test isequal(closed.parameters, generic.parameters)
     end
+    # a zero harmonic alone rotates nothing, so it keeps the derivatives the slow flow drops
+    static = system([η * d(x, t, 2) + ω0^2 * x + α * x^3 ~ F], [x], [x => [0]])
+    closed = HarmonicBalance.slow_flow_ansatz(static; fast_time=t, slow_time=T, degree=2)
+    @variables a1(T)
+    @test isequal(only(closed.equations), η * d(a1, T, 2) + ω0^2 * a1 + α * a1^3 ~ F)
 end
 
 @testset "forcing" begin

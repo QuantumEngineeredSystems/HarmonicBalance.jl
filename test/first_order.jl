@@ -44,9 +44,12 @@ end
 @testset "unrotated variables" begin
     logistic = d(x, t) ~ γ * x - x^3 + F * cos(ω * t) * x
     diff_eq = DifferentialEquation(logistic, x)
-    # harmonic balance takes the zero harmonic of a variable without harmonics
-    harmonic = get_harmonic_equations(diff_eq)
-    @test only(harmonic.variables).kind == ZeroHarmonic
+    # harmonic balance would take the zero harmonic of a variable without harmonics, which
+    # drops the drive
+    @test_throws ArgumentError get_harmonic_equations(diff_eq)
+    @test only(
+        get_harmonic_equations(DifferentialEquation(d(x, t) ~ γ * x - x^3, x)).variables
+    ).kind == ZeroHarmonic
     # Krylov-Bogoliubov averages it as it is, with the drive in the near-identity transformation
     for order in (1, 2)
         eom = get_krylov_equations(diff_eq; order)
@@ -81,18 +84,21 @@ end
     eom = get_krylov_equations(kapitza; order=3)
     @variables a1(T) a2(T)
     @test all(is_flow.(eom.equations, [a1, a2], [a2, -(γ + A^2 * ω^2 / 2) * a1]))
-    @test Set(keys(eom.ansatz)) ==
-        Set([x, Num(HarmonicBalance.lower_varname(x.val, t.val, 1))])
+    # the velocity the lowering adds is no variable of the system
+    @test isequal(collect(keys(eom.ansatz)), [x])
 
     # an unrotated variable keeps every derivative, a rotated one none beyond the slow flow
-    jerk = DifferentialEquation(
-        d(x, t, 3) + d(x, t, 2) + d(x, t) + x + A * x^3 ~ F * cos(ω * t), x
-    )
-    harmonic = get_harmonic_equations(jerk)
+    free = DifferentialEquation(d(x, t, 3) + d(x, t, 2) + d(x, t) + x + A * x^3 ~ 0, x)
+    harmonic = get_harmonic_equations(free)
     @test vanishes(
         residual(only(harmonic.equations)) -
         (d(a1, T, 3) + d(a1, T, 2) + d(a1, T) + a1 + A * a1^3),
     )
+    # its zero harmonic would drop a drive
+    jerk = DifferentialEquation(
+        d(x, t, 3) + d(x, t, 2) + d(x, t) + x + A * x^3 ~ F * cos(ω * t), x
+    )
+    @test_throws ArgumentError get_harmonic_equations(jerk)
     add_harmonic!(jerk, x, ω)
     harmonic = get_harmonic_equations(jerk)
     @test !any(
@@ -103,4 +109,27 @@ end
         harmonic.equations,
     )
     @test_throws ErrorException get_krylov_equations(jerk; order=1)
+end
+
+@testset "variables that are not rotated" begin
+    @variables a1(T) μ
+    # the powers of the velocity of a variable that is not rotated are kept
+    rayleigh = DifferentialEquation(d(x, t, 2) - μ * (1 - d(x, t)^2) * d(x, t) + x ~ 0, x)
+    @test vanishes(
+        residual(only(get_harmonic_equations(rayleigh).equations)) -
+        (d(a1, T, 2) - μ * (1 - d(a1, T)^2) * d(a1, T) + a1),
+    )
+    # a zero harmonic rotates nothing, as no harmonic
+    oscillator = d(x, t, 2) + γ * d(x, t) + x ~ F
+    none = get_harmonic_equations(DifferentialEquation(oscillator, x))
+    zero = DifferentialEquation(oscillator, x)
+    add_harmonic!(zero, x, 0)
+    @test vanishes(
+        residual(only(get_harmonic_equations(zero).equations)) -
+        residual(only(none.equations)),
+    )
+    @test isequal(
+        get_variables(get_krylov_equations(zero; order=1)),
+        get_variables(get_krylov_equations(DifferentialEquation(oscillator, x); order=1)),
+    )
 end
