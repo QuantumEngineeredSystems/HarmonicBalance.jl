@@ -568,22 +568,38 @@ set `source` as the system `eom` was derived from.
 """
 function remove_probes!(eom::HarmonicEquation, probes, source::DifferentialEquation)
     unprobed = Dict(ξ => 0 for ξ in values(probes))
-    # the response of `y` to the probe along the ansatz term of `hv`; the derivatives below
-    # the order of an unrotated variable, which Krylov-Bogoliubov averages as variables of
-    # their own, are not probed
-    function response(y, hv)
+    symbols = Dict(unwrap(ξ) => ξ for ξ in values(probes))
+    # the derivatives of `y` by the probes at no probe; a term of the sum `y` is only
+    # differentiated by the probes it contains
+    function derivatives(y)
+        z = unwrap(y)
+        issum = SymbolicUtils.iscall(z) && SymbolicUtils.operation(z) === (+)
+        out = Dict{Num,Num}()
+        for term in (issum ? SymbolicUtils.arguments(z) : (z,)), v in get_variables(term)
+            haskey(symbols, v) || continue
+            ξ = symbols[v]
+            ∂ = substitute_all(expand_derivatives(Differential(ξ)(Num(term))), unprobed)
+            out[ξ] = get(out, ξ, Num(0)) + ∂
+        end
+        return out
+    end
+    # the response, from the `derivatives` of an expression, to the probe along the ansatz
+    # term of `hv`; the derivatives below the order of an unrotated variable, which
+    # Krylov-Bogoliubov averages as variables of their own, are not probed
+    function response(∂s, hv)
         key = (hv.natural_variable, hv.ω, hv.kind)
         haskey(probes, key) || return Num(0)
-        return substitute_all(expand_derivatives(Differential(probes[key])(y)), unprobed)
+        return get(∂s, probes[key], Num(0))
     end
-    eom.probe = [
-        -response(eq.lhs - eq.rhs, hv) for eq in eom.equations, hv in eom.variables
-    ]
+    ∂eqs = [derivatives(eq.lhs - eq.rhs) for eq in eom.equations]
+    eom.probe = [-response(∂, hv) for ∂ in ∂eqs, hv in eom.variables]
     eom.equations = substitute_all(eom.equations, unprobed)
     eom.ansatz_probe = Dict(
         x => FourierComponent[
-            FourierComponent(c.frequency, response(c.cosine, hv), response(c.sine, hv))
-            for c in series, hv in eom.variables
+            FourierComponent(c.frequency, response(∂c, hv), response(∂s, hv)) for
+            (c, ∂c, ∂s) in
+            zip(series, derivatives.(getfield.(series, :cosine)), derivatives.(getfield.(series, :sine))),
+            hv in eom.variables
         ] for (x, series) in eom.ansatz
     )
     eom.ansatz = Dict(
