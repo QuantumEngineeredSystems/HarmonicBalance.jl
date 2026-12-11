@@ -49,4 +49,11 @@ end
     @test !hasnan(explicit_eq.jacobian)
     @test isequal(explicit_eq.jacobian, HarmonicBalance.get_Jacobian(harmonic_eq))
     @test_throws MethodError get_harmonic_equations(diff_eq; jacobian=true)
+
+    # with the second derivatives, the Jacobian is that of the lowered first-order flow
+    @test size(HarmonicBalance.get_Jacobian(get_harmonic_equations(diff_eq; degree=3))) ==
+        (4, 4)
+    @test_throws ArgumentError get_harmonic_equations(
+        diff_eq; degree=3, explicit_jacobian=true
+    )
 end

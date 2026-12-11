@@ -89,7 +89,11 @@ function ansatz_contributions(
     )
     # a component at zero frequency is the zero harmonic of its part
     as(hv, kind) = HarmonicVariable(
-        hv.symbol, hv.name, isequal(hv.ω, 0) ? ZeroHarmonic : kind, hv.ω, hv.natural_variable
+        hv.symbol,
+        hv.name,
+        isequal(hv.ω, 0) ? ZeroHarmonic : kind,
+        hv.ω,
+        hv.natural_variable,
     )
     for hv in vars
         hv.kind == ImaginaryPart && continue
@@ -458,7 +462,7 @@ function get_harmonic_equations(
                 "The equation of $x depends on $fast_time, but $x has no nonzero harmonic, \
                 so harmonic balance keeps only its zero harmonic and drops that dependence. \
                 Add a harmonic with `add_harmonic!`, or average the fast oscillation with \
-                `get_krylov_equations`."
+                `get_krylov_equations`.",
             ),
         )
     end
