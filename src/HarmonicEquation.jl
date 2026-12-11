@@ -455,8 +455,8 @@ function get_harmonic_equations(
         end || continue
         throw(
             ArgumentError(
-                "The equation of $x depends on $fast_time, but $x has no harmonics, so \
-                harmonic balance keeps only its zero harmonic and drops that dependence. \
+                "The equation of $x depends on $fast_time, but $x has no nonzero harmonic, \
+                so harmonic balance keeps only its zero harmonic and drops that dependence. \
                 Add a harmonic with `add_harmonic!`, or average the fast oscillation with \
                 `get_krylov_equations`."
             ),

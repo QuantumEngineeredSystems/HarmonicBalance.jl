@@ -15,7 +15,8 @@ function get_Jacobian(eom::HarmonicEquation)::Matrix{Num}
             ArgumentError(
                 "The harmonic equations keep the derivative of order $order of $var, so \
                 they are no first-order flow du/dT = F(u) with a Jacobian. Stability \
-                analysis uses the polynomial eigenvalue problem of all derivatives instead.",
+                analysis uses the polynomial eigenvalue problem of all derivatives instead, so \
+                derive them without `explicit_jacobian=true`.",
             ),
         )
     end
