@@ -403,6 +403,9 @@ the equations are linear in the time-derivatives.
 `degree=2` gives the first-order slow flow; `degree=3` keeps the second derivatives so that
 stability and linear response use the Floquet exponents of the polynomial eigenvalue problem
 (recommended for multi-harmonic ansätze). The steady states do not depend on `degree`.
+A rotated variable whose equation is of order `n` keeps all its derivatives for
+`degree = n + 1`, which is Hill's method and gives all its Floquet exponents; a smaller
+`degree` gives only those near the harmonics of the ansatz.
 
 `explicit_jacobian` fills in the symbolic Jacobian of the rearranged system, see
 [`add_jacobian!`](@ref). It defaults to `false`: stability analysis evaluates the Jacobian
