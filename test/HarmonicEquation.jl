@@ -169,6 +169,10 @@ end
     closed = HarmonicBalance.slow_flow_ansatz(static; fast_time=t, slow_time=T, degree=2)
     @variables a1(T)
     @test isequal(only(closed.equations), η * d(a1, T, 2) + ω0^2 * a1 + α * a1^3 ~ F)
+    generic = HarmonicBalance.slow_flow(
+        HarmonicBalance.harmonic_ansatz(static, t); fast_time=t, slow_time=T, degree=2
+    )
+    @test isequal(closed.equations, generic.equations)
 end
 
 @testset "probe" begin
