@@ -547,6 +547,7 @@ function add_probes(diff_eom::DifferentialEquation, time::Num)
     probed = copy(diff_eom)
     probes = OrderedDict{Tuple{Num,Num,HarmonicKind},Num}()
     probe(key) = probes[key] = Symbolics.variable(gensym(:probe))
+    forcing = Dict{Num,Num}()
     for x in QuestBase.natural_variables(diff_eom)
         parts = QuestBase.parts(diff_eom, x)
         terms = zeros(Num, length(parts))
@@ -565,9 +566,17 @@ function add_probes(diff_eom::DifferentialEquation, time::Num)
             end
         end
         for (p, term) in zip(parts, terms)
-            eq = probed.equations[p]
-            probed.equations[p] = eq.lhs ~ eq.rhs + term
+            forcing[p] = term
         end
+    end
+    eq_vars = collect(keys(diff_eom.equations))
+    fvec = Num[forcing[p] for p in eq_vars]
+    if !isnothing(diff_eom.probe)
+        fvec = diff_eom.probe * fvec
+    end
+    for (p, term) in zip(eq_vars, fvec)
+        eq = probed.equations[p]
+        probed.equations[p] = eq.lhs ~ eq.rhs + term
     end
     return probed, probes
 end
