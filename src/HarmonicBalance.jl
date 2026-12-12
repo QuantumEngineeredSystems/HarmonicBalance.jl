@@ -46,7 +46,6 @@ using Symbolics:
     expand_derivatives,
     get_variables,
     Differential,
-    diff2term,
     lower_varname
 
 using SymbolicUtils: SymbolicUtils, BasicSymbolic, SymReal, add_worker, mul_worker, unwrap

@@ -3,9 +3,11 @@ $(TYPEDSIGNATURES)
 
 Apply the Krylov-Bogoliubov averaging method to a specific `order` to obtain a set of ODEs (the slow-flow equations) governing the harmonics of `diff_eom`.
 
-`diff_eom` is lowered to first order and put in the frame of each harmonic, giving
-``\\dot u = f(u, t)`` with ``f`` periodic in the fast time ``t``: by van der Pol for a real
-second-order variable, as ``(u + i v) e^{-i\\omega t}`` for a complex first-order one. A
+`diff_eom` is lowered to first order and put in the frame of its harmonics, giving
+``\\dot u = f(u, t)`` with ``f`` periodic in the fast time ``t``. A variable of order ``n``
+takes ``n`` amplitudes, one per state: a real one ``n/2`` distinct nonzero harmonics, as
+``u \\cos\\omega t - v \\sin\\omega t`` each (van der Pol), plus the zero harmonic if ``n`` is
+odd; a complex one ``n`` distinct harmonics, as ``\\sum_j (u_j + i v_j) e^{-i\\omega_j t}``. A
 variable without harmonics, of any order, is averaged as it is, which gives the
 high-frequency expansion. A near-identity change of variables then removes the time
 dependence order by order, leaving the autonomous slow flow ``\\sum_n g_n / n!``. Each order
@@ -71,7 +73,7 @@ function get_krylov_equations(
     # to give the `probe`
     probed, probes = add_probes(diff_eom, fast_time)
     !is_rearranged_standard(probed) ? rearrange_standard!(probed) : nothing
-    eom = van_der_Pol(probed, fast_time)
+    eom, readouts = van_der_Pol(probed, fast_time)
 
     eom = slow_flow(eom; fast_time=fast_time, slow_time=slow_time, degree=2)
 
@@ -79,21 +81,19 @@ function get_krylov_equations(
     field = Num[eq.lhs for eq in eom.equations]
     # the ansatz u cos(ωt) - v sin(ωt) of `van_der_Pol` turns into u cos(ωt) + v sin(ωt)
     reflected = [hvar.kind == SineQuadrature for hvar in eom.variables]
-    # each natural variable is the sum of its variables times their carriers; the parts of
-    # a complex variable are read out on their own, as its complex amplitude
-    readouts = [
-        (hvar.natural_variable, hvar.kind == ImaginaryPart) for hvar in eom.variables
-    ]
-    outputs = unique(readouts)
-    natural = [only(findall(isequal(r), outputs)) for r in readouts]
-    carriers = map(eom.variables) do hvar
-        ω = hvar.ω
-        hvar.kind == SineQuadrature && return FourierComponent(ω, Num(0), Num(-1))
-        hvar.kind == CosineQuadrature && return FourierComponent(ω, Num(1), Num(0))
-        return FourierComponent(Num(0), Num(1), Num(0))
-    end
+    # each natural variable, or the real or imaginary part of a complex one, is the sum of
+    # its read-outs in the lab frame
+    outputs = unique(getindex.(readouts, 2))
+    natural = [findfirst(isequal(output), outputs) for (_, output, _) in readouts]
     averaged, series = lie_transform(
-        field, get_variables(eom), fast_time, order, reflected, carriers, natural
+        field,
+        get_variables(eom),
+        fast_time,
+        order,
+        reflected,
+        getindex.(readouts, 3),
+        natural,
+        getindex.(readouts, 1),
     )
     eom.equations = averaged .~ getfield.(eom.equations, :rhs)
     # the natural variables follow from the averaged ones by the near-identity transformation
@@ -103,32 +103,32 @@ function get_krylov_equations(
         # the derivatives a lowering adds are no natural variables
         (imaginary || !any(isequal(x), natural_variables)) && continue
         j = findfirst(isequal((x, true)), outputs)
-        eom.ansatz[x] = if isnothing(j)
-            series[k]
-        else
-            ω = eom.variables[findfirst(isequal((x, true)), readouts)].ω
-            complex_amplitude(series[k], series[j], ω)
-        end
+        eom.ansatz[x] =
+            isnothing(j) ? series[k] : complex_amplitude(series[k], series[j], Num(0))
     end
     return remove_probes!(eom, probes, dEOM)
 end
 function proper_krylov_system(diff_eom::QuestBase.DifferentialEquation, order::Int)
     order < 1 && error("The order of the Krylov-Bogoliubov method must be at least 1!")
     orders = QuestBase.derivative_orders(diff_eom)
+    # the frame of a variable of order n takes n amplitudes, one per state
     for x in QuestBase.natural_variables(diff_eom)
-        length(diff_eom.harmonics[x]) > 1 &&
-            error("Krylov-Bogoliubov method only supports a single harmonic per variable!")
+        is_rotated(diff_eom, x) || continue
         n = orders[first(QuestBase.parts(diff_eom, x))]
+        harmonics = diff_eom.harmonics[x]
         if haskey(diff_eom.complex_variables, x)
-            n == 1 || error(
-                "Krylov-Bogoliubov method supports complex variables of first order, but \
-                $x is of order $n.",
+            length(harmonics) == n || error(
+                "The complex variable $x is of order $n, so its rotating frame takes $n \
+                distinct harmonics, one complex amplitude each, but it has \
+                $(length(harmonics)).",
             )
-        elseif is_rotated(diff_eom, x) && n != 2
-            error(
-                "The real variable $x is of order $n, so it has no rotating frame: only a \
-                second-order variable rotates, as `u cos(ωt) - v sin(ωt)`. Remove its \
-                harmonic; Krylov-Bogoliubov averages a variable without harmonics as it is."
+        else
+            amplitudes = sum(ω -> iszero(ω) ? 1 : 2, harmonics)
+            amplitudes == n || error(
+                "The real variable $x is of order $n, so its rotating frame takes $n \
+                amplitudes: $(n ÷ 2) distinct nonzero harmonics, each with two \
+                quadratures$(isodd(n) ? ", and the zero harmonic" : ""). Its harmonics \
+                give $amplitudes. Without harmonics, Krylov-Bogoliubov averages it as it is.",
             )
         end
     end
@@ -138,11 +138,20 @@ end
 """
 $(TYPEDSIGNATURES)
 
-`eom` lowered to first order and put in the frame of each harmonic, the system
-``\\dot u = f(u, t)`` that Krylov-Bogoliubov averages:
-``x = u \\cos\\omega t - v \\sin\\omega t`` for a real second-order variable,
-``a = (u + i v) e^{-i\\omega t}`` for a complex one, and a variable without harmonics as it
-is, with its derivatives below its order.
+`eom` lowered to first order and put in the frame of its harmonics, the system
+``\\dot u = f(u, t)`` that Krylov-Bogoliubov averages, and how each natural variable reads
+out of the new variables. A variable of order ``n`` has the ``n`` states
+``x, \\dot x, \\dots, x^{(n-1)}``, which become as many amplitudes: a pair
+``x = u \\cos\\omega t - v \\sin\\omega t`` for each nonzero harmonic of a real variable, plus
+a constant for its zero harmonic, and ``a = \\sum_j (u_j + i v_j) e^{-i\\omega_j t}`` for a
+complex one. The derivative ``x^{(k)}`` is that of the ansatz with the amplitudes held
+fixed (variation of parameters), which determines the flow of the amplitudes when the
+harmonics are distinct. A variable without harmonics is taken as it is, with its
+derivatives below its order.
+
+Each read-out `(j, output, carrier)` adds the variable `j` times `carrier` to `output`,
+`(x, false)` for a real variable or the real part of a complex one, `(x, true)` for its
+imaginary part, in the lab frame.
 """
 function van_der_Pol(eom::QuestBase.DifferentialEquation, t::Num)
     orders = QuestBase.derivative_orders(eom)
@@ -153,58 +162,92 @@ function van_der_Pol(eom::QuestBase.DifferentialEquation, t::Num)
     eqs = get_equations(dEOM)
     rules = Dict{Num,Num}()
     vars = HarmonicVariable[]
+    readouts = Tuple{Int,Tuple{Num,Bool},FourierComponent}[]
+    constant = FourierComponent(Num(0), Num(1), Num(0))
+    read!(output, carrier) = push!(readouts, (length(vars), output, carrier))
 
     # keep count to label new variables
     uv_idx = 1
     a_idx = 1
     D = Differential(t)
     for nvar in QuestBase.natural_variables(eom)
-        if haskey(eom.complex_variables, nvar)
-            ω = Num(first(rotations(eom, nvar)))
-            hvar_u, hvar_v = complex_amplitude_variables(nvar, ω, t, uv_idx)
-            append!(vars, (hvar_u, hvar_v))
-            u, v = hvar_u.symbol, hvar_v.symbol
-            re, im = eom.complex_variables[nvar]
-            c, s = cos(ω * t), sin(ω * t)
-            rules[re] = u * c + v * s
-            rules[im] = v * c - u * s
-            uv_idx += 1
-        elseif !is_rotated(eom, nvar)
+        parts = QuestBase.parts(eom, nvar)
+        n = orders[first(parts)]
+        complex = haskey(eom.complex_variables, nvar)
+        state(part, k) = Num(lower_varname(unwrap(part), unwrap(t), k))
+        if !is_rotated(eom, nvar) && !(complex && n == 1)
             # the variable and its derivatives below its order, as the lowering names them;
             # each reads out as itself
-            for k in 0:(orders[nvar] - 1)
-                state = Num(lower_varname(unwrap(nvar), unwrap(t), k))
+            for (p, part) in enumerate(parts), k in 0:(n - 1)
                 rule, hvar = create_harmonic_variable(
-                    state, Num(0), t, ZeroHarmonic; new_symbol="a" * string(a_idx)
+                    state(part, k), Num(0), t, ZeroHarmonic; new_symbol="a" * string(a_idx)
                 )
-                rules[state] = rule
+                rules[state(part, k)] = rule
                 push!(vars, hvar)
+                k == 0 && read!((nvar, p == 2), constant)
                 a_idx += 1
             end
+            continue
+        end
+        # the ansatz of each part, and its amplitudes, which the derivatives hold fixed
+        ansatz = [Num(0) for _ in parts]
+        amplitudes = Num[]
+        if complex
+            for ω in rotations(eom, nvar)
+                hvar_u, hvar_v = complex_amplitude_variables(nvar, ω, t, uv_idx)
+                u, v = hvar_u.symbol, hvar_v.symbol
+                c, s = cos(ω * t), sin(ω * t)
+                ansatz .+= [u * c + v * s, v * c - u * s]
+                push!(vars, hvar_u)
+                read!((nvar, false), FourierComponent(ω, Num(1), Num(0)))
+                iszero(ω) || read!((nvar, true), FourierComponent(ω, Num(0), Num(-1)))
+                push!(vars, hvar_v)
+                iszero(ω) || read!((nvar, false), FourierComponent(ω, Num(0), Num(1)))
+                read!((nvar, true), FourierComponent(ω, Num(1), Num(0)))
+                append!(amplitudes, (u, v))
+                uv_idx += 1
+            end
         else
-            # each variable rotates at its own harmonic; the harmonics may be
-            # commensurate (e.g. ω and 3ω) but need not be equal
-            ω = first(eom.harmonics[nvar])
-            rule_u, hvar_u = create_harmonic_variable(
-                nvar, ω, t, CosineQuadrature; new_symbol="u" * string(uv_idx)
-            )
-            rule_v, hvar_v = create_harmonic_variable(
-                nvar, ω, t, SineQuadrature; new_symbol="v" * string(uv_idx)
-            )
-            rule = rule_u - rule_v
-            # the ansatz is u cos(ωt) - v sin(ωt); averaging reflects v back to u cos(ωt) + v sin(ωt)
-            rules[nvar] = rule
-
-            nvar_t = diff2term(D(unwrap(nvar)))
-            vdP_rules = Dict(D(hvar_u.symbol) => 0, D(hvar_v.symbol) => 0)
-            rules[nvar_t] = Symbolics.substitute(expand_derivatives(D(rule)), vdP_rules)
-
-            uv_idx += 1
-            push!(vars, hvar_u, hvar_v)
+            for ω in eom.harmonics[nvar]
+                if iszero(ω)
+                    rule, hvar = create_harmonic_variable(
+                        nvar, Num(0), t, ZeroHarmonic; new_symbol="a" * string(a_idx)
+                    )
+                    push!(vars, hvar)
+                    read!((nvar, false), constant)
+                    a_idx += 1
+                    ansatz[1] += rule
+                    push!(amplitudes, hvar.symbol)
+                    continue
+                end
+                rule_u, hvar_u = create_harmonic_variable(
+                    nvar, ω, t, CosineQuadrature; new_symbol="u" * string(uv_idx)
+                )
+                rule_v, hvar_v = create_harmonic_variable(
+                    nvar, ω, t, SineQuadrature; new_symbol="v" * string(uv_idx)
+                )
+                # the ansatz is u cos(ωt) - v sin(ωt); averaging reflects v back to
+                # u cos(ωt) + v sin(ωt)
+                ansatz[1] += rule_u - rule_v
+                push!(vars, hvar_u)
+                read!((nvar, false), FourierComponent(ω, Num(1), Num(0)))
+                push!(vars, hvar_v)
+                read!((nvar, false), FourierComponent(ω, Num(0), Num(-1)))
+                append!(amplitudes, (hvar_u.symbol, hvar_v.symbol))
+                uv_idx += 1
+            end
+        end
+        frozen = Dict(D(a) => 0 for a in amplitudes)
+        for (part, x) in zip(parts, ansatz)
+            derivative = x
+            for k in 0:(n - 1)
+                rules[state(part, k)] = derivative
+                derivative = Symbolics.substitute(expand_derivatives(D(derivative)), frozen)
+            end
         end
     end
     eqs = expand_derivatives.(substitute_all(eqs, rules))
-    return HarmonicEquation(eqs, vars, eom)
+    return HarmonicEquation(eqs, vars, eom), readouts
 end
 
 """
@@ -236,7 +279,10 @@ function complex_amplitude(
             [(ω + ν, (cᵣ - sᵢ) / 2, (cᵢ + sᵣ) / 2), (ω - ν, (cᵣ + sᵢ) / 2, (cᵢ - sᵣ) / 2)]
         end
         for (frequency, cosine, sine) in candidates
-            cosine, sine = Symbolics.expand(cosine), Symbolics.expand(sine)
+            # the halves of the lab-frame parts combine into one fraction
+            cosine, sine = map((cosine, sine)) do c
+                return Symbolics.simplify_fractions(Symbolics.expand(c))
+            end
             iszero(cosine) && iszero(sine) && continue
             push!(terms, FourierComponent(frequency, cosine, sine))
         end
