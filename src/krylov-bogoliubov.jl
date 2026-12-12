@@ -92,10 +92,11 @@ function get_krylov_equations(
         hvar.kind == CosineQuadrature && return FourierComponent(ω, Num(1), Num(0))
         return FourierComponent(Num(0), Num(1), Num(0))
     end
-    averaged, series = lie_transform(
+    averaged, series, last_order = lie_transform(
         field, get_variables(eom), fast_time, order, reflected, carriers, natural
     )
     eom.equations = averaged .~ getfield.(eom.equations, :rhs)
+    eom.last_order = last_order
     # the natural variables follow from the averaged ones by the near-identity transformation
     eom.ansatz = Dict{Num,Vector{FourierComponent}}()
     natural_variables = QuestBase.natural_variables(dEOM)

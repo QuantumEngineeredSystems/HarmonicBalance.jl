@@ -609,6 +609,7 @@ function remove_probes!(eom::HarmonicEquation, probes, source::DifferentialEquat
     ∂eqs = [derivatives(eq.lhs - eq.rhs) for eq in eom.equations]
     eom.probe = [-response(∂, hv) for ∂ in ∂eqs, hv in eom.variables]
     eom.equations = substitute_all(eom.equations, unprobed)
+    eom.last_order = substitute_all(eom.last_order, unprobed)
     eom.ansatz_probe = Dict(
         x => FourierComponent[
             FourierComponent(c.frequency, response(∂c, hv), response(∂s, hv)) for

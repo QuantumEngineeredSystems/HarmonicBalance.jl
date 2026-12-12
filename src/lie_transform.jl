@@ -730,7 +730,21 @@ function average_packed(
         end
         return fraction(reflect!(averaged, reflected_atoms), atoms)
     end
-    isempty(natural) && return averaged, Vector{FourierComponent}[]
+    last_order = if order >= 2
+        Num[
+            let term = P()
+                add!(
+                    term,
+                    averages[order][i],
+                    inv(C(factorial(order))) * (reflected[i] ? -1 : 1),
+                )
+                fraction(reflect!(term, reflected_atoms), atoms)
+            end for i in eachindex(input)
+        ]
+    else
+        Num[]
+    end
+    isempty(natural) && return averaged, Vector{FourierComponent}[], last_order
 
     # the variables before the transformation, by Deprit's triangle for the identity
     zero = zero_key(basis)
@@ -802,7 +816,7 @@ function average_packed(
             ) for key in frequencies
         ]
     end
-    return averaged, components
+    return averaged, components, last_order
 end
 
 """

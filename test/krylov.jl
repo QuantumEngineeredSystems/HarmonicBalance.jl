@@ -159,3 +159,31 @@ end
         Symbolics.simplify(substitute(third.cosine, v => 0) - α * u^3 / (32ω^2)), 0
     )
 end
+
+@testset "last_order of higher-order Krylov-Bogoliubov equations" begin
+    @variables t x(t) ω0 α γ F ω
+    diff_eq = DifferentialEquation(
+        d(x, t, 2) + γ * d(x, t) + ω0^2 * x + α * x^3 ~ F * cos(ω * t), x
+    )
+    add_harmonic!(diff_eq, x, ω)
+
+    eom1 = get_krylov_equations(diff_eq; order=1)
+    eom2 = get_krylov_equations(diff_eq; order=2)
+    eom3 = get_krylov_equations(diff_eq; order=3)
+
+    @test isempty(eom1.last_order)
+    @test length(eom2.last_order) == 2
+    @test length(eom3.last_order) == 2
+
+    u, v = get_variables(eom1)
+    point = Dict(ω0 => 1.0, α => 1.0, γ => 0.01, F => 0.05, ω => 1.3, u => 0.7, v => -0.4)
+    for (prev, cur) in ((eom1, eom2), (eom2, eom3))
+        for i in 1:2
+            diff_val = Symbolics.value(
+                substitute(cur.equations[i].lhs - prev.equations[i].lhs, point)
+            )
+            last_val = Symbolics.value(substitute(cur.last_order[i], point))
+            @test diff_val ≈ last_val atol = 1e-12
+        end
+    end
+end
