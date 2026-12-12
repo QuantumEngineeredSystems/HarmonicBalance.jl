@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797070306736,
+  "lastUpdate": 1797070943911,
   "repoUrl": "https://github.com/QuantumEngineeredSystems/HarmonicBalance.jl",
   "entries": {
     "Benchmark Results": [
@@ -1878,6 +1878,108 @@ window.BENCHMARK_DATA = {
             "value": 126199780,
             "unit": "ns",
             "extra": "gctime=0\nmemory=34429512\nallocs=790371\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":10,\"time_tolerance\":0.05}"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "orjan.ameye@hotmail.com",
+            "name": "Orjan Ameye",
+            "username": "oameye"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "496fce664ca98e3a5ac97471042117e58c8d9727",
+          "message": "Keep the derivatives of unrotated variables in slow_flow (#554)\n\n* Keep the derivatives of unrotated variables in slow_flow\n\n* Format\n\n* Decide rotation from the harmonic variables, which include lowered derivatives",
+          "timestamp": "2026-12-12T10:56:56+01:00",
+          "tree_id": "96643f99c7d35c0a7bc057155ce5d83393f2ca47",
+          "url": "https://github.com/QuantumEngineeredSystems/HarmonicBalance.jl/commit/496fce664ca98e3a5ac97471042117e58c8d9727"
+        },
+        "date": 1797070934975,
+        "tool": "julia",
+        "benches": [
+          {
+            "name": "Classification/One Dimensional/Default classifications",
+            "value": 1790204.5,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=1249304\nallocs=23696\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":10,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Construction/Harmonic Equation/One Frequency",
+            "value": 1912727,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=518616\nallocs=10605\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":10,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Construction/Krylov Equation/Order 1",
+            "value": 51618325,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=2119840\nallocs=43978\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":10,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Construction/Krylov Equation/Order 2",
+            "value": 73941163.5,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=3711704\nallocs=73114\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":10,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Construction/Krylov Equation/Order 3",
+            "value": 162934895,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=12589496\nallocs=211564\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":10,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Construction/Problem/HomotopyContinuationProblem",
+            "value": 7043952.5,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=871384\nallocs=22033\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":10,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Linear response/Harmonic frame/Noise spectrum",
+            "value": 7300368,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=2379936\nallocs=46890\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":10,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Linear response/Lab frame/Noise spectrum",
+            "value": 7708148,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=2945488\nallocs=58277\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":10,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Sorting/One dimensional/Hilbert sorting",
+            "value": 143309,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=207856\nallocs=3017\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":10,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Sorting/One dimensional/Nearest-neighbor sorting",
+            "value": 143714.5,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=207856\nallocs=3017\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":10,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Steady states/Homotopy Problem/Polyhedral homotopy",
+            "value": 407085792,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=74872008\nallocs=1640302\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":10,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Steady states/Homotopy Problem/Total degree homotopy",
+            "value": 260677653,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=48070488\nallocs=1079202\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":10,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Steady states/Homotopy Problem/Warm up method",
+            "value": 154023145,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=34431944\nallocs=790380\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":10,\"time_tolerance\":0.05}"
           }
         ]
       }
