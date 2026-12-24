@@ -571,8 +571,9 @@ function add_probes(diff_eom::DifferentialEquation, time::Num)
     end
     eq_vars = collect(keys(diff_eom.equations))
     fvec = Num[forcing[p] for p in eq_vars]
-    if !isnothing(diff_eom.probe)
-        fvec = diff_eom.probe * fvec
+    probe_matrix = diff_eom.probe
+    if !isnothing(probe_matrix)
+        fvec = probe_matrix * fvec
     end
     for (p, term) in zip(eq_vars, fvec)
         eq = probed.equations[p]
