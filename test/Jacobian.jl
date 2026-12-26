@@ -106,4 +106,23 @@ end
         jacfunc = Symbolics.build_function(m, ψ; expression=Val(false))[1]
         jacfunc((0 + 0.1im))
     end
+
+    @testset "Result uses FirstOrderSpectrum for custom jacobian" begin
+        custom_J = HarmonicSteadyState.JacobianFunction(ComplexF64)(
+            v -> ComplexF64[-1.0 0.0; 0.0 -1.0]
+        )
+        res_custom = HarmonicSteadyState.Result(
+            result_asym.solutions,
+            result_asym.swept_parameters,
+            result_asym.fixed_parameters,
+            result_asym.problem,
+            Dict(),
+            zeros(Int64, size(result_asym.solutions)...),
+            custom_J,
+            result_asym.seed,
+        )
+        @test HarmonicSteadyState.stability_spectrum(res_custom) isa
+            HarmonicSteadyState.FirstOrderSpectrum
+        @test HarmonicSteadyState.stability_spectrum(res_custom).jacobian === custom_J
+    end
 end
