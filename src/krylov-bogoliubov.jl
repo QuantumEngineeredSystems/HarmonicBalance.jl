@@ -54,12 +54,10 @@ Harmonic equations:
 
 """
 function get_krylov_equations(
-    diff_eom::QuestBase.DifferentialEquation;
-    order::Int64,
-    fast_time=nothing,
-    slow_time=nothing,
+    diff_eom::DifferentialEquation; order::Integer, fast_time=nothing, slow_time=nothing
 )
-    proper_krylov_system(diff_eom, order)
+    ord = Int(order)
+    proper_krylov_system(diff_eom, ord)
 
     st::Num = isnothing(slow_time) ? (@variables T; T) : slow_time
     ft::Num = isnothing(fast_time) ? get_independent_variables(diff_eom)[1] : fast_time
@@ -98,7 +96,7 @@ function get_krylov_equations(
     probed_result = lie_transform_probed(
         raw_series,
         var_syms,
-        order,
+        ord,
         reflected,
         carriers,
         natural,
@@ -113,7 +111,7 @@ function get_krylov_equations(
         averaged, series, last_order = lie_transform(
             raw_series,
             var_syms,
-            order,
+            ord,
             reflected,
             carriers,
             natural,
@@ -130,17 +128,7 @@ function get_krylov_equations(
             ansatz[x] =
                 isnothing(j) ? series[k] : complex_amplitude(series[k], series[j], Num(0))
         end
-        eom = HarmonicEquation(
-            eqs_out,
-            vars,
-            parameters,
-            QuestBase.dummy_symbolic_Jacobian(length(vars)),
-            zeros(Num, length(eqs_out), 0),
-            ansatz,
-            QuestBase.unprobed_ansatz(ansatz, 0),
-            dEOM,
-            last_order,
-        )
+        eom = HarmonicEquation(eqs_out, vars; source=dEOM, parameters, ansatz, last_order)
         return remove_probes!(eom, probes, dEOM)
     end
     averaged, series, last_order, probe_matrix, series_probes = probed_result
@@ -165,13 +153,12 @@ function get_krylov_equations(
     filter!(p -> !(p in probe_set), parameters)
     return HarmonicEquation(
         eqs_out,
-        vars,
+        vars;
+        source=dEOM,
         parameters,
-        QuestBase.dummy_symbolic_Jacobian(length(vars)),
-        probe_matrix,
+        probe=probe_matrix,
         ansatz,
         ansatz_probe,
-        dEOM,
         last_order,
     )
 end
@@ -206,7 +193,7 @@ function _node_has_time_denominator(
 )::Bool
     if SymbolicUtils.isdiv(node)
         num, den = QuestBase.numerator_denominator(node)
-        QuestBase.occurs_within(tu, den) && return true
+        QuestBase.occurs_in(tu, den) && return true
         return _node_has_time_denominator(num, tu)
     elseif SymbolicUtils.isadd(node)
         for k in keys(node.dict)
@@ -214,7 +201,7 @@ function _node_has_time_denominator(
         end
     elseif SymbolicUtils.ismul(node)
         for (k, v) in node.dict
-            QuestBase.is_negative_real(v) && QuestBase.occurs_within(tu, k) && return true
+            QuestBase.is_negative_real(v) && QuestBase.occurs_in(tu, k) && return true
             _node_has_time_denominator(k, tu) && return true
         end
     elseif SymbolicUtils.iscall(node)
@@ -224,7 +211,7 @@ function _node_has_time_denominator(
             length(args) == 2 &&
             SymbolicUtils.isconst(args[2]) &&
             QuestBase.is_negative_real(SymbolicUtils.unwrap_const(args[2])) &&
-            QuestBase.occurs_within(tu, args[1])
+            QuestBase.occurs_in(tu, args[1])
             return true
         end
         for arg in args
@@ -236,7 +223,7 @@ function _node_has_time_denominator(
     return false
 end
 
-function proper_krylov_system(diff_eom::QuestBase.DifferentialEquation, order::Int)
+function proper_krylov_system(diff_eom::DifferentialEquation, order::Int)
     order < 1 && error("The order of the Krylov-Bogoliubov method must be at least 1!")
     orders = QuestBase.derivative_orders(diff_eom)
     # the frame of a variable of order n takes n amplitudes, one per state
