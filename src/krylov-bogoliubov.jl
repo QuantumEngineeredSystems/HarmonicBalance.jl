@@ -85,7 +85,7 @@ function get_krylov_equations(
     # its read-outs in the lab frame
     outputs = unique(getindex.(readouts, 2))
     natural = [findfirst(isequal(output), outputs) for (_, output, _) in readouts]
-    averaged, series = lie_transform(
+    averaged, series, last_order = lie_transform(
         field,
         get_variables(eom),
         fast_time,
@@ -96,6 +96,7 @@ function get_krylov_equations(
         getindex.(readouts, 1),
     )
     eom.equations = averaged .~ getfield.(eom.equations, :rhs)
+    eom.last_order = last_order
     # the natural variables follow from the averaged ones by the near-identity transformation
     eom.ansatz = Dict{Num,Vector{FourierComponent}}()
     natural_variables = QuestBase.natural_variables(dEOM)
