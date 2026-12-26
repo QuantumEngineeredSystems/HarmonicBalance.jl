@@ -828,10 +828,10 @@ function _split_linear_probes(
             end
 
             if !is_clean && kept === nothing
-                nd = length(z.dict)
-                kh = sizehint!(UInt[], nd)
-                ks = sizehint!(BasicSymbolic{SymReal}[], nd)
-                vs = sizehint!(Number[], nd)
+                n_terms = length(z.dict)
+                kh = sizehint!(UInt[], n_terms)
+                ks = sizehint!(BasicSymbolic{SymReal}[], n_terms)
+                vs = sizehint!(Number[], n_terms)
                 idx = 0
                 for (pk, pv) in z.dict
                     idx == seen && break
