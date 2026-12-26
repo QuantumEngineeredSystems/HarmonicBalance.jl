@@ -21,17 +21,16 @@
 
         _Prob1 = HomotopyContinuationProblem{
             Float64,
-            _SLPImplicitJacobian,
+            CompiledImplicitJacobian,
             HarmonicEquation{DifferentialEquation},
-            FirstOrderSpectrum{_SLPImplicitJacobian},
+            FirstOrderSpectrum{CompiledImplicitJacobian},
         }
         _Res1 = Result{
             1,
             ComplexF64,
             Float64,
-            _SLPImplicitJacobian,
-            HarmonicEquation{DifferentialEquation},
-            FirstOrderSpectrum{_SLPImplicitJacobian},
+            CompiledImplicitJacobian,
+            FirstOrderSpectrum{CompiledImplicitJacobian},
             _Prob1,
         }
 
@@ -47,7 +46,7 @@
                 sols_1d::Vector{Vector{Vector{ComplexF64}}},
                 classes_1d::Dict{String,Vector{BitVector}},
                 res::_Res1,
-                slp_scalar::_SLPScalar,
+                slp_scalar::CompiledScalar,
                 sym_map_slp::Dict{Symbol,SLP.Expression},
                 ex::Expr,
                 s::Symbol,
@@ -55,40 +54,15 @@
                 _number_to_slp(1)
                 _number_to_slp(1.0)
                 _number_to_slp(1 // 2)
-                get_steady_states(eom, raw_swept, raw_fixed; show_progress=false)
-                get_steady_states(
-                    eom,
-                    WarmUp(TotalDegree()),
-                    raw_swept,
-                    raw_fixed;
-                    show_progress=false,
-                )
-                get_steady_states(
-                    eom, Monodromy(), raw_swept, raw_fixed; show_progress=false
-                )
-                run = HC.RunSettings(;
-                    executor=HC.ThreadedExecutor(),
-                    seed=DEFAULT_SEED,
-                    show_progress=false,
-                )
-                _get_steady_states(
-                    prob,
-                    WarmUp(),
-                    run,
-                    HC.CompileMode.INTERPRETED,
-                    AUTO_COORDINATES,
-                    :nearest,
-                    true,
-                    false,
-                )
-                get_solutions(
-                    prob,
-                    WarmUp(),
-                    input_1d,
-                    run,
-                    HC.CompileMode.INTERPRETED,
-                    AUTO_COORDINATES,
-                )
+                w_poly = WarmUp(; show_progress=false)
+                w_td = WarmUp(TotalDegree(); show_progress=false)
+                w_mono = WarmUp(Monodromy(); show_progress=false)
+                get_steady_states(eom, raw_swept, raw_fixed)
+                get_steady_states(eom, w_poly, raw_swept, raw_fixed)
+                get_steady_states(eom, w_td, raw_swept, raw_fixed)
+                get_steady_states(eom, w_mono, raw_swept, raw_fixed)
+                _get_steady_states(prob, w_poly, NearestSorting(), DefaultClassification())
+                _solve_solutions(prob, w_poly, input_1d)
                 r0 = Result(
                     sols_1d,
                     swept,
@@ -98,9 +72,10 @@
                     zeros(Int64, 1),
                     prob.jacobian,
                     DEFAULT_SEED,
+                    DEFAULT_IM_TOL,
                 )
-                _sort_solutions!(res, :nearest, false)
-                _classify_default!(res)
+                _sort_solutions!(res, NearestSorting(), false)
+                classify_solutions!(res, DefaultClassification())
                 transform_solutions(res, _is_physical; branches=1:1, realify=false)
                 _try_ast_to_slp(ex, sym_map_slp)
                 _try_ast_to_slp(s, sym_map_slp)
@@ -126,7 +101,7 @@
                 Vector{Vector{Vector{ComplexF64}}},
                 Dict{String,Vector{BitVector}},
                 _Res1,
-                _SLPScalar,
+                CompiledScalar,
                 Dict{Symbol,SLP.Expression},
                 Expr,
                 Symbol,

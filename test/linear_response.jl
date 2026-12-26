@@ -17,7 +17,7 @@ harmonic_eq = get_harmonic_equations(diff_eq)
 fixed = (α => 1, ω0 => 1.0, γ => 1e-2, F => 1e-6)
 varied = ω => range(0.9, 1.1, 10)
 
-result = get_steady_states(harmonic_eq, varied, fixed; show_progress=false)
+result = get_steady_states(harmonic_eq, WarmUp(; show_progress=false), varied, fixed)
 
 Ω_range = range(0.9, 1.1, 201)
 
@@ -57,14 +57,15 @@ end
         HarmonicSteadyState.HomotopyContinuationProblem(
             [u - p], [u], [p], OrderedDict(p => [1.0]), OrderedDict{Num,Float64}()
         ),
-        TotalDegree();
-        show_progress=false,
+        Pointwise(TotalDegree(); show_progress=false),
     )
     @test_throws ErrorException get_susceptibility(explicit, u, 1, frame; Ω_range)
     # nor do harmonic equations that do not record their probe
     unprobed = copy(harmonic_eq)
     unprobed.probe = zeros(Num, length(unprobed.equations), 0)
-    unprobed_result = get_steady_states(unprobed, varied, fixed; show_progress=false)
+    unprobed_result = get_steady_states(
+        unprobed, WarmUp(; show_progress=false), varied, fixed
+    )
     @test_throws ErrorException get_susceptibility(unprobed_result, x, 1, frame; Ω_range)
 end
 
@@ -76,7 +77,10 @@ end
     varied = ω => range(0.2, 1.8, 9)
     # keeping the second slow-time derivatives, the response is exact at any drive
     result = get_steady_states(
-        get_harmonic_equations(diff_eq; degree=3), varied, fixed; show_progress=false
+        get_harmonic_equations(diff_eq; degree=3),
+        WarmUp(; show_progress=false),
+        varied,
+        fixed,
     )
     Ω_range = range(0.5, 1.5, 51)
     exact = [1 / (1 - Ω^2 - 0.05im * Ω) for Ω in Ω_range]
@@ -115,7 +119,10 @@ end
     add_harmonic!(diff_eq, x, ω)
     fixed = (ω0 => 1.0, α => 0.5, γ => 0.1, F => 0.05)
     result = get_steady_states(
-        get_harmonic_equations(diff_eq; degree=3), ω => [1.0], fixed; show_progress=false
+        get_harmonic_equations(diff_eq; degree=3),
+        WarmUp(; show_progress=false),
+        ω => [1.0],
+        fixed,
     )
     branch = findfirst(
         b -> only(get_class(result, b, "stable")), 1:length(only(result.solutions))
@@ -136,7 +143,10 @@ end
     # improves on first order by an order of the detuning from the harmonic
     krylov = map((1, 2)) do order
         r = get_steady_states(
-            get_krylov_equations(diff_eq; order), ω => [1.0], fixed; show_progress=false
+            get_krylov_equations(diff_eq; order),
+            WarmUp(; show_progress=false),
+            ω => [1.0],
+            fixed,
         )
         b = argmin(map(s -> abs(real(s[1]) - u) + abs(real(s[2]) - v), only(r.solutions)))
         return r, b
@@ -165,7 +175,7 @@ end
     harmonic_eq = get_harmonic_equations(diff_eq)
     fixed = (α => 1, ω0 => 1.0, γ => 1e-2, F => 1e-3)
     result = get_steady_states(
-        harmonic_eq, ω => range(0.9, 1.1, 5), fixed; show_progress=false
+        harmonic_eq, WarmUp(; show_progress=false), ω => range(0.9, 1.1, 5), fixed
     )
     @test all(
         isfinite, filter(!isnan, get_noise_spectrum(result, x, 1, LabFrame(); Ω_range))
@@ -215,7 +225,7 @@ end
 
     # at second order, the probe depends on the steady state
     second = get_steady_states(
-        get_krylov_equations(diff_eq; order=2), varied, fixed; show_progress=false
+        get_krylov_equations(diff_eq; order=2), WarmUp(; show_progress=false), varied, fixed
     )
     @test all(
         isfinite, filter(!isnan, get_susceptibility(second, x, 1, LabFrame(); Ω_range))
@@ -238,7 +248,7 @@ end
         get_krylov_equations(diff_eq; order=2),
         rearrange_standard(get_harmonic_equations(diff_eq)),
     )
-        result = get_steady_states(eom, ω => drives, fixed; show_progress=false)
+        result = get_steady_states(eom, WarmUp(; show_progress=false), ω => drives, fixed)
         χ = [
             only(get_susceptibility(result, x, 1, LabFrame(); Ω_range=[ωd])[:, i]) for
             (i, ωd) in enumerate(drives)
@@ -280,7 +290,7 @@ end
         OrderedDict(p => [0.0, -1.0, 1.0]),
         OrderedDict{Num,Float64}(),
     )
-    result = get_steady_states(problem, TotalDegree(); show_progress=false)
+    result = get_steady_states(problem, Pointwise(TotalDegree(); show_progress=false))
     branch = findfirst(1:length(first(result.solutions))) do branch
         any(solutions -> any(isnan, solutions[branch]), result.solutions)
     end

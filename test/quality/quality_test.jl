@@ -12,13 +12,37 @@ using HarmonicBalance: HarmonicBalance
 using Latexify: Latexify
 
 @testset "Concretely typed" begin
-    @test all_concrete(HarmonicSteadyState.WarmUp{HarmonicSteadyState.Polyhedral})
+    @test all_concrete(
+        HarmonicSteadyState.WarmUp{
+            HarmonicSteadyState.Polyhedral,
+            HarmonicSteadyState.AutoCoordinates,
+            HarmonicSteadyState.HomotopyContinuation.ThreadedExecutor,
+        },
+    )
+    @test all_concrete(
+        HarmonicSteadyState.Pointwise{
+            HarmonicSteadyState.TotalDegree,
+            HarmonicSteadyState.AutoCoordinates,
+            HarmonicSteadyState.HomotopyContinuation.ThreadedExecutor,
+        },
+    )
     @test all_concrete(HarmonicSteadyState.TotalDegree)
     @test all_concrete(HarmonicSteadyState.Polyhedral)
-    @test all_concrete(HarmonicSteadyState._SLPMatrix)
-    @test all_concrete(HarmonicSteadyState._SLPScalar)
-    @test all_concrete(HarmonicSteadyState._SLPImplicitJacobian)
-    @test all_concrete(HarmonicSteadyState._SLPDirectJacobian)
+    @test all_concrete(HarmonicSteadyState.AutoCoordinates)
+    @test all_concrete(HarmonicSteadyState.WirtingerCoordinates)
+    @test all_concrete(HarmonicSteadyState.QuadratureCoordinates)
+    @test all_concrete(HarmonicSteadyState.ImplicitJacobian)
+    @test all_concrete(HarmonicSteadyState.ADJacobian{Nothing})
+    @test all_concrete(HarmonicSteadyState.NearestSorting)
+    @test all_concrete(HarmonicSteadyState.HilbertSorting)
+    @test all_concrete(HarmonicSteadyState.NoSorting)
+    @test all_concrete(HarmonicSteadyState.DefaultClassification)
+    @test all_concrete(HarmonicSteadyState.NoClassification)
+    @test all_concrete(HarmonicSteadyState.CompiledMatrix)
+    @test all_concrete(HarmonicSteadyState.CompiledScalar)
+    @test all_concrete(HarmonicSteadyState.CompiledComparison)
+    @test all_concrete(HarmonicSteadyState.CompiledImplicitJacobian)
+    @test all_concrete(HarmonicSteadyState.CompiledDirectJacobian)
     @test all_concrete(HarmonicSteadyState._ODEVerifier)
 end
 
@@ -58,6 +82,7 @@ end
 
 @testset "Code quality" begin
     TimeEvolution = Base.get_extension(HarmonicSteadyState, :TimeEvolution)
+    SciMLBaseExt = Base.get_extension(HarmonicSteadyState, :SciMLBaseExt)
     SteadyStateDiffEqExt = Base.get_extension(HarmonicSteadyState, :SteadyStateDiffEqExt)
     PlotsExt = Base.get_extension(HarmonicSteadyState, :PlotsExt)
     PlotsTimeEvolutionExt = Base.get_extension(HarmonicSteadyState, :PlotsTimeEvolutionExt)
@@ -69,7 +94,8 @@ end
         ambiguities=false,
         persistent_tasks=false,
     )
-    for mod in [TimeEvolution, SteadyStateDiffEqExt, PlotsExt, PlotsTimeEvolutionExt]
+    for mod in
+        [TimeEvolution, SciMLBaseExt, SteadyStateDiffEqExt, PlotsExt, PlotsTimeEvolutionExt]
         @test check_no_stale_explicit_imports(mod) == nothing
         @test check_all_explicit_imports_via_owners(mod) == nothing
         # Aqua.test_ambiguities(mod)

@@ -1,7 +1,7 @@
 """
     SteadyStateMethod
 
-Abstract type for steady state methods.
+Abstract type for steady state sweep methods.
 """
 abstract type SteadyStateMethod end
 
@@ -15,28 +15,165 @@ abstract type HomotopyContinuationMethod <: SteadyStateMethod end
 const TotalDegree = HC.TotalDegree
 const Polyhedral = HC.Polyhedral
 const DEFAULT_SEED = UInt32(0xd8e5d8df)
+const DEFAULT_IM_TOL = 1e-6
 
 """
-    CoordinateMode
+    AbstractCoordinates
 
-Coordinate formulation used internally by `Polyhedral` fiber solves:
-- `AUTO_COORDINATES`: transform `(u, v)` and `(Re, Im)` harmonic pairs into Wirtinger
-  `(z, w)` coordinates when doing so does not increase total monomial count, otherwise keep
-  canonical `(u, v)` / `(Re, Im)` coordinates.
-- `WIRTINGER_COORDINATES`: always transform paired harmonic variables into `(z, w)`.
-- `QUADRATURE_COORDINATES`: always keep canonical `(u, v)` / `(Re, Im)` coordinates.
+Abstract supertype for coordinate formulations used internally by `Polyhedral` solves.
+Concrete strategies: [`AutoCoordinates`](@ref), [`WirtingerCoordinates`](@ref), and
+[`QuadratureCoordinates`](@ref).
 """
-@enum CoordinateMode::UInt8 begin
-    AUTO_COORDINATES
-    WIRTINGER_COORDINATES
-    QUADRATURE_COORDINATES
-end
+abstract type AbstractCoordinates end
+
+"""
+    AutoCoordinates()
+
+Transform `(u, v)` and `(Re, Im)` harmonic pairs into Wirtinger `(z, w)` coordinates when
+doing so does not increase total monomial count, otherwise keep canonical coordinates.
+"""
+struct AutoCoordinates <: AbstractCoordinates end
+
+"""
+    WirtingerCoordinates()
+
+Always transform paired `(u, v)` and `(Re, Im)` harmonic variables into Wirtinger `(z, w)`
+coordinates for `Polyhedral` solves.
+"""
+struct WirtingerCoordinates <: AbstractCoordinates end
+
+"""
+    QuadratureCoordinates()
+
+Always keep canonical `(u, v)` / `(Re, Im)` coordinates for `Polyhedral` solves.
+"""
+struct QuadratureCoordinates <: AbstractCoordinates end
 
 struct WirtingerTransform
     pairs::Vector{Tuple{Int,Int}}
 end
 
-const _SteadyStateSolver = Union{SteadyStateMethod,HC.AbstractStartSystemAlgorithm}
+"""
+    AbstractJacobianMethod
+
+Abstract supertype for Jacobian evaluation strategies passed to
+[`HomotopyContinuationProblem`](@ref). Concrete strategies: [`ImplicitJacobian`](@ref) and
+[`ADJacobian`](@ref).
+"""
+abstract type AbstractJacobianMethod end
+
+"""
+    ImplicitJacobian()
+
+Default Jacobian strategy: evaluate the implicit mass-matrix Jacobian `-J1(u) \\ J0(u)` via
+a zero-LLVM-compile `StraightLinePrograms` evaluator.
+"""
+struct ImplicitJacobian <: AbstractJacobianMethod end
+
+"""
+    ADJacobian(backend)
+
+Differentiate the harmonic equations numerically using an `ADTypes` backend such as
+`AutoForwardDiff()` (load the corresponding differentiation package first).
+"""
+struct ADJacobian{B} <: AbstractJacobianMethod
+    backend::B
+end
+
+"""
+    AbstractSorting
+
+Abstract supertype for branch-sorting strategies used by [`sort_solutions`](@ref),
+[`sort_solutions!`](@ref), and [`get_steady_states`](@ref). Concrete strategies:
+[`NearestSorting`](@ref), [`HilbertSorting`](@ref), and [`NoSorting`](@ref).
+"""
+abstract type AbstractSorting end
+
+"""
+    NearestSorting()
+
+Match neighboring solutions across the parameter sweep by smallest Euclidean distance.
+"""
+struct NearestSorting <: AbstractSorting end
+
+"""
+    HilbertSorting()
+
+Sort 2D parameter sweeps along a space-filling Hilbert curve (for 1D sweeps, equivalent to
+[`NearestSorting`](@ref)).
+"""
+struct HilbertSorting <: AbstractSorting end
+
+"""
+    NoSorting()
+
+Skip branch sorting and return raw solution order.
+"""
+struct NoSorting <: AbstractSorting end
+
+"""
+    AbstractClassification
+
+Abstract supertype for solution-classification strategies used by
+[`classify_solutions!`](@ref) and [`get_steady_states`](@ref). Concrete strategies:
+[`DefaultClassification`](@ref) and [`NoClassification`](@ref).
+"""
+abstract type AbstractClassification end
+
+"""
+    DefaultClassification(; im_tol=1e-6)
+
+Classify solutions into `"physical"`, `"stable"`, `"Hopf"`, and binary stability labels,
+treating numbers with `abs(imag(x)) < im_tol` as real.
+"""
+struct DefaultClassification <: AbstractClassification
+    im_tol::Float64
+end
+function DefaultClassification(; im_tol::Real=DEFAULT_IM_TOL)
+    return DefaultClassification(Float64(im_tol))
+end
+
+"""
+    NoClassification()
+
+Skip automatic solution classification.
+"""
+struct NoClassification <: AbstractClassification end
+
+"""
+    AbstractCertifier
+
+Abstract supertype for rigorous periodic-orbit certification strategies passed to
+[`certify_solutions!`](@ref). Concrete strategy: [`RadiiPolynomial`](@ref).
+"""
+abstract type AbstractCertifier end
+
+"""
+    RadiiPolynomial(; max_harmonic=nothing, refine=true, im_tol=nothing)
+
+Certify physical steady states against the underlying ODE using damped Fourier-Newton
+refinement followed by the Fourier-space ``\\ell^1`` radii-polynomial (Urabe /
+Newton-Kantorovich) theorem.
+
+- `max_harmonic`: finite Fourier cutoff (defaults to an adaptive value based on the ansatz).
+- `refine`: refine each candidate via Fourier-Newton before certifying and deduplicate
+  multiple HB roots converging to the same periodic orbit.
+- `im_tol`: imaginary-part tolerance for physicality (`nothing` inherits `res.im_tol`).
+"""
+struct RadiiPolynomial <: AbstractCertifier
+    max_harmonic::Union{Nothing,Int}
+    refine::Bool
+    im_tol::Union{Nothing,Float64}
+end
+function RadiiPolynomial(;
+    max_harmonic::Union{Nothing,Int}=nothing,
+    refine::Bool=true,
+    im_tol::Union{Nothing,Real}=nothing,
+)
+    return RadiiPolynomial(
+        max_harmonic, refine, isnothing(im_tol) ? nothing : Float64(im_tol)
+    )
+end
 
 _normalize_actions(::Tuple{}) = ()
 _normalize_actions(actions::Tuple) = actions
@@ -51,11 +188,10 @@ _normalize_actions(action) = (action,)
                 duplicate_check=HC.HeuristicDuplicates())
     Monodromy(start_solutions, start_parameters; ...)
 
-Heuristic fiber solver using `HomotopyContinuation.jl` v3 parameter monodromy loops. Can be
-passed standalone to [`get_steady_states`](@ref) (which forwards to `WarmUp(method)`) or as
-the `warm_up_method` of [`WarmUp`](@ref).
+Heuristic start-system solver using `HomotopyContinuation.jl` v3 parameter monodromy loops.
+Pass inside [`WarmUp`](@ref) as `WarmUp(Monodromy(...))`.
 
-Because monodromy explores the fiber via closed loops in parameter space, it is not
+Because monodromy explores solutions via closed loops in parameter space, it is not
 guaranteed complete on reducible varieties (for example, an undriven KPO `x = 0` component
 or invariant subspaces). When `equivalence_classes=true` with non-empty `group_actions`,
 `target_solutions_count` counts equivalence classes modulo `group_actions`, not expanded
@@ -64,7 +200,7 @@ solutions.
 # Fields
 $(TYPEDFIELDS)
 """
-struct Monodromy{GA<:Tuple,PS,DC} <: HomotopyContinuationMethod
+struct Monodromy{GA<:Tuple,PS,DC}
     """Optional seed solutions at `start_parameters`."""
     start_solutions::Vector{Vector{ComplexF64}}
     """Optional base parameters for monodromy loops."""
@@ -87,17 +223,17 @@ struct Monodromy{GA<:Tuple,PS,DC} <: HomotopyContinuationMethod
     duplicate_check::DC
 end
 
-function Monodromy(;
-    group_actions=(),
-    equivalence_classes::Bool=true,
-    target_solutions_count::Int=typemax(Int),
-    max_loops_no_progress::Int=(
-        target_solutions_count == typemax(Int) ? 100 : typemax(Int)
-    ),
-    parameter_sampler::PS=HC.weighted_normal,
-    monodromy_options::HC.MonodromyOptions=HC.MonodromyOptions(),
-    tracker_options::HC.TrackerOptions=HC.TrackerOptions(),
-    duplicate_check::DC=HC.HeuristicDuplicates(),
+function _build_monodromy(
+    start_solutions::Vector{Vector{ComplexF64}},
+    start_parameters::Vector{ComplexF64},
+    group_actions,
+    equivalence_classes::Bool,
+    target_solutions_count::Int,
+    max_loops_no_progress::Int,
+    parameter_sampler::PS,
+    monodromy_options::HC.MonodromyOptions,
+    tracker_options::HC.TrackerOptions,
+    duplicate_check::DC,
 ) where {PS,DC}
     ga = _normalize_actions(group_actions)
     target_solutions_count >= 1 ||
@@ -105,10 +241,36 @@ function Monodromy(;
     max_loops_no_progress >= 0 ||
         throw(ArgumentError("`max_loops_no_progress` must be >= 0."))
     return Monodromy{typeof(ga),PS,DC}(
-        Vector{ComplexF64}[],
-        ComplexF64[],
+        start_solutions,
+        start_parameters,
         ga,
         equivalence_classes & !isempty(ga),
+        target_solutions_count,
+        max_loops_no_progress,
+        parameter_sampler,
+        monodromy_options,
+        tracker_options,
+        duplicate_check,
+    )
+end
+
+function Monodromy(;
+    group_actions=(),
+    equivalence_classes::Bool=true,
+    target_solutions_count::Int=typemax(Int),
+    max_loops_no_progress::Int=(
+        target_solutions_count == typemax(Int) ? 100 : typemax(Int)
+    ),
+    parameter_sampler=HC.weighted_normal,
+    monodromy_options::HC.MonodromyOptions=HC.MonodromyOptions(),
+    tracker_options::HC.TrackerOptions=HC.TrackerOptions(),
+    duplicate_check=HC.HeuristicDuplicates(),
+)
+    return _build_monodromy(
+        Vector{ComplexF64}[],
+        ComplexF64[],
+        group_actions,
+        equivalence_classes,
         target_solutions_count,
         max_loops_no_progress,
         parameter_sampler,
@@ -127,25 +289,20 @@ function Monodromy(
     max_loops_no_progress::Int=(
         target_solutions_count == typemax(Int) ? 100 : typemax(Int)
     ),
-    parameter_sampler::PS=HC.weighted_normal,
+    parameter_sampler=HC.weighted_normal,
     monodromy_options::HC.MonodromyOptions=HC.MonodromyOptions(),
     tracker_options::HC.TrackerOptions=HC.TrackerOptions(),
-    duplicate_check::DC=HC.HeuristicDuplicates(),
-) where {PS,DC}
+    duplicate_check=HC.HeuristicDuplicates(),
+)
     isempty(start_solutions) &&
         throw(ArgumentError("`start_solutions` must be non-empty when supplied."))
     isempty(start_parameters) &&
         throw(ArgumentError("`start_parameters` must be non-empty when supplied."))
-    ga = _normalize_actions(group_actions)
-    target_solutions_count >= 1 ||
-        throw(ArgumentError("`target_solutions_count` must be >= 1."))
-    max_loops_no_progress >= 0 ||
-        throw(ArgumentError("`max_loops_no_progress` must be >= 0."))
-    return Monodromy{typeof(ga),PS,DC}(
+    return _build_monodromy(
         Vector{ComplexF64}[ComplexF64.(s) for s in start_solutions],
         ComplexF64[ComplexF64(p) for p in start_parameters],
-        ga,
-        equivalence_classes & !isempty(ga),
+        group_actions,
+        equivalence_classes,
         target_solutions_count,
         max_loops_no_progress,
         parameter_sampler,
@@ -155,12 +312,12 @@ function Monodromy(
     )
 end
 
-_check_warmup_method(::HC.AbstractStartSystemAlgorithm) = nothing
-_check_warmup_method(::Monodromy) = nothing
-@noinline function _check_warmup_method(x)
+_check_start_method(::HC.AbstractStartSystemAlgorithm) = nothing
+_check_start_method(::Monodromy) = nothing
+@noinline function _check_start_method(x)
     return throw(
         ArgumentError(
-            "Unsupported warm-up fiber solver of type $(typeof(x)); " *
+            "Unsupported start-system solver of type $(typeof(x)); " *
             "expected `TotalDegree`, `Polyhedral`, or `Monodromy`.",
         ),
     )
@@ -179,50 +336,126 @@ function _check_start_params(m::Monodromy, p::Vector{ComplexF64})
 end
 
 """
-    WarmUp(warm_up_method=Polyhedral(); start_parameters=ComplexF64[], check_zero=true,
-           tracker_options=HC.TrackerOptions(), endgame_options=HC.EndgameOptions())
-    WarmUp(; warm_up_method=Polyhedral(), ...)
+    WarmUp(start_method=Polyhedral();
+           start_parameters=ComplexF64[],
+           check_zero=true,
+           coordinates=AutoCoordinates(),
+           executor=HomotopyContinuation.ThreadedExecutor(),
+           seed=DEFAULT_SEED,
+           show_progress=true,
+           compile=HomotopyContinuation.CompileMode.INTERPRETED,
+           verbose=false,
+           tracker_options=HomotopyContinuation.TrackerOptions(),
+           endgame_options=HomotopyContinuation.EndgameOptions())
 
-Solve one generic fiber with `warm_up_method` (`Polyhedral()` or `TotalDegree()`), then
-track all target sweep points via `HomotopyContinuation.ParameterSweep`.
+Solve one generic start system with `start_method` (`Polyhedral()`, `TotalDegree()`, or
+`Monodromy(...)`), then track all target sweep points via
+`HomotopyContinuation.ParameterSweep`.
 
 Without explicit `start_parameters`, each non-zero parameter is drawn as a random complex
 number scaled to the largest magnitude it takes across the sweep, while parameters that are
 identically zero across the sweep stay at zero.
 
-Execution settings (`executor`, `seed`, `compile`, `coordinates`, `show_progress`) are
-passed directly to [`get_steady_states`](@ref) or [`get_limit_cycles`](@ref).
-
 # Fields
 $(TYPEDFIELDS)
 """
-struct WarmUp{M} <: HomotopyContinuationMethod
-    """Fiber solver used for the warmup system."""
-    warm_up_method::M
-    """Optional start parameters for the warmup fiber."""
+struct WarmUp{M,C<:AbstractCoordinates,E<:HC.AbstractExecutor} <: HomotopyContinuationMethod
+    """Start-system solver used for the warm-up solve."""
+    start_method::M
+    """Optional start parameters for the warm-up solve."""
     start_parameters::Vector{ComplexF64}
     """Check whether the origin is an isolated root at each sweep point."""
     check_zero::Bool
+    """Coordinate formulation consulted by `Polyhedral` solves."""
+    coordinates::C
+    """Execution settings (`executor`, `seed`, `show_progress`) for HomotopyContinuation."""
+    run::HC.RunSettings{E}
+    """Compilation mode for HomotopyContinuation system evaluation."""
+    compile::HC.CompileMode.T
+    """Emit informational progress messages during the solve pipeline."""
+    verbose::Bool
     """Tracker options for the parameter sweep."""
     tracker_options::HC.TrackerOptions
     """Endgame options for the parameter sweep."""
     endgame_options::HC.EndgameOptions
 
     function WarmUp(
-        warm_up_method::M;
+        start_method::M;
         start_parameters::AbstractVector{<:Number}=ComplexF64[],
         check_zero::Bool=true,
+        coordinates::C=AutoCoordinates(),
+        executor::E=HC.ThreadedExecutor(),
+        seed::Integer=DEFAULT_SEED,
+        show_progress::Bool=true,
+        compile::HC.CompileMode.T=HC.CompileMode.INTERPRETED,
+        verbose::Bool=false,
         tracker_options::HC.TrackerOptions=HC.TrackerOptions(),
         endgame_options::HC.EndgameOptions=HC.EndgameOptions(),
-    ) where {M}
-        _check_warmup_method(warm_up_method)
+    ) where {M,C<:AbstractCoordinates,E<:HC.AbstractExecutor}
+        _check_start_method(start_method)
         params = ComplexF64[ComplexF64(x) for x in start_parameters]
-        _check_start_params(warm_up_method, params)
-        return new{M}(warm_up_method, params, check_zero, tracker_options, endgame_options)
+        _check_start_params(start_method, params)
+        run = HC.RunSettings(; executor, seed, show_progress)
+        return new{M,C,E}(
+            start_method,
+            params,
+            check_zero,
+            coordinates,
+            run,
+            compile,
+            verbose,
+            tracker_options,
+            endgame_options,
+        )
     end
 end
 
-WarmUp(; warm_up_method=Polyhedral(), kwargs...) = WarmUp(warm_up_method; kwargs...)
+WarmUp(; start_method=Polyhedral(), kwargs...) = WarmUp(start_method; kwargs...)
+
+"""
+    Pointwise(start_method=TotalDegree();
+              coordinates=AutoCoordinates(),
+              executor=HomotopyContinuation.ThreadedExecutor(),
+              seed=DEFAULT_SEED,
+              show_progress=true,
+              compile=HomotopyContinuation.CompileMode.INTERPRETED,
+              verbose=false)
+
+Solve each parameter grid point independently using `start_method` (`TotalDegree()` or
+`Polyhedral()`).
+
+# Fields
+$(TYPEDFIELDS)
+"""
+struct Pointwise{
+    M<:HC.AbstractStartSystemAlgorithm,C<:AbstractCoordinates,E<:HC.AbstractExecutor
+} <: HomotopyContinuationMethod
+    """Start-system algorithm used at every parameter point."""
+    start_method::M
+    """Coordinate formulation consulted by `Polyhedral` solves."""
+    coordinates::C
+    """Execution settings (`executor`, `seed`, `show_progress`) for HomotopyContinuation."""
+    run::HC.RunSettings{E}
+    """Compilation mode for HomotopyContinuation system evaluation."""
+    compile::HC.CompileMode.T
+    """Emit informational progress messages during the solve pipeline."""
+    verbose::Bool
+
+    function Pointwise(
+        start_method::M=TotalDegree();
+        coordinates::C=AutoCoordinates(),
+        executor::E=HC.ThreadedExecutor(),
+        seed::Integer=DEFAULT_SEED,
+        show_progress::Bool=true,
+        compile::HC.CompileMode.T=HC.CompileMode.INTERPRETED,
+        verbose::Bool=false,
+    ) where {
+        M<:HC.AbstractStartSystemAlgorithm,C<:AbstractCoordinates,E<:HC.AbstractExecutor
+    }
+        run = HC.RunSettings(; executor, seed, show_progress)
+        return new{M,C,E}(start_method, coordinates, run, compile, verbose)
+    end
+end
 
 """
     tracker(method::WarmUp) -> HomotopyContinuation.TrackerOptions
@@ -254,12 +487,19 @@ end
 
 function Base.show(io::IO, m::WarmUp)
     println(io, "$(typeof(m)) method:")
-    println(io, "Warm-up method: ", m.warm_up_method)
+    println(io, "Start method:   ", m.start_method)
+    println(io, "Coordinates:    ", m.coordinates)
     return println(io, "Check zero:     ", m.check_zero)
 end
 
-function Base.show(io::IO, m::Monodromy)
+function Base.show(io::IO, m::Pointwise)
     println(io, "$(typeof(m)) method:")
+    println(io, "Start method:   ", m.start_method)
+    return println(io, "Coordinates:    ", m.coordinates)
+end
+
+function Base.show(io::IO, m::Monodromy)
+    println(io, "$(typeof(m)) start-system solver:")
     println(
         io,
         "Target count:   ",

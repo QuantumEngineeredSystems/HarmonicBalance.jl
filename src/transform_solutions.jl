@@ -55,7 +55,7 @@ function _transform_slp_chunk!(
     ::Type{ET},
     transformed::Array{VT,D},
     solutions::Array{Vector{Vector{S}},D},
-    func::_SLPScalar,
+    func::CompiledScalar,
     pars::Vector{Vector{P}},
     n_vars::Int,
     n_pars::Int,
@@ -102,7 +102,7 @@ function _transform_slp_cmp_chunk!(
     ::Type{ET},
     transformed::Array{BitVector,D},
     solutions::Array{Vector{Vector{S}},D},
-    func::_SLPComparison,
+    func::CompiledComparison,
     pars::Vector{Vector{P}},
     n_vars::Int,
     n_pars::Int,
@@ -153,7 +153,7 @@ function _transform_slp_cmp_chunk!(
 end
 
 function _classify_slp_comparison_physical(
-    res::Result{D,S}, func::_SLPComparison, phys::Array{BitVector,D}
+    res::Result{D,S}, func::CompiledComparison, phys::Array{BitVector,D}
 ) where {D,S}
     pars = collect(values(res.swept_parameters))
     n_vars = length(get_variables(res))
@@ -209,7 +209,7 @@ function _transform_solutions_chunk!(
     lo::Int,
     hi::Int,
 ) where {VT,D,S,F,P}
-    if func isa _SLPScalar
+    if func isa CompiledScalar
         if func.is_complex || (!realify && S <: Complex)
             return _transform_slp_chunk!(
                 ComplexF64,
@@ -239,7 +239,7 @@ function _transform_solutions_chunk!(
                 hi,
             )
         end
-    elseif func isa _SLPComparison && VT === BitVector
+    elseif func isa CompiledComparison && VT === BitVector
         if func.is_complex || (!realify && S <: Complex)
             return _transform_slp_cmp_chunk!(
                 ComplexF64,
@@ -326,7 +326,7 @@ Returns an array with the values of `f` evaluated for the respective solutions.
 Additional substitution rules can be specified in `rules` in the format `("a" => val)` or `(a => val)`
 """
 function transform_solutions(
-    res::Result{D,S}, func::_SLPScalar; branches=1:branch_count(res), realify=false
+    res::Result{D,S}, func::CompiledScalar; branches=1:branch_count(res), realify=false
 ) where {D,S}
     pars = collect(values(res.swept_parameters))
     n_vars = length(get_variables(res))
@@ -338,7 +338,7 @@ function transform_solutions(
 end
 
 function transform_solutions(
-    res::Result{D,S}, func::_SLPComparison; branches=1:branch_count(res), realify=false
+    res::Result{D,S}, func::CompiledComparison; branches=1:branch_count(res), realify=false
 ) where {D,S}
     pars = collect(values(res.swept_parameters))
     n_vars = length(get_variables(res))
@@ -373,9 +373,9 @@ function transform_solutions(res::Result, f::String; rules=Dict(), kwargs...)
     # a string is used as input
     # a macro would not "see" the user's namespace while the user's namespace does not "see" the variables
     func = _build_substituted(f, res; rules)
-    if func isa _SLPScalar
+    if func isa CompiledScalar
         return transform_solutions(res, func; kwargs...)
-    elseif func isa _SLPComparison
+    elseif func isa CompiledComparison
         return transform_solutions(res, func; kwargs...)
     end
     return transform_solutions(res, func; kwargs...)
@@ -517,7 +517,7 @@ end
             SLP.Expression[slp_expr], slp_vars, SLP.Expression[], false
         )
         is_cplx = _rules_has_complex(rules) || _expr_has_complex(subbed)
-        return _SLPScalar(seq, length(free_symbols), is_cplx)
+        return CompiledScalar(seq, length(free_symbols), is_cplx)
     end
     subbed_all = subbed === parsed ? substitute_all(parsed, rules) : subbed
     fn = Symbolics.build_function(subbed_all, free_symbols; expression=Val(false))
@@ -545,7 +545,7 @@ function _build_substituted(expr::String, rules, free_symbols)
                     seq = SLP.build_instruction_sequence_from_expressions(
                         SLP.Expression[lhs, rhs], slp_vars, SLP.Expression[], false
                     )
-                    return _SLPComparison(seq, length(free_symbols), is_cplx, op_code)
+                    return CompiledComparison(seq, length(free_symbols), is_cplx, op_code)
                 end
             end
         end
@@ -556,7 +556,7 @@ function _build_substituted(expr::String, rules, free_symbols)
             SLP.Expression[slp_expr], slp_vars, SLP.Expression[], false
         )
         is_cplx = _rules_has_complex(rules) || _ast_has_complex(ex)
-        return _SLPScalar(seq, length(free_symbols), is_cplx)
+        return CompiledScalar(seq, length(free_symbols), is_cplx)
     end
     return _build_substituted_symbolics_fallback(expr, rules, free_symbols)
 end

@@ -95,10 +95,8 @@ end
     fixed = (γ => 0.01, m => 1, c => -3.5, b => -2) # fixed parameters
     varied = (ψ => range(0.01, 2, 100)) # range of parameter values
 
-    method = TotalDegree()
-    result_asym = get_steady_states(
-        harmonic_normal, method, varied, fixed; show_progress=false
-    )
+    method = Pointwise(TotalDegree(); show_progress=false)
+    result_asym = get_steady_states(harmonic_normal, method, varied, fixed)
 
     @testset "smaller test" begin
         using Symbolics

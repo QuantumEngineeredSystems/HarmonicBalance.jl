@@ -39,7 +39,7 @@ end
         problem = HarmonicSteadyState.HomotopyContinuationProblem(
             eqs_completed_RWA, [Δ, U, G, κ], varied, fixed
         )
-        result = get_steady_states(problem, TotalDegree())
+        result = get_steady_states(problem, Pointwise(TotalDegree(); show_progress=false))
         @test sum(all.(get_class(result, "stable"))) == 2
 
         fixed = (U => 0.001, κ => 0.00, G => 0.01)
@@ -47,7 +47,7 @@ end
         problem = HarmonicSteadyState.HomotopyContinuationProblem(
             eqs_completed_RWA, [Δ, U, G, κ], varied, fixed
         )
-        result = get_steady_states(problem, TotalDegree())
+        result = get_steady_states(problem, Pointwise(TotalDegree(); show_progress=false))
         @test sum(any.(get_class(result, "stable"))) == 3
     end
 
@@ -68,7 +68,9 @@ end
         )
         @test length(problem_c2.variables) == 5
 
-        result = get_steady_states(problem_c2, TotalDegree())
+        result = get_steady_states(
+            problem_c2, Pointwise(TotalDegree(); show_progress=false)
+        )
         @test sum(any.(get_class(result, "stable"))) == 5
         classify_solutions!(result, "a⁺aᵣ < 0", "neg photon number")
         @test maximum(
@@ -139,7 +141,7 @@ end
         swept,
         (U => 0.001, κ => 0.002, ηᵣ => 0.01, ηᵢ => 0.005),
     )
-    states(p) = map(get_steady_states(p, WarmUp(); show_progress=false).solutions) do s
+    states(p) = map(get_steady_states(p, WarmUp(; show_progress=false)).solutions) do s
         return sort(filter(x -> all(isfinite, x), s); by=x -> real(x[1]))
     end
     @test states(problem) ≈ states(reference)
@@ -217,9 +219,11 @@ end
 
         fixed = (ω0 => 1.0, K => 0.001, F => 0.02, κ => 0.01)
         swept = (ω => range(0.95, 1.05, 5),)
-        res_hb = get_steady_states(eom_hb, TotalDegree(), swept, fixed; show_progress=false)
+        res_hb = get_steady_states(
+            eom_hb, Pointwise(TotalDegree(); show_progress=false), swept, fixed
+        )
         res_rwa = get_steady_states(
-            eom_rwa, TotalDegree(), swept, fixed; show_progress=false
+            eom_rwa, Pointwise(TotalDegree(); show_progress=false), swept, fixed
         )
         ts = range(0.0, 2π, 5)
         b_hb = findfirst(res_hb.classes["stable"][1])
@@ -244,10 +248,10 @@ end
         fixed = (ω0 => 1.0, K => 0.001, F => 0.02, κ => 0.01)
         swept = (ω => range(0.95, 1.05, 3),)
         res_lab = get_steady_states(
-            eom2_lab, TotalDegree(), swept, fixed; show_progress=false
+            eom2_lab, Pointwise(TotalDegree(); show_progress=false), swept, fixed
         )
         res_rwa = get_steady_states(
-            eom2_rwa, TotalDegree(), swept, fixed; show_progress=false
+            eom2_rwa, Pointwise(TotalDegree(); show_progress=false), swept, fixed
         )
         b_lab = findfirst(res_lab.classes["stable"][1])
         b_rwa = findfirst(res_rwa.classes["stable"][1])

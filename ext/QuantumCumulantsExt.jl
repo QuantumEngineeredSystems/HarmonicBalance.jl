@@ -8,8 +8,6 @@ using HarmonicSteadyState: HarmonicSteadyState, Result, ResponseFrame
 using QuestBase: QuestBase
 using OrderedCollections: OrderedDict
 
-export HomotopyContinuationProblem
-
 function find_conjugate_pairs(ops)
     pairs = Tuple{Int,Int}[]
     for i in 1:length(ops)
@@ -308,10 +306,8 @@ function QuestBase.HarmonicEquation(
     # retain `MFeqs` as the source system, such that downstream code can tell the harmonic
     # equations did not come from a second order `DifferentialEquation` in the lab frame
     # the probe of an average enters its equations, not the ansatz
-    ansatz = QuestBase.harmonic_ansatz(hvars)
-    ansatz_probe = QuestBase.unprobed_ansatz(ansatz, length(hvars))
     return QuestBase.HarmonicEquation(
-        equations_lhs, hvars, parameters, jac, probe, ansatz, ansatz_probe, MFeqs
+        equations_lhs, hvars; source=MFeqs, parameters, jacobian=jac, probe
     )
 end
 

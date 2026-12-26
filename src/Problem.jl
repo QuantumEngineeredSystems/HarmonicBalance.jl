@@ -20,13 +20,13 @@ HomotopyContinuationProblem(
     swept::AbstractDict,
     fixed::AbstractDict;
     compile_jacobian::Bool=true,
-    jacobian_backend=nothing,
+    jacobian::AbstractJacobianMethod=ImplicitJacobian(),
 )
 ```
 
-By default, the Jacobian is evaluated implicitly by solving the numerical mass-matrix
-system at each steady state. Pass `jacobian_backend=AutoForwardDiff()` (from
-`DifferentiationInterface`, with `ForwardDiff` loaded) to differentiate the harmonic
+By default (`ImplicitJacobian()`), the Jacobian is evaluated implicitly by solving the
+numerical mass-matrix system at each steady state. Pass `jacobian=ADJacobian(AutoForwardDiff())`
+(from `DifferentiationInterface`, with `ForwardDiff` loaded) to differentiate the harmonic
 equations numerically instead. The symbolic rearranged Jacobian stored in `eom` is
 not compiled by this constructor.
 """
@@ -106,11 +106,6 @@ function HomotopyContinuationProblem(
         Num[variables; collect(keys(swept))],
         filter_duplicate_parameters(swept, fixed),
     )
-    if spectrum isa FirstOrderSpectrum{Jac}
-        return HomotopyContinuationProblem(
-            variables, parameters, swept, fixed, system, jacobian, eom, spectrum
-        )
-    end
     return HomotopyContinuationProblem(
         variables, parameters, swept, fixed, system, jacobian, eom, spectrum
     )
@@ -121,25 +116,17 @@ function _build_problem(
     swept::OrderedDict{Num,Vector{T}},
     fixed::OrderedDict{Num,T},
     compile_jacobian::Bool,
-    jacobian_backend,
+    jacobian::AbstractJacobianMethod,
 ) where {T<:Number}
     S = HomotopyContinuation.System(eom)
     vars_new = _declare_eom_variables(eom)
-
     if compile_jacobian
-        jac = _compile_Jacobian(eom, ComplexF64, swept, fixed; backend=jacobian_backend)
-        # ^ HC.jl only supports Float64 (https://github.com/JuliaHomotopyContinuation/HomotopyContinuation.jl/issues/604)
-        if jac isa _SLPImplicitJacobian
-            return HomotopyContinuationProblem(
-                vars_new, eom.parameters, swept, fixed, S, jac, eom
-            )
-        end
+        jac = _compile_Jacobian(eom, ComplexF64, swept, fixed, jacobian)
         return HomotopyContinuationProblem(
             vars_new, eom.parameters, swept, fixed, S, jac, eom
         )
-    else
-        return HomotopyContinuationProblem(vars_new, eom.parameters, swept, fixed, S)
     end
+    return HomotopyContinuationProblem(vars_new, eom.parameters, swept, fixed, S)
 end
 
 "Constructor for the type `HomotopyContinuationProblem` (to be solved by HomotopyContinuation)
@@ -149,22 +136,22 @@ function HomotopyContinuationProblem(
     @nospecialize(swept::AbstractDict),
     @nospecialize(fixed::AbstractDict);
     compile_jacobian::Bool=true,
-    jacobian_backend=nothing,
+    jacobian::AbstractJacobianMethod=ImplicitJacobian(),
 )
     raw_sw = _to_ordered_dict(swept)
     raw_fx = _to_ordered_dict(fixed)
     T = parameter_type(raw_sw, raw_fx)
     if T === Float64
         swept_p, fixed_p = _promote_types_typed(Float64, raw_sw, raw_fx)
-        return _build_problem(eom, swept_p, fixed_p, compile_jacobian, jacobian_backend)
+        return _build_problem(eom, swept_p, fixed_p, compile_jacobian, jacobian)
     elseif T === ComplexF64
         swept_p, fixed_p = _promote_types_typed(ComplexF64, raw_sw, raw_fx)
-        return _build_problem(eom, swept_p, fixed_p, compile_jacobian, jacobian_backend)
+        return _build_problem(eom, swept_p, fixed_p, compile_jacobian, jacobian)
     else
         swept_p, fixed_p = _promote_types_typed(T, raw_sw, raw_fx)
-        return _build_problem(eom, swept_p, fixed_p, compile_jacobian, jacobian_backend)
+        return _build_problem(eom, swept_p, fixed_p, compile_jacobian, jacobian)
     end
-end # Probably should merge both constructors
+end
 
 "A constructor for HomotopyContinuationProblem from explicitly entered equations, variables and parameters."
 function HomotopyContinuationProblem(
@@ -181,7 +168,7 @@ function HomotopyContinuationProblem(
     system = HomotopyContinuation.System(equations, vars_new, pars_new)
     J = compute_and_compile_Jacobian(equations, vars_new, ComplexF64, swept, fixed)
     return HomotopyContinuationProblem(vars_new, pars_new, swept, fixed, system, J)
-end # Probably should merge both constructors
+end
 
 Symbolics.get_variables(p::HomotopyContinuationProblem)::Vector{Num} = p.variables
 

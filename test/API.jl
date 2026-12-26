@@ -28,7 +28,14 @@ using HarmonicBalance, HarmonicSteadyState, Test
     )
     @test_throws MethodError get_steady_states(prob, Dict())
     @test_throws MethodError get_steady_states(prob, varied, fixed)
-    r = get_steady_states(prob, HarmonicSteadyState.WarmUp(), show_progress=false)
+    # Bare start-system solvers are rejected; wrap in WarmUp(...) or Pointwise(...)
+    @test_throws MethodError get_steady_states(prob, TotalDegree())
+    @test_throws MethodError get_steady_states(prob, Polyhedral())
+    @test_throws MethodError get_steady_states(prob, Monodromy())
+    @test_throws MethodError get_steady_states(harmonic_eq, TotalDegree(), varied, fixed)
+    @test_throws MethodError get_steady_states(harmonic_eq, Polyhedral(), varied, fixed)
+    @test_throws MethodError get_steady_states(harmonic_eq, Monodromy(), varied, fixed)
+    r = get_steady_states(prob, WarmUp(; show_progress=false))
     # ^ throws a warning that no solutions found
 
 end

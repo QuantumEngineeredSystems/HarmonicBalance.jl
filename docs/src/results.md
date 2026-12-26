@@ -19,7 +19,7 @@ problem = HarmonicSteadyState.HomotopyContinuationProblem(
     [u - u^3 - p, u - v], [u, v], [p],
     Dict(p => [-0.2, 0.0, 0.2]), Dict{Num,Float64}(),
 )
-result = get_steady_states(problem, TotalDegree(); show_progress=false)
+result = get_steady_states(problem, Pointwise(TotalDegree(); show_progress=false))
 ```
 
 ## Inspect the stored data
@@ -41,6 +41,7 @@ propertynames(result), get_variables(result), size(result)
 | `jacobian` | The compiled stability Jacobian. |
 | `binary_labels` | Integer labels encoding the stable-branch pattern at each grid point. |
 | `seed` | The solver seed used for this result. |
+| `im_tol` | Imaginary-part tolerance used to classify real/physical solutions. |
 
 For a one-dimensional sweep, `result.solutions[i][branch][variable]` selects a
 coordinate. For two dimensions, use

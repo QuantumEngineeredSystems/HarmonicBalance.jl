@@ -12,10 +12,14 @@ using Test
     @test @inferred(TotalDegree()) isa HC.TotalDegree
     @test @inferred(Polyhedral()) isa HC.Polyhedral
     @test @inferred(Polyhedral(; only_torus=true)) isa HC.Polyhedral
-    @test @inferred(WarmUp()) isa WarmUp{HC.Polyhedral}
-    @test @inferred(WarmUp(TotalDegree())) isa WarmUp{HC.TotalDegree}
-    @test @inferred(WarmUp(; warm_up_method=TotalDegree())) isa WarmUp{HC.TotalDegree}
-    @test @inferred(WarmUp(; start_parameters=[1, 2, 3])) isa WarmUp{HC.Polyhedral}
+    @test @inferred(WarmUp()) isa WarmUp{HC.Polyhedral,AutoCoordinates}
+    @test @inferred(WarmUp(TotalDegree())) isa WarmUp{HC.TotalDegree,AutoCoordinates}
+    @test @inferred(WarmUp(; start_method=TotalDegree())) isa
+        WarmUp{HC.TotalDegree,AutoCoordinates}
+    @test @inferred(WarmUp(; start_parameters=[1, 2, 3])) isa
+        WarmUp{HC.Polyhedral,AutoCoordinates}
+    @test @inferred(Pointwise()) isa Pointwise{HC.TotalDegree,AutoCoordinates}
+    @test @inferred(Pointwise(Polyhedral())) isa Pointwise{HC.Polyhedral,AutoCoordinates}
     @test_throws ArgumentError WarmUp(:invalid)
 
     @testset "zero-eval System lowering and deterministic RunSettings" begin
@@ -47,23 +51,17 @@ using Test
         Random.seed!(12345)
         r1 = get_steady_states(
             prob,
-            WarmUp();
-            executor=HC.SerialExecutor(),
-            seed=UInt32(7),
-            show_progress=false,
-            sorting=:none,
-            classify_default=false,
+            WarmUp(; executor=HC.SerialExecutor(), seed=UInt32(7), show_progress=false);
+            sorting=NoSorting(),
+            classification=NoClassification(),
         )
         @test rand() == expected_draw
         Random.seed!(99999)
         r2 = get_steady_states(
             prob,
-            WarmUp();
-            executor=HC.SerialExecutor(),
-            seed=UInt32(7),
-            show_progress=false,
-            sorting=:none,
-            classify_default=false,
+            WarmUp(; executor=HC.SerialExecutor(), seed=UInt32(7), show_progress=false);
+            sorting=NoSorting(),
+            classification=NoClassification(),
         )
         @test r1.solutions == r2.solutions
     end
@@ -82,11 +80,13 @@ end
         varied = OrderedDict((ω => range(0.9, 1.1, 10),))
         result = get_steady_states(
             harmonic_eq,
-            Polyhedral(; only_torus=true),
+            Pointwise(
+                Polyhedral(; only_torus=true);
+                coordinates=QuadratureCoordinates(),
+                show_progress=false,
+            ),
             varied,
-            fixed;
-            coordinates=QUADRATURE_COORDINATES,
-            show_progress=false,
+            fixed,
         )
         @test sum(reduce(vcat, get_class(result, "stable"))) == 0
     end
@@ -106,24 +106,30 @@ end
 
         p0 = randn(Random.MersenneTwister(1), ComplexF64, HC.nparameters(prob.system))
         fixed_sys = HC.fix_parameters(prob.system, p0)
-        wt = HarmonicSteadyState._wirtinger_transform(prob, AUTO_COORDINATES)
+        wt = HarmonicSteadyState._wirtinger_transform(prob, AutoCoordinates())
         @test length(wt.pairs) == 2
-        zw_sys, used = HarmonicSteadyState._apply_wirtinger(fixed_sys, wt, AUTO_COORDINATES)
+        zw_sys, used = HarmonicSteadyState._apply_wirtinger(
+            fixed_sys, wt, AutoCoordinates()
+        )
         @test used
         @test HC.mixed_volume(fixed_sys) == 81
         @test HC.mixed_volume(zw_sys) == 9
 
         res_auto = get_steady_states(
-            prob, WarmUp(Polyhedral()); seed=UInt32(1), show_progress=false
+            prob, WarmUp(Polyhedral(); seed=UInt32(1), show_progress=false)
         )
         res_quad = get_steady_states(
             prob,
-            WarmUp(Polyhedral());
-            coordinates=QUADRATURE_COORDINATES,
-            seed=UInt32(1),
-            show_progress=false,
+            WarmUp(
+                Polyhedral();
+                coordinates=QuadratureCoordinates(),
+                seed=UInt32(1),
+                show_progress=false,
+            ),
         )
-        res_pw = get_steady_states(prob, Polyhedral(); seed=UInt32(1), show_progress=false)
+        res_pw = get_steady_states(
+            prob, Pointwise(Polyhedral(); seed=UInt32(1), show_progress=false)
+        )
         @test length(res_auto.solutions[1]) == 9
         @test length(res_quad.solutions[1]) == 9
         @test length(res_pw.solutions[1]) == 9
@@ -156,13 +162,15 @@ end
 
         p0 = randn(Random.MersenneTwister(1), ComplexF64, HC.nparameters(prob.system))
         fixed_sys = HC.fix_parameters(prob.system, p0)
-        wt = HarmonicSteadyState._wirtinger_transform(prob, AUTO_COORDINATES)
-        zw_sys, used = HarmonicSteadyState._apply_wirtinger(fixed_sys, wt, AUTO_COORDINATES)
+        wt = HarmonicSteadyState._wirtinger_transform(prob, AutoCoordinates())
+        zw_sys, used = HarmonicSteadyState._apply_wirtinger(
+            fixed_sys, wt, AutoCoordinates()
+        )
         @test used
         @test HC.mixed_volume(fixed_sys) == 80
         @test HC.mixed_volume(zw_sys) == 24
 
-        res_kpo = get_steady_states(prob, WarmUp(); seed=UInt32(1), show_progress=false)
+        res_kpo = get_steady_states(prob, WarmUp(; seed=UInt32(1), show_progress=false))
         @test length(res_kpo.solutions[1]) == 25
     end
 end
@@ -218,21 +226,23 @@ end
 
         res_mono = get_steady_states(
             heq,
-            Monodromy(; target_solutions_count=5),
+            WarmUp(
+                Monodromy(; target_solutions_count=5); seed=UInt32(1), show_progress=false
+            ),
             varied,
-            fixed;
-            seed=UInt32(1),
-            show_progress=false,
+            fixed,
         )
         @test length(res_mono.solutions[1]) == 5
 
         res_sym = get_steady_states(
             heq,
-            WarmUp(Monodromy(; group_actions=x -> -x, target_solutions_count=3)),
+            WarmUp(
+                Monodromy(; group_actions=x -> -x, target_solutions_count=3);
+                seed=UInt32(1),
+                show_progress=false,
+            ),
             varied,
-            fixed;
-            seed=UInt32(1),
-            show_progress=false,
+            fixed,
         )
         @test length(res_sym.solutions[1]) == 5
         @test sum(reduce(vcat, get_class(res_sym, "stable"))) ==
@@ -241,21 +251,25 @@ end
         # Invalid group action must throw ArgumentError
         @test_throws ArgumentError get_steady_states(
             heq,
-            Monodromy(; group_actions=x -> x .+ 1.0),
+            WarmUp(
+                Monodromy(; group_actions=x -> x .+ 1.0);
+                seed=UInt32(1),
+                show_progress=false,
+            ),
             varied,
-            fixed;
-            seed=UInt32(1),
-            show_progress=false,
+            fixed,
         )
 
         # Invalid start solution must throw ArgumentError (INVALID_STARTVALUE)
         @test_throws ArgumentError get_steady_states(
             heq,
-            Monodromy([[10.0, 10.0]], [1.0, 1.0, 0.2, 0.01, 1.0]),
+            WarmUp(
+                Monodromy([[10.0, 10.0]], [1.0, 1.0, 0.2, 0.01, 1.0]);
+                seed=UInt32(1),
+                show_progress=false,
+            ),
             varied,
-            fixed;
-            seed=UInt32(1),
-            show_progress=false,
+            fixed,
         )
     end
 
@@ -281,15 +295,17 @@ end
         swap_12(x) = [x[3], x[4], x[1], x[2]]
 
         res_poly = get_steady_states(
-            heq, WarmUp(Polyhedral()), varied, fixed; seed=UInt32(1), show_progress=false
+            heq, WarmUp(Polyhedral(); seed=UInt32(1), show_progress=false), varied, fixed
         )
         res_mono = get_steady_states(
             heq,
-            Monodromy(; group_actions=(x -> -x, swap_12)),
+            WarmUp(
+                Monodromy(; group_actions=(x -> -x, swap_12));
+                seed=UInt32(1),
+                show_progress=false,
+            ),
             varied,
-            fixed;
-            seed=UInt32(1),
-            show_progress=false,
+            fixed,
         )
         @test length(res_mono.solutions[1]) == length(res_poly.solutions[1]) == 25
         @test sum(reduce(vcat, get_class(res_mono, "stable"))) ==
@@ -314,11 +330,11 @@ end
         varied = OrderedDict(ω => range(0.95, 1.05, 3))
         res = get_steady_states(
             heq,
-            Monodromy(; target_solutions_count=5),
+            WarmUp(
+                Monodromy(; target_solutions_count=5); seed=UInt32(1), show_progress=false
+            ),
             varied,
-            fixed;
-            seed=UInt32(1),
-            show_progress=false,
+            fixed,
         )
         @test length(res.solutions[1]) == 5
     end

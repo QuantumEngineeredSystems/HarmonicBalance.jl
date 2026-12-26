@@ -1,4 +1,4 @@
-using OrdinaryDiffEqTsit5: ODEProblem, solve, ODESolution
+using OrdinaryDiffEqTsit5: ODEProblem, solve
 
 # Accept both the time-dependent harmonic symbols and the bracket-free symbols
 # returned by get_single_solution, preserving the equation's variable order.
@@ -98,15 +98,4 @@ function OrdinaryDiffEqTsit5.ODEProblem(
     end
 
     return ODEProblem(f!, initial, timespan; kwargs...)
-end
-
-function HarmonicSteadyState.transform_solutions(
-    soln::ODESolution, f::String, harm_eq::HarmonicEquation
-)
-    return transform_solutions(soln.u, f, harm_eq)
-end
-function HarmonicSteadyState.transform_solutions(
-    s::ODESolution, funcs::Vector{String}, harm_eq::HarmonicEquation
-)
-    return [transform_solutions(s, f, harm_eq) for f in funcs]
 end

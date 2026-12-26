@@ -16,8 +16,8 @@ harmonic_eq = get_harmonic_equations(diff_eq) # implement ansatz to get harmonic
 
 fixed = (α => 1, ω0 => 1.0, γ => 0.005, F => 0.005, η => 0.2)   # fixed parameters
 varied = ω => range(0.95, 1.1, 10)           # range of parameter values
-method = HarmonicSteadyState.WarmUp()
-result = get_steady_states(harmonic_eq, method, varied, fixed; show_progress=false)
+method = WarmUp(; show_progress=false)
+result = get_steady_states(harmonic_eq, method, varied, fixed)
 
 followed_branches, _ = follow_branch(1, result)
 followed_branches, _ = follow_branch(1, result; y="√(u1^2+v1^2)")

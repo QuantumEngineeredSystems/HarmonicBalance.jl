@@ -16,9 +16,9 @@ using Test
         eom = get_harmonic_equations(deq)
         res = get_steady_states(
             eom,
+            WarmUp(; show_progress=false),
             Dict(ω => [1.3]),
-            Dict(γ => 0.01, ω0 => 1.0, α => 1.0, F => 0.05);
-            show_progress=false,
+            Dict(γ => 0.01, ω0 => 1.0, α => 1.0, F => 0.05),
         )
         radii = certify_solutions!(res)
         phys_idx = findall(res.classes["physical"][1])
@@ -40,7 +40,7 @@ using Test
         add_harmonic!(deq2, x, 3ω)
         eom2 = get_harmonic_equations(deq2)
         res2 = get_steady_states(
-            eom2, TotalDegree(), Dict(ω => [0.369]), Dict(); show_progress=false
+            eom2, Pointwise(TotalDegree(); show_progress=false), Dict(ω => [0.369]), Dict()
         )
         # Default "physical" classification automatically rejects the 2 spurious M=2 roots
         real_idx = findall(HarmonicSteadyState._is_physical, res2.solutions[1])
@@ -60,7 +60,7 @@ using Test
         end
 
         # Without refinement (refine=false): raw l1 bound cannot certify low-order M=2 at ω=0.369
-        radii2_raw = certify_solutions!(res2; refine=false)
+        radii2_raw = certify_solutions!(res2, RadiiPolynomial(; refine=false))
         @test sum(res2.classes["verified"][1]) == 0
         for b in real_idx
             @test isinf(radii2_raw[1][b])
@@ -70,7 +70,7 @@ using Test
         add_harmonic!(deq3, x, 5ω)
         eom3 = get_harmonic_equations(deq3)
         res3 = get_steady_states(
-            eom3, TotalDegree(), Dict(ω => [1.36]), Dict(); show_progress=false
+            eom3, Pointwise(TotalDegree(); show_progress=false), Dict(ω => [1.36]), Dict()
         )
         radii3 = certify_solutions!(res3)
         p3 = findall(res3.classes["physical"][1])
@@ -87,9 +87,9 @@ using Test
         eom_h = get_harmonic_equations(deq_h)
         res_h = get_steady_states(
             eom_h,
+            WarmUp(; show_progress=false),
             Dict(ω => range(0.8, 1.32, 14)),
-            Dict(ω0 => 1.0, γ => 0.05, α => 0.5, F => 0.1);
-            show_progress=false,
+            Dict(ω0 => 1.0, γ => 0.05, α => 0.5, F => 0.1),
         )
         certify_solutions!(res_h)
         @test sum(count, res_h.classes["verified"]) == sum(count, res_h.classes["physical"])
@@ -100,7 +100,7 @@ using Test
         add_harmonic!(deq_s, x, ω)
         eom_s = get_harmonic_equations(deq_s)
         res_s = get_steady_states(
-            eom_s, Dict(ω => [0.25, 0.6]), Dict(); show_progress=false
+            eom_s, WarmUp(; show_progress=false), Dict(ω => [0.25, 0.6]), Dict()
         )
         certify_solutions!(res_s)
         @test sum(count, res_s.classes["verified"]) == sum(count, res_s.classes["physical"])
@@ -115,9 +115,9 @@ using Test
         eom = get_harmonic_equations(deq)
         res = get_steady_states(
             eom,
+            WarmUp(; show_progress=false),
             Dict(ω => [1.0]),
-            Dict(γ => 0.01, ω0 => 1.0, α => 1.0, λp => 0.1);
-            show_progress=false,
+            Dict(γ => 0.01, ω0 => 1.0, α => 1.0, λp => 0.1),
         )
         radii = certify_solutions!(res)
         p = findall(res.classes["physical"][1])
@@ -139,10 +139,9 @@ using Test
         eom = get_harmonic_equations(deq)
         res = get_steady_states(
             eom,
-            TotalDegree(),
+            Pointwise(TotalDegree(); show_progress=false),
             Dict(ω => [1.3]),
-            Dict(γ => 0.05, ω0 => 1.0, α => 0.5, F => 0.05, J => 0.1);
-            show_progress=false,
+            Dict(γ => 0.05, ω0 => 1.0, α => 0.5, F => 0.05, J => 0.1),
         )
         radii = certify_solutions!(res)
         p = findall(res.classes["physical"][1])
@@ -162,9 +161,9 @@ using Test
         eom = get_harmonic_equations(deq)
         res = get_steady_states(
             eom,
+            WarmUp(; show_progress=false),
             Dict(ω => [1.1]),
-            Dict(γ => 0.05, ω0 => 1.0, α => 0.5, η => 0.1, F => 0.05);
-            show_progress=false,
+            Dict(γ => 0.05, ω0 => 1.0, α => 0.5, η => 0.1, F => 0.05),
         )
         radii = certify_solutions!(res)
         p = findall(res.classes["physical"][1])

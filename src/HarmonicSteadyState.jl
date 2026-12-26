@@ -21,13 +21,6 @@ using QuestBase:
     source,
     source_type
 
-# default global settings
-IM_TOL::Float64 = 1e-6
-function set_imaginary_tolerance(x::Float64)
-    global IM_TOL = x
-    return x
-end
-
 using DocStringExtensions: TYPEDSIGNATURES, TYPEDEF, TYPEDFIELDS
 using OrderedCollections: OrderedDict
 using PrecompileTools: @compile_workload
@@ -61,21 +54,24 @@ import FunctionWrappers: FunctionWrapper
 include("extension_functions.jl")
 
 include("slp_eval.jl")
-
-include("HC_wrapper.jl")
-using .HC_wrapper
-
 include("types.jl")
 include("utils.jl")
+include("methods.jl")
 include("Problem.jl")
 include("Jacobian.jl")
 include("Result.jl")
-include("methods.jl")
+include("spectrum.jl")
 
-include("solve_homotopy.jl")
+include("homotopy/wirtinger.jl")
+include("homotopy/monodromy.jl")
+include("homotopy/sweep.jl")
+include("homotopy/solve.jl")
 include("sorting.jl")
 include("classification.jl")
-include("certify.jl")
+include("Certification/verifier.jl")
+include("Certification/radii_polynomial.jl")
+include("Certification/fourier_newton.jl")
+include("Certification/api.jl")
 include("transform_solutions.jl")
 
 include("LinearResponse/LinearResponse.jl")
@@ -88,12 +84,17 @@ using .LimitCycles
 export DifferentialEquation # for Meanfield equations
 export HarmonicEquation # for Meanfield equations
 
-# methods
+# methods and strategies
 export WarmUp
+export Pointwise
 export TotalDegree
 export Polyhedral
 export Monodromy
-export CoordinateMode, AUTO_COORDINATES, WIRTINGER_COORDINATES, QUADRATURE_COORDINATES
+export AutoCoordinates, WirtingerCoordinates, QuadratureCoordinates
+export ImplicitJacobian, ADJacobian
+export NearestSorting, HilbertSorting, NoSorting
+export DefaultClassification, NoClassification
+export RadiiPolynomial
 
 # handle solutions
 export get_steady_states
@@ -105,8 +106,6 @@ export get_single_solution
 export get_solutions
 export get_branches
 export transform_solutions
-export IM_TOL
-export set_imaginary_tolerance
 
 # Result
 export swept_parameter, swept_parameters
@@ -123,6 +122,25 @@ export HarmonicFrame, LabFrame, Harmonic
 public ResponseFrame
 export get_susceptibility, get_noise_spectrum
 
+# Public unexported core types and utilities
+public SteadyStateMethod,
+    HomotopyContinuationMethod,
+    AbstractCoordinates,
+    AbstractJacobianMethod,
+    AbstractSorting,
+    AbstractClassification,
+    AbstractCertifier,
+    SteadyStateProblem,
+    HomotopyContinuationProblem,
+    Result,
+    CompiledImplicitJacobian,
+    CompiledDirectJacobian,
+    CompiledMatrix,
+    to_lab_frame,
+    sort_solutions,
+    sort_solutions!,
+    newton
+
 # plotting
 export plot_linear_response
 export plot_phase_diagram
@@ -138,19 +156,21 @@ export follow_branch
 # Error hint for extensions stubs
 function __init__()
     Base.Experimental.register_error_hint(
-        _error_hinter("OrdinaryDiffEq", :TimeEvolution, follow_branch), MethodError
-    )
-    Base.Experimental.register_error_hint(
-        _error_hinter("OrdinaryDiffEq", :TimeEvolution, plot_1D_solutions_branch),
-        MethodError,
+        _error_hinter("OrdinaryDiffEqTsit5", :TimeEvolution, follow_branch), MethodError
     )
     Base.Experimental.register_error_hint(
         _error_hinter("SteadyStateDiffEq", :SteadyStateDiffEqExt, steady_state_sweep),
         MethodError,
     )
-    for func in [plot_spaghetti, plot_eigenvalues, plot_phase_diagram, plot_linear_response]
+    for func in [
+        plot_spaghetti,
+        plot_eigenvalues,
+        plot_phase_diagram,
+        plot_linear_response,
+        plot_1D_solutions_branch,
+    ]
         Base.Experimental.register_error_hint(
-            _error_hinter("Plots", :PlotsExt, func), MethodError
+            _error_hinter(("Plots", "Latexify"), :PlotsExt, func), MethodError
         )
     end
     return nothing

@@ -39,7 +39,7 @@ end
     @test problem.swept_parameters[a] == [1.0, 2.0]
     @test eltype(problem.swept_parameters[a]) == Float64
     @test problem.fixed_parameters[b] === 0.5
-    result = get_steady_states(problem, TotalDegree(); show_progress=false)
+    result = get_steady_states(problem, Pointwise(TotalDegree(); show_progress=false))
     @test only(result.solutions[1]) ≈ [1.5]
     @test only(result.solutions[2]) ≈ [2.5]
 end
@@ -71,7 +71,10 @@ end
     @test string.(problem.variables) == ["a₂ᵣ", "b₁ᵢ"]
     @test string.(problem.parameters) == ["p₁ᵣ"]
     result = get_steady_states(
-        problem, TotalDegree(); sorting=:none, classify_default=false, show_progress=false
+        problem,
+        Pointwise(TotalDegree(); show_progress=false);
+        sorting=NoSorting(),
+        classification=NoClassification(),
     )
     for (solutions, expected) in zip(result.solutions, ([1.0, 1.0], [4.0, 2.0]))
         finite = filter(solution -> all(isfinite, solution), solutions)

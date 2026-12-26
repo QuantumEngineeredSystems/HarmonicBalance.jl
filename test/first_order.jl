@@ -22,7 +22,7 @@ using Test
         ("harmonic balance", get_harmonic_equations(diff_eq), 0.05),
         ("Krylov-Bogoliubov", get_krylov_equations(diff_eq; order=2), 5e-3),
     )
-        result = get_steady_states(eom, ω => [1.05], fixed; show_progress=false)
+        result = get_steady_states(eom, WarmUp(; show_progress=false), ω => [1.05], fixed)
         branch = argmin(b -> abs(result.solutions[1][b][1]), eachindex(result.solutions[1]))
         trace = to_lab_frame(result, a, times; index=1, branch)
         @test eltype(trace) == ComplexF64
@@ -39,7 +39,9 @@ using Test
         Ω_range = [0.9, 1.0, 1.1]
         exact = 1 ./ (0.05 .- im .* (Ω_range .- 1.0))
         for eom in (get_harmonic_equations(diff_eq), get_krylov_equations(diff_eq; order=1))
-            result = get_steady_states(eom, ω => [1.05], linear; show_progress=false)
+            result = get_steady_states(
+                eom, WarmUp(; show_progress=false), ω => [1.05], linear
+            )
             χ = get_susceptibility(result, a, 1, LabFrame(); Ω_range)
             @test vec(χ) ≈ exact
         end
@@ -58,9 +60,9 @@ end
     ωs = range(0.9, 1.5, 13)
     result = get_steady_states(
         eom,
+        WarmUp(; show_progress=false),
         ω => ωs,
-        (ω0 => 1.0, κ => 0.1, F => 0.3, g => 0.1, Ωm => 0.3, γ => 0.01);
-        show_progress=false,
+        (ω0 => 1.0, κ => 0.1, F => 0.3, g => 0.1, Ωm => 0.3, γ => 0.01),
     )
     # in the frame of the drive the equations are autonomous, with an exact Jacobian
     function stable(s, ωd)
@@ -84,7 +86,9 @@ end
     diff_eq = DifferentialEquation(d(a, t) ~ (μ - conj(a) * a) * a - im * ω0 * a, a)
     add_harmonic!(diff_eq, a, ω_lc)
     eom = get_harmonic_equations(diff_eq)
-    result = get_limit_cycles(eom, μ => [0.5, 1.0], (ω0 => 1.3,), ω_lc; show_progress=false)
+    result = get_limit_cycles(
+        eom, WarmUp(; show_progress=false), μ => [0.5, 1.0], (ω0 => 1.3,), ω_lc
+    )
     for (μ_value, solutions) in zip([0.5, 1.0], result.solutions), s in solutions
         @test real(s[1]) ≈ 1.3
         @test abs(s[2]) ≈ sqrt(μ_value)
@@ -99,7 +103,7 @@ end
     vdp = DifferentialEquation(d(x, t, 2) - μ * (1 - x^2) * d(x, t) + x ~ 0, x)
     add_harmonic!(vdp, x, [ω_lc, 3ω_lc])
     eom = get_harmonic_equations(vdp; degree=3)
-    result = get_limit_cycles(eom, μ => [0.3, 0.5], (), ω_lc; show_progress=false)
+    result = get_limit_cycles(eom, WarmUp(; show_progress=false), μ => [0.3, 0.5], (), ω_lc)
     spectrum = HarmonicSteadyState.stability_spectrum(result)
     @test spectrum isa HarmonicSteadyState.PolynomialSpectrum
     # the phase mode and the decay of the amplitude, whose rate the period average of
@@ -117,7 +121,7 @@ end
     # x⁽³⁾ + 2ẍ + 2ẋ + x = 0 decays with the exponents -1 and (-1 ± i√3)/2
     jerk = DifferentialEquation(d(x, t, 3) + 2d(x, t, 2) + 2d(x, t) + x + c * x^3 ~ 0, x)
     result = get_steady_states(
-        get_harmonic_equations(jerk), c => [1.0], (); show_progress=false
+        get_harmonic_equations(jerk), WarmUp(; show_progress=false), c => [1.0], ()
     )
     spectrum = HarmonicSteadyState.stability_spectrum(result)
     @test spectrum isa HarmonicSteadyState.PolynomialSpectrum
@@ -133,9 +137,9 @@ end
     add_harmonic!(diff_eq, x, ω)
     result = get_steady_states(
         get_harmonic_equations(diff_eq),
+        WarmUp(; show_progress=false),
         ω => [1.2],
-        (γ => 0.1, F => 1.0);
-        show_progress=false,
+        (γ => 0.1, F => 1.0),
     )
     times = range(0, 5, 11)
     traces = [to_lab_frame(result, d(x, t, k), times; index=1, branch=1) for k in 0:2]
@@ -152,7 +156,7 @@ end
     add_harmonic!(diff_eq, a, ω)
     eom = get_harmonic_equations(diff_eq)
     fixed = Dict(ω0 => 1.0, κ => 0.1, F => 0.05, g => 0.1, Ωm => 0.3, γ => 0.01)
-    result = get_steady_states(eom, ω => [0.95], fixed; show_progress=false)
+    result = get_steady_states(eom, WarmUp(; show_progress=false), ω => [0.95], fixed)
     branch = findfirst(identity, result.classes["stable"][1])
     steady = get_single_solution(result; branch, index=1)
     # the state holds the mechanical velocity besides the three variables
@@ -183,7 +187,10 @@ end
     for degree in (2, 3), Γ_value in (-0.3, 0.3), Ωm_value in (0.3, 3.0)
         fixed = (γ => 0.1, F => 1.0, Γ => Γ_value, Ωm => Ωm_value)
         result = get_steady_states(
-            get_harmonic_equations(diff_eq; degree), ω => [1.1], fixed; show_progress=false
+            get_harmonic_equations(diff_eq; degree),
+            WarmUp(; show_progress=false),
+            ω => [1.1],
+            fixed,
         )
         # the exponents of y, -Γ/2 ± i Ωm, decide stability, even above the copies of x
         @test only(only(result.classes["stable"])) == (Γ_value > 0)
@@ -201,9 +208,9 @@ end
     add_harmonic!(diff_eq, x, 3ω)
     result = get_steady_states(
         get_harmonic_equations(diff_eq),
+        WarmUp(; show_progress=false),
         F => [0.01],
-        (γ => 0.1, ω => 1.0, K => 1.0);
-        show_progress=false,
+        (γ => 0.1, ω => 1.0, K => 1.0),
     )
     spectrum = HarmonicSteadyState.stability_spectrum(result)
     # one Floquet exponent, not one per quadrature

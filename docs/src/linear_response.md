@@ -64,7 +64,9 @@ harmonic_eq = HarmonicEquation(eqs, [Δ, K, F, κ])
 
 varied = Δ => range(-0.03, 0.1, 261)
 fixed = (K => 0.001, F => 0.05, κ => 0.02)
-result = get_steady_states(harmonic_eq, TotalDegree(), varied, fixed; show_progress=false)
+result = get_steady_states(
+    harmonic_eq, Pointwise(TotalDegree(); show_progress=false), varied, fixed
+)
 plot(result; y="aᵣ^2 + aᵢ^2", class="stable")
 ```
 
@@ -129,7 +131,10 @@ the same frame does not rotate either, yet stays complex.
 @variables ωc::Real
 harmonic_eq = HarmonicEquation(eqs, [Δ, K, F, κ, ωc]; frequencies=Dict(a => ωc + Δ))
 result = get_steady_states(
-    harmonic_eq, TotalDegree(), varied, (fixed..., ωc => 1.0); show_progress=false
+    harmonic_eq,
+    Pointwise(TotalDegree(); show_progress=false),
+    varied,
+    (fixed..., ωc => 1.0),
 )
 plot_linear_response(
     result, a, 1, LabFrame(); Ω_range=range(0.9, 1.1, 401), transform=log10, title="branch 1"

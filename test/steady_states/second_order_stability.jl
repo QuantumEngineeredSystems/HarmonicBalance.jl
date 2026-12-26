@@ -21,7 +21,7 @@ spectra(res) = [only(eigenvalues(res, b)) for b in findall(only(res.classes["phy
 
 @testset "slow flow misjudges a stable orbit" begin
     res = get_steady_states(
-        duffing([ω, 3ω]; degree=2), ω => [0.8], fixed; show_progress=false
+        duffing([ω, 3ω]; degree=2), WarmUp(; show_progress=false), ω => [0.8], fixed
     )
     @test stability_spectrum(res) isa FirstOrderSpectrum
     @test count(res.classes["physical"][1]) == 1
@@ -30,7 +30,7 @@ end
 
 @testset "second-order spectrum gives the Floquet exponents" begin
     res = get_steady_states(
-        duffing([ω, 3ω]; degree=3), ω => [0.8], fixed; show_progress=false
+        duffing([ω, 3ω]; degree=3), WarmUp(; show_progress=false), ω => [0.8], fixed
     )
     @test stability_spectrum(res) isa PolynomialSpectrum
     @test stability_spectrum(res).spacing == 2 # the copies lie 2ω apart
@@ -41,7 +41,7 @@ end
     @test all(λ -> isapprox(real(λ), -0.025; atol=1e-6), λs)
 
     res = get_steady_states(
-        duffing([ω, 3ω]; degree=3), ω => [1.36], fixed; show_progress=false
+        duffing([ω, 3ω]; degree=3), WarmUp(; show_progress=false), ω => [1.36], fixed
     )
     @test count(res.classes["physical"][1]) == 3
     @test count(res.classes["stable"][1]) == 2
@@ -63,9 +63,9 @@ end
     heq = get_harmonic_equations(eqs; degree=3)
     res = get_steady_states(
         heq,
+        WarmUp(; show_progress=false),
         ω => [1.2],
-        (α => 1.0, ω0 => 1.0, F => 0.1, γ => 0.05, η => 0.01);
-        show_progress=false,
+        (α => 1.0, ω0 => 1.0, F => 0.1, γ => 0.05, η => 0.01),
     )
     @test stability_spectrum(res) isa PolynomialSpectrum
     # two Floquet exponents of x, one of y
@@ -79,9 +79,9 @@ end
     add_harmonic!(eq, x, ω)
     res = get_steady_states(
         get_harmonic_equations(eq; degree=3),
+        WarmUp(; show_progress=false),
         ω => [0.5],
-        (m => 0.0, α => 1.0, ω0 => 1.0, F => 0.1, γ => 1.0);
-        show_progress=false,
+        (m => 0.0, α => 1.0, ω0 => 1.0, F => 0.1, γ => 1.0),
     )
     @test stability_spectrum(res) isa FirstOrderSpectrum
     @test all(λs -> length(λs) == 2 && all(λ -> real(λ) < 0, λs), spectra(res))
@@ -97,10 +97,9 @@ end
     add_harmonic!(eq, x, [ω, 2ω, 3ω])
     res = get_steady_states(
         get_harmonic_equations(eq; degree=3),
-        TotalDegree(),
+        Pointwise(TotalDegree(); show_progress=false),
         ω => [1.0779],
-        (α => 1.0, ω0 => 1.0, F => 0.0025, γ => 0.005);
-        show_progress=false,
+        (α => 1.0, ω0 => 1.0, F => 0.0025, γ => 0.005),
     )
     @test stability_spectrum(res).spacing == 1
     upper = argmax(
@@ -113,7 +112,7 @@ end
     # which an odd ansatz sees as a conjugate pair near the edge Im λ = ±ω of the strip. Its
     # exponent is 0.139 by shooting; the ansatz resolves 0.114, and [ω, 3ω, 5ω] gives 0.138
     res = get_steady_states(
-        duffing([ω, 3ω]; degree=3), ω => [0.68], fixed; show_progress=false
+        duffing([ω, 3ω]; degree=3), WarmUp(; show_progress=false), ω => [0.68], fixed
     )
     @test count(res.classes["physical"][1]) == 1
     λs = only(spectra(res))
@@ -131,7 +130,7 @@ end
     add_harmonic!(vdp, x, ω)
     heq = get_harmonic_equations(vdp; degree=3)
     res = get_steady_states(
-        heq, ω => [1.1], (μ => 0.1, ω0 => 1.0, F => 0.01); show_progress=false
+        heq, WarmUp(; show_progress=false), ω => [1.1], (μ => 0.1, ω0 => 1.0, F => 0.01)
     )
     @test stability_spectrum(res) isa PolynomialSpectrum
     @test count(res.classes["Hopf"][1]) == count(res.classes["physical"][1]) == 1
@@ -139,7 +138,7 @@ end
     # detuned by more than a quarter of the spacing 2ω, the pair lies inside the strip, so
     # both its members are exponents and the focus is still Hopf-unstable
     res = get_steady_states(
-        heq, ω => [0.6], (μ => 0.1, ω0 => 1.0, F => 0.01); show_progress=false
+        heq, WarmUp(; show_progress=false), ω => [0.6], (μ => 0.1, ω0 => 1.0, F => 0.01)
     )
     @test count(res.classes["Hopf"][1]) == count(res.classes["physical"][1]) == 1
     λs = only(spectra(res))
@@ -148,7 +147,7 @@ end
 
     # driven above twice its frequency, the focus oscillates slower than Δ/4 in the lab frame
     res = get_steady_states(
-        heq, ω => [2.5], (μ => 0.1, ω0 => 1.0, F => 0.01); show_progress=false
+        heq, WarmUp(; show_progress=false), ω => [2.5], (μ => 0.1, ω0 => 1.0, F => 0.01)
     )
     @test count(res.classes["Hopf"][1]) == count(res.classes["physical"][1]) == 1
     λs = only(spectra(res))
@@ -156,14 +155,16 @@ end
 
     # a saddle has a real unstable exponent, however many complex copies it has
     res = get_steady_states(
-        duffing([ω, 3ω]; degree=3), ω => [1.36], fixed; show_progress=false
+        duffing([ω, 3ω]; degree=3), WarmUp(; show_progress=false), ω => [1.36], fixed
     )
     @test !any(res.classes["Hopf"][1])
 end
 
 @testset "linear response from the second-order spectrum" begin
     single = (α => 1.0, ω0 => 1.0, F => 0.01, γ => 0.01)
-    res = get_steady_states(duffing(ω; degree=3), ω => [0.9], single; show_progress=false)
+    res = get_steady_states(
+        duffing(ω; degree=3), WarmUp(; show_progress=false), ω => [0.9], single
+    )
     λs = only(eigenvalues(res, 1))
     @test length(λs) == 2
     modes = only(eigenmodes(res, 1))
@@ -174,7 +175,9 @@ end
     Ω_range = range(0.85, 1.15, 301)
     exact = vec(get_noise_spectrum(res, x, 1, LabFrame(); Ω_range))
     @test minimum(λ -> abs(0.9 + imag(λ) - Ω_range[argmax(exact)]), λs) ≤ step(Ω_range)
-    slow = get_steady_states(duffing(ω; degree=2), ω => [0.9], single; show_progress=false)
+    slow = get_steady_states(
+        duffing(ω; degree=2), WarmUp(; show_progress=false), ω => [0.9], single
+    )
     slow_flow = vec(get_noise_spectrum(slow, x, 1, LabFrame(); Ω_range))
     @test argmax(slow_flow) != argmax(exact)
 

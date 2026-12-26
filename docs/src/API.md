@@ -24,8 +24,27 @@ HarmonicSteadyState.Result
 HarmonicSteadyState.HomotopyContinuationProblem
 HarmonicSteadyState.HomotopyContinuationMethod
 WarmUp
+Pointwise
 Monodromy
-CoordinateMode
+HarmonicSteadyState.AbstractCoordinates
+AutoCoordinates
+WirtingerCoordinates
+QuadratureCoordinates
+HarmonicSteadyState.AbstractJacobianMethod
+ImplicitJacobian
+ADJacobian
+HarmonicSteadyState.AbstractSorting
+NearestSorting
+HilbertSorting
+NoSorting
+HarmonicSteadyState.AbstractClassification
+DefaultClassification
+NoClassification
+HarmonicSteadyState.AbstractCertifier
+RadiiPolynomial
+certify_solutions!
+HarmonicSteadyState.sort_solutions
+HarmonicSteadyState.sort_solutions!
 ```
 
 `TotalDegree` and `Polyhedral` are re-exported from `HomotopyContinuation`.

@@ -12,7 +12,7 @@ end
 Add a limit cycle harmonic `ω_lc` to the system
 Equivalent to adding `n` pairs of harmonics ω +- ω_lc for each existing ω.
 """
-function add_pairs!(eom::DifferentialEquation; ω_lc::Num, n::Int)
+function add_pairs!(eom::DifferentialEquation; ω_lc::Num, n::Int=1)
     foreach(1:n) do k
         return add_pairs!(eom, ω_lc)
     end
@@ -44,33 +44,6 @@ function _gaugefixed_Jacobian(
     return get_implicit_Jacobian(eom; rules, sym_order=sym_order)
 end
 
-"""
-$(TYPEDSIGNATURES)
-
-Construct a `HomotopyContinuationProblem` from `eom` in the case where U(1) symmetry is present
-due to having added a limit cycle frequency `ω_lc`.
-"""
-function _cycle_Problem(eom::HarmonicEquation, swept, fixed, ω_lc::Num)
-    eom = copy(eom) # do not mutate eom
-    isempty(get_cycle_variables(eom, ω_lc)) ? error("No Hopf variables found!") : nothing
-    if !any(isequal.(eom.parameters, ω_lc))
-        error(ω_lc, " is not a parameter of the harmonic equation!")
-    else
-        nothing
-    end
-
-    # eliminate one of the u,v variables (gauge fixing)
-    fixed_var = _choose_fixed(eom, ω_lc) # remove the HV of the lowest subharmonic
-
-    # get the Hopf Jacobian before altering anything - this is the usual Jacobian but the entries corresponding
-    # to the fixed variable are removed
-    _fix_gauge!(eom, ω_lc, fixed_var)
-
-    # define HomotopyContinuationProblem as usual but with the Hopf Jacobian (always computed implicitly)
-    p = HomotopyContinuationProblem(eom, swept, fixed; compile_jacobian=false)
-    return eom, p
-end
-
 function _choose_fixed(eom, ω_lc)
     vars = get_cycle_variables(eom, ω_lc)
     # any variable fixes the phase; fixing a cosine quadrature or real part to zero leaves the
@@ -79,13 +52,27 @@ function _choose_fixed(eom, ω_lc)
     return isnothing(i) ? first(vars) : vars[i]
 end
 
+"""
+$(TYPEDSIGNATURES)
+
+Construct a `HomotopyContinuationProblem` from `eom` in the case where U(1) symmetry is present
+due to having added a limit cycle frequency `ω_lc`.
+"""
 function limit_cycle_problem(
     eom::HarmonicEquation, swept::OrderedDict, fixed::OrderedDict, ω_lc
 )
     swept, fixed = promote_types(swept, fixed)
-    gauge_fixed_eom, prob = _cycle_Problem(eom, swept, fixed, ω_lc) # the eom in this problem is gauge-fixed
+    isempty(get_cycle_variables(eom, ω_lc)) && error("No Hopf variables found!")
+    any(isequal.(eom.parameters, ω_lc)) ||
+        error(ω_lc, " is not a parameter of the harmonic equation!")
+
     fixed_var = _choose_fixed(eom, ω_lc)
-    sym_order = _free_symbols(prob)
+    gauge_fixed_eom = copy(eom)
+    _fix_gauge!(gauge_fixed_eom, ω_lc, _choose_fixed(gauge_fixed_eom, ω_lc))
+
+    system = HomotopyContinuation.System(gauge_fixed_eom)
+    vars_new = HarmonicSteadyState._declare_eom_variables(gauge_fixed_eom)
+    sym_order = Num[vars_new; collect(keys(swept))]
     jacobian = _gaugefixed_Jacobian(
         eom, # this is not gauge_fixed
         fixed_var,
@@ -100,11 +87,11 @@ function limit_cycle_problem(
     rules[remove_brackets(fixed_var)] = 0
     spectrum = stability_spectrum(eom, jacobian, sym_order, rules)
     return HomotopyContinuationProblem(
-        prob.variables,
-        prob.parameters,
-        prob.swept_parameters,
-        prob.fixed_parameters,
-        prob.system,
+        vars_new,
+        gauge_fixed_eom.parameters,
+        swept,
+        fixed,
+        system,
         jacobian,
         gauge_fixed_eom,
         spectrum,
@@ -116,45 +103,95 @@ end
 
 """
     get_limit_cycles(
-        eom::HarmonicEquation, method=WarmUp(), swept, fixed, ω_lc; kwargs...)
+        eom::HarmonicEquation,
+        [method::SteadyStateMethod=WarmUp()],
+        swept,
+        fixed,
+        ω_lc;
+        sorting::AbstractSorting=NearestSorting(),
+        classification::AbstractClassification=DefaultClassification(),
+    )
 
-Variant of `get_steady_states` for a limit cycle problem characterised by a Hopf frequency (usually called ω_lc)
+Variant of [`get_steady_states`](@ref) for a limit cycle problem characterised by a Hopf
+frequency (usually called `ω_lc`).
 
-Solutions with ω_lc = 0 are labelled unphysical since this contradicts the assumption of distinct harmonic variables corresponding to distinct harmonics.
+Solutions with `ω_lc = 0` are labelled unphysical since this contradicts the assumption of
+distinct harmonic variables corresponding to distinct harmonics.
 """
-function get_limit_cycles(eom::HarmonicEquation, swept, fixed, ω_lc; kwargs...)
-    prob = limit_cycle_problem(eom, swept, fixed, ω_lc)
-    return get_limit_cycles(prob, WarmUp(), swept, fixed, ω_lc; kwargs...)
-end
 function get_limit_cycles(
-    eom::HarmonicEquation, method::_SteadyStateSolver, swept, fixed, ω_lc; kwargs...
-)
-    prob = limit_cycle_problem(eom, swept, fixed, ω_lc)
-    return get_limit_cycles(prob, method, swept, fixed, ω_lc; kwargs...)
-end
-function get_limit_cycles(eom::HarmonicEquation, pairs::Dict, ω_lc; kwargs...)
-    swept = filter(x -> length(x[2]) > 1, pairs)
-    fixed = filter(x -> length(x[2]) == 1, pairs)
-    return get_limit_cycles(eom, swept, fixed, ω_lc; kwargs...)
-end
-function get_limit_cycles(
-    eom::HarmonicEquation, method::_SteadyStateSolver, pairs::Dict, ω_lc; kwargs...
-)
-    swept = filter(x -> length(x[2]) > 1, pairs)
-    fixed = filter(x -> length(x[2]) == 1, pairs)
-    return get_limit_cycles(eom, method, swept, fixed, ω_lc; kwargs...)
-end
-function get_limit_cycles(
-    prob::HomotopyContinuationProblem,
-    method::_SteadyStateSolver,
+    eom::HarmonicEquation,
     swept,
     fixed,
     ω_lc;
-    classify_default=true,
-    kwargs...,
+    sorting::AbstractSorting=NearestSorting(),
+    classification::AbstractClassification=DefaultClassification(),
 )
-    result = get_steady_states(prob, method; classify_default=classify_default, kwargs...)
-    classify_default ? _classify_limit_cycles!(result, ω_lc) : nothing
+    prob = limit_cycle_problem(eom, swept, fixed, ω_lc)
+    return get_limit_cycles(prob, WarmUp(), ω_lc; sorting, classification)
+end
+function get_limit_cycles(
+    eom::HarmonicEquation,
+    method::SteadyStateMethod,
+    swept,
+    fixed,
+    ω_lc;
+    sorting::AbstractSorting=NearestSorting(),
+    classification::AbstractClassification=DefaultClassification(),
+)
+    prob = limit_cycle_problem(eom, swept, fixed, ω_lc)
+    return get_limit_cycles(prob, method, ω_lc; sorting, classification)
+end
+function get_limit_cycles(
+    eom::HarmonicEquation,
+    pairs::Union{Dict,OrderedDict},
+    ω_lc;
+    sorting::AbstractSorting=NearestSorting(),
+    classification::AbstractClassification=DefaultClassification(),
+)
+    swept = filter(x -> length(x[2]) > 1, pairs)
+    fixed = filter(x -> length(x[2]) == 1, pairs)
+    return get_limit_cycles(eom, swept, fixed, ω_lc; sorting, classification)
+end
+function get_limit_cycles(
+    eom::HarmonicEquation,
+    method::SteadyStateMethod,
+    pairs::Union{Dict,OrderedDict},
+    ω_lc;
+    sorting::AbstractSorting=NearestSorting(),
+    classification::AbstractClassification=DefaultClassification(),
+)
+    swept = filter(x -> length(x[2]) > 1, pairs)
+    fixed = filter(x -> length(x[2]) == 1, pairs)
+    return get_limit_cycles(eom, method, swept, fixed, ω_lc; sorting, classification)
+end
+function get_limit_cycles(
+    prob::HomotopyContinuationProblem,
+    method::SteadyStateMethod,
+    swept,
+    fixed,
+    ω_lc;
+    sorting::AbstractSorting=NearestSorting(),
+    classification::AbstractClassification=DefaultClassification(),
+)
+    return get_limit_cycles(prob, method, ω_lc; sorting, classification)
+end
+function get_limit_cycles(
+    prob::HomotopyContinuationProblem,
+    ω_lc::Num;
+    sorting::AbstractSorting=NearestSorting(),
+    classification::AbstractClassification=DefaultClassification(),
+)
+    return get_limit_cycles(prob, WarmUp(), ω_lc; sorting, classification)
+end
+function get_limit_cycles(
+    prob::HomotopyContinuationProblem,
+    method::SteadyStateMethod,
+    ω_lc::Num;
+    sorting::AbstractSorting=NearestSorting(),
+    classification::AbstractClassification=DefaultClassification(),
+)
+    result = get_steady_states(prob, method; sorting, classification)
+    classification isa NoClassification || _classify_limit_cycles!(result, ω_lc)
     return result
 end
 

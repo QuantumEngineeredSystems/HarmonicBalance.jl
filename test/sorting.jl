@@ -14,8 +14,10 @@ fixed = (ω₀ => 1.0, γ => 0.002, α => 1.0)
 varied = (ω => range(0.99, 1.01, 10), λ => range(1e-6, 0.03, 10))
 
 @testset "hilbert" begin
-    result_2D = get_steady_states(harmonic_eq, varied, fixed)
-    result_2D_hilbert = get_steady_states(harmonic_eq, varied, fixed; sorting=:hilbert)
+    result_2D = get_steady_states(harmonic_eq, WarmUp(; show_progress=false), varied, fixed)
+    result_2D_hilbert = get_steady_states(
+        harmonic_eq, WarmUp(; show_progress=false), varied, fixed; sorting=HilbertSorting()
+    )
     is_zero_solution(v) = all(round.(v) .≈ 0.0 + 0.0 * im)
     maps = map(zip(result_2D.solutions, result_2D_hilbert.solutions)) do (sol, sol_hilbert)
         is_zero_solution.(sol) == is_zero_solution.(sol_hilbert)
@@ -39,7 +41,7 @@ end
         sols_1d[i] = nxt[randperm(rng, B)]
     end
     sorted_1d = HarmonicSteadyState.sort_solutions(
-        sols_1d; sorting=:nearest, show_progress=false
+        sols_1d, NearestSorting(); show_progress=false
     )
     @test length(sorted_1d) == 5
     @test all(s -> length(s) == B, sorted_1d)
@@ -60,7 +62,7 @@ end
         sols_2d[i, j] = nxt[randperm(rng, B)]
     end
     sorted_2d = HarmonicSteadyState.sort_solutions(
-        sols_2d; sorting=:nearest, show_progress=false
+        sols_2d, NearestSorting(); show_progress=false
     )
     @test size(sorted_2d) == (4, 4)
     @test all(s -> length(s) == B, sorted_2d)

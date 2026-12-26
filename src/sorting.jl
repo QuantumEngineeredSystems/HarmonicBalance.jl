@@ -1,50 +1,42 @@
-"""
-    $(TYPEDSIGNATURES)
-
-Sorts `solutions` into branches according to the specified `sorting` method.
-
-`solutions` is an n-dimensional array of `Vector{Vector}`. Each element describes a set of
-solutions for a given parameter set. The output is a similar array, with each solution set
-rearranged such that neighboring solution sets have the smallest Euclidean distance.
-
-The `sorting` keyword argument specifies the method used to get continuous solution branches.
-Options are `:hilbert` (1D sorting along a Hilbert curve), `:nearest` (nearest-neighbor sorting),
-and `:none`. The `show_progress` keyword argument indicates whether a progress bar should be displayed.
-"""
+_sort_solutions(solutions::Solutions(T), ::NoSorting, ::Bool) where {T} = solutions
 function _sort_solutions(
-    solutions::Solutions(T), sorting::Symbol, show_progress::Bool
+    solutions::Solutions(T), method::AbstractSorting, show_progress::Bool
 ) where {T}
-    sorting_schemes = (:none, :hilbert, :nearest)
-    sorting ∈ sorting_schemes ||
-        error("Only the following sorting options are allowed:  ", collect(sorting_schemes))
-    sorting == :none && return solutions
     l = ndims(solutions)
     l == 1 && return sort_1D(solutions; show_progress)
-    l == 2 && return sort_2D(solutions; sorting, show_progress)
+    l == 2 && return sort_2D(solutions, method; show_progress)
     return error("do not know how to solve solution which are not 1D or 2D")
 end
 
+"""
+    $(TYPEDSIGNATURES)
+
+Sort `solutions` into continuous branches using `method` ([`NearestSorting()`](@ref),
+[`HilbertSorting()`](@ref), or [`NoSorting()`](@ref)).
+"""
 function sort_solutions(
-    solutions::Solutions(T); sorting::Symbol=:nearest, show_progress::Bool=true
+    solutions::Solutions(T),
+    method::AbstractSorting=NearestSorting();
+    show_progress::Bool=true,
 ) where {T}
-    return _sort_solutions(solutions, sorting, show_progress)
+    return _sort_solutions(solutions, method, show_progress)
 end
 
-function _sort_solutions!(res::Result, sorting::Symbol, show_progress::Bool)
-    return res.solutions .= _sort_solutions(res.solutions, sorting, show_progress)
+_sort_solutions!(res::Result, ::NoSorting, ::Bool) = res.solutions
+function _sort_solutions!(res::Result, method::AbstractSorting, show_progress::Bool)
+    return res.solutions .= _sort_solutions(res.solutions, method, show_progress)
 end
 
 """
     $(TYPEDSIGNATURES)
 
-Sorts the solutions in `res` in-place according to the specified `sorting` method.
-
-`res` is a `Result` object containing the solutions to be sorted. The `sorting` keyword argument
-specifies the method used to get continuous solution branches. Options are `:hilbert`, `:nearest`,
-and `:none`. The `show_progress` keyword argument indicates whether a progress bar should be displayed.
+Sort the solutions in `res` in-place according to `method` ([`NearestSorting()`](@ref),
+[`HilbertSorting()`](@ref), or [`NoSorting()`](@ref)).
 """
-function sort_solutions!(res::Result; sorting::Symbol=:nearest, show_progress::Bool=true)
-    return _sort_solutions!(res, sorting, show_progress)
+function sort_solutions!(
+    res::Result, method::AbstractSorting=NearestSorting(); show_progress::Bool=true
+)
+    return _sort_solutions!(res, method, show_progress)
 end
 
 #####
@@ -449,24 +441,19 @@ function get_nn_2D(idx::Vector{Int}, Nx::Int, Ny::Int)
     return neighbors
 end
 
+_grid_indices(solns::Solutions(T), ::HilbertSorting) where {T} = hilbert_indices(solns)
+_grid_indices(solns::Solutions(T), ::NearestSorting) where {T} = naive_indices(solns)
+
 """
     $(TYPEDSIGNATURES)
 
-Sorts 2D solutions according to the specified `sorting` method.
-
-`solns` is a 2D array of solutions. The `sorting` keyword argument specifies the method used
-to get continuous solution branches.
-Options are `:hilbert` and `:nearest`. The `show_progress` keyword argument indicates
-whether a progress bar should be displayed.
+Sort 2D solutions according to `method` ([`NearestSorting()`](@ref) or
+[`HilbertSorting()`](@ref)).
 """
-function sort_2D(solns::Solutions(T); sorting=:nearest, show_progress=true) where {T}
-    idx_pairs = if sorting == :hilbert
-        hilbert_indices(solns)
-    elseif sorting == :nearest
-        naive_indices(solns)
-    else
-        error("Unknown sorting method: $(sorting). Use :hilbert or :nearest.")
-    end
+function sort_2D(
+    solns::Solutions(T), method::AbstractSorting=NearestSorting(); show_progress::Bool=true
+) where {T}
+    idx_pairs = _grid_indices(solns, method)
 
     Nx, Ny = size(solns)
     sorted_solns = similar(solns)

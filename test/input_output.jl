@@ -28,7 +28,9 @@ using QuestBase: RealPart, ImaginaryPart
     fixed = (Δ => 0, Vk => 0.0002, γm => 0.1, γk => 0.01)
     drive_range = range(0, 1, 100)
     varied = (Ωd => drive_range)
-    result = get_steady_states(harmonic_eq, TotalDegree(), varied, fixed)
+    result = get_steady_states(
+        harmonic_eq, Pointwise(TotalDegree(); show_progress=false), varied, fixed
+    )
 
     Ω_range = range(-0.2, 0.2, 500)
 
@@ -64,7 +66,10 @@ end
     eqs = complete(meanfield([a, a'], Δ * a' * a + F * (a + a'), [a]; rates=[κ], order=1))
     harmonic_eq = HarmonicEquation(eqs, [Δ, κ, F])
     result = get_steady_states(
-        harmonic_eq, TotalDegree(), (F => [0.01]), (Δ => 0.3, κ => 0.1); show_progress=false
+        harmonic_eq,
+        Pointwise(TotalDegree(); show_progress=false),
+        (F => [0.01]),
+        (Δ => 0.3, κ => 0.1),
     )
     aᵣ, aᵢ = result.problem.variables
     unknown_frame = result
@@ -88,10 +93,9 @@ end
     harmonic_eq = HarmonicEquation(eqs, [Δ, κ, F, ωd]; frequencies=Dict(a => ωd))
     result = get_steady_states(
         harmonic_eq,
-        TotalDegree(),
+        Pointwise(TotalDegree(); show_progress=false),
         (F => [0.01]),
-        (Δ => 0.3, κ => 0.1, ωd => 5.0);
-        show_progress=false,
+        (Δ => 0.3, κ => 0.1, ωd => 5.0),
     )
     @test vec(get_susceptibility(result, a, 1, LabFrame(); Ω_range=Ω_range .+ 5)) ≈ χ
     # a linear cavity converts no noise from the mirror frequency
@@ -121,10 +125,9 @@ end
     @test all(hv -> isequal(hv.ω, 0), harmonic_eq.variables[5:6])
     result = get_steady_states(
         harmonic_eq,
-        TotalDegree(),
+        Pointwise(TotalDegree(); show_progress=false),
         (F => [0.01]),
-        (Δ => 0.3, g => 0.1, κ => 0.1, ωd => 5.0);
-        show_progress=false,
+        (Δ => 0.3, g => 0.1, κ => 0.1, ωd => 5.0),
     )
     Ω_range = range(-1, 1, 11)
     @test get_susceptibility(result, a' * b, 1, LabFrame(); Ω_range) ≈

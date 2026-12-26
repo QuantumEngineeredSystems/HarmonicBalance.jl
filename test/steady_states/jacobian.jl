@@ -16,7 +16,7 @@ function worst_disagreement(heq, swept, fixed)
     rearranged = HSS.compile_matrix(HB.get_Jacobian(heq), vars; rules=fx)
     implicit = HSS.get_implicit_Jacobian(heq; sym_order=vars, rules=fx)
 
-    res = get_steady_states(heq, sw, fx; show_progress=false)
+    res = get_steady_states(heq, WarmUp(; show_progress=false), sw, fx)
     keys_ = collect(keys(sw))
     worst = 0.0
     for (i, point) in enumerate(res.solutions), solution in point
@@ -102,18 +102,20 @@ end
     swept = δ => collect(range(-0.0625, 0.0125, 10))
     fixed = (Δ => 1.25, γ => 0.002, ω0 => 41.140, α => -3.2, η => 0.0078, F => 20.0)
 
-    result = get_steady_states(harmonic_eq, swept, fixed; show_progress=false)
+    result = get_steady_states(harmonic_eq, WarmUp(; show_progress=false), swept, fixed)
     @test length(result.solutions[1]) == 9
     @test sum(any.(get_class(result, "stable"))) == 2
 
-    elapsed = @elapsed get_steady_states(harmonic_eq, swept, fixed; show_progress=false)
+    elapsed = @elapsed get_steady_states(
+        harmonic_eq, WarmUp(; show_progress=false), swept, fixed
+    )
     @test elapsed < 10
 
     # Issue #170: the random start point of the warm-up must not decide how many solutions
     # are found. Seed 5 found 4 of the 9 when the start parameters ignored the target scale.
     @testset "warm-up seed $seed" for seed in UInt32(1):UInt32(12)
         result = get_steady_states(
-            harmonic_eq, WarmUp(), swept, fixed; seed, show_progress=false
+            harmonic_eq, WarmUp(; seed, show_progress=false), swept, fixed
         )
         @test length(result.solutions[1]) == 9
     end
@@ -138,7 +140,7 @@ end
     implicit = HSS.get_implicit_Jacobian(heq; sym_order=vars, rules=fx)
     ad = HSS.get_ad_Jacobian(heq; sym_order=vars, rules=fx, backend=AutoForwardDiff())
 
-    res = get_steady_states(heq, sw, fx; show_progress=false)
+    res = get_steady_states(heq, WarmUp(; show_progress=false), sw, fx)
     worst = 0.0
     for (i, point) in enumerate(res.solutions), solution in point
         all(isfinite, solution) || continue # solution arrays are NaN-padded
@@ -151,10 +153,11 @@ end
     # `classify_solutions` evaluates the Jacobian under `Threads.@threads`, so a backend
     # holding shared mutable state misclassifies a solution now and then rather than always.
     reference = get_class(res, "stable")
+    prob_ad = HSS.HomotopyContinuationProblem(
+        heq, sw, fx; jacobian=ADJacobian(AutoForwardDiff())
+    )
     for _ in 1:5
-        r = get_steady_states(
-            heq, sw, fx; show_progress=false, jacobian_backend=AutoForwardDiff()
-        )
+        r = get_steady_states(prob_ad, WarmUp(; show_progress=false))
         @test get_class(r, "stable") == reference
     end
 end

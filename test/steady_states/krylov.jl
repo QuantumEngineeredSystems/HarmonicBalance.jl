@@ -32,8 +32,8 @@ end
 fixed = (ω0 => 1.0, γ => 0.005, α => 1.0, η => 0, F => 0.0, ψ => 0.0, θ => 0.0)
 varied = (ω => range(0.99, 1.01, 5), λ => range(1e-6, 0.05, 5))
 
-res1 = get_steady_states(harmonic_eq1, varied, fixed; show_progress=false);
-res2 = get_steady_states(harmonic_eq2, varied, fixed; show_progress=false);
+res1 = get_steady_states(harmonic_eq1, WarmUp(; show_progress=false), varied, fixed);
+res2 = get_steady_states(harmonic_eq2, WarmUp(; show_progress=false), varied, fixed);
 
 @testset "not damped" begin
     using HarmonicSteadyState.QuestBase: expand_fraction
@@ -124,7 +124,9 @@ end
 
     for ord in (2, 4)
         eom = get_krylov_equations(diff_eq; order=ord)
-        res = get_steady_states(eom, Dict(ω => [1.3]), fixed_duff; show_progress=false)
+        res = get_steady_states(
+            eom, WarmUp(; show_progress=false), Dict(ω => [1.3]), fixed_duff
+        )
         @test sum(res.classes["physical"][1]) == 3
         @test sum(res.classes["stable"][1]) == 2
         @test all(res.classes["physical"][1][res.classes["stable"][1]])
@@ -144,7 +146,9 @@ end
     add_harmonic!(diff_param, x, ω)
     eom_p2 = get_krylov_equations(diff_param; order=2)
     fixed_param = Dict(γ => 0.01, ω0 => 1.0, α => 1.0, λp => 0.1)
-    res_p = get_steady_states(eom_p2, Dict(ω => [0.976]), fixed_param; show_progress=false)
+    res_p = get_steady_states(
+        eom_p2, WarmUp(; show_progress=false), Dict(ω => [0.976]), fixed_param
+    )
     phys_p = [
         norm(real.(res_p.solutions[1][b])) for
         (b, p) in enumerate(res_p.classes["physical"][1]) if p

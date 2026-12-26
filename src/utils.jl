@@ -85,11 +85,11 @@ function filter_duplicate_parameters(sweeps, fixed_parameters)
 end
 
 """ Project the array `a` into the real axis, warning if its contents are complex. """
-function _realify(a::Array{T}; warning="") where {T<:Number}
+function _realify(a::Array{T}; warning="", im_tol::Float64=DEFAULT_IM_TOL) where {T<:Number}
     warned = false
     a_real = similar(a, typeof(real(a[1])))
     for i in eachindex(a)
-        if !isnan(a[i]) && !warned && !is_real(a[i])
+        if !isnan(a[i]) && !warned && !is_real(a[i]; im_tol)
             @warn "Values with non-negligible complex parts have
             been projected on the real axis! " * warning
             warned = true
@@ -99,11 +99,12 @@ function _realify(a::Array{T}; warning="") where {T<:Number}
     return a_real
 end
 
-_realify(a::Array{Real}; warning="") = a
+_realify(a::Array{Real}; warning="", im_tol::Float64=DEFAULT_IM_TOL) = a
 
-is_real(x) = abs(imag(x)) / abs(real(x)) < IM_TOL || abs(x) < 1e-70
-is_real(x::Array) = is_real.(x)
-is_zero(x::Vector{ComplexF64}; atol=1e-6) = all(isapprox.(x, complex(0.0); atol))
+function is_real(x; im_tol::Float64=DEFAULT_IM_TOL)
+    return abs(imag(x)) / abs(real(x)) < im_tol || abs(x) < 1e-70
+end
+is_real(x::Array; im_tol::Float64=DEFAULT_IM_TOL) = is_real.(x; im_tol)
 
 _str_to_vec(s::Vector) = s
 _str_to_vec(s) = [s]

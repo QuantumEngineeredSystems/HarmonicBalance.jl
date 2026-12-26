@@ -18,8 +18,8 @@ dEOM = DifferentialEquation(natural_equation + forces, x)
 add_harmonic!(dEOM, x, ω)
 harmonic_eq = get_harmonic_equations(dEOM; slow_time=T, fast_time=t);
 
-method = HarmonicSteadyState.WarmUp()
 const SEED = UInt32(0x8f88209c)
+method = WarmUp(; seed=SEED, show_progress=false)
 
 @testset "undriven parametron" begin
     fixed = OrderedDict(
@@ -39,13 +39,11 @@ const SEED = UInt32(0x8f88209c)
         @test length(prob.variables) == 2
         @test length(prob.parameters) == 9
         @test length(prob.system.parameters) == 9
-        res = get_steady_states(prob, method; seed=SEED, show_progress=false)
+        res = get_steady_states(prob, method)
     end
 
     @testset "steady states" begin
-        res = get_steady_states(
-            harmonic_eq, method, varied, fixed; seed=SEED, show_progress=false
-        )
+        res = get_steady_states(harmonic_eq, method, varied, fixed)
         @test length(res.solutions) == 20
         @test length(res.solutions[1]) == 5
         @test sum(any.(get_class(res, "physical"))) == 5
@@ -66,15 +64,13 @@ const SEED = UInt32(0x8f88209c)
         harmonic_eq = get_harmonic_equations(dEOM)
         p = HarmonicSteadyState.HomotopyContinuationProblem(harmonic_eq, varied, fixed)
         @test round.(real.(p.jacobian(zeros(3)))) == [-98.0 0.0; 0.0 -102.0]
-        res = get_steady_states(p, method; seed=SEED, show_progress=false)
+        res = get_steady_states(p, method)
     end
 
     @testset "2d sweep" begin # try to run a 2D calculation
         fixed = (Ω => 1.0, γ => 1e-2, F => 0, α => 1.0, η => 0.1, θ => 0, ψ => 0)
         varied = (ω => range(0.9, 1.1, 20), λ => range(0.01, 0.05, 20))
-        res = get_steady_states(
-            harmonic_eq, method, varied, fixed; seed=SEED, show_progress=false
-        )
+        res = get_steady_states(harmonic_eq, method, varied, fixed)
     end
 end
 

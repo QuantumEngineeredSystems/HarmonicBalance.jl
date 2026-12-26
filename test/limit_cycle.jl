@@ -24,7 +24,7 @@ using Test
         harmonic_eq, varied, fixed, ω_lc
     )
     result = get_limit_cycles(
-        harmonic_eq, WarmUp(), varied, fixed, ω_lc; show_progress=false
+        harmonic_eq, WarmUp(; show_progress=false), varied, fixed, ω_lc
     )
 
     @test sum(any.(get_class(result, "stable"))) == 4
