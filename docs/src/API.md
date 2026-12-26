@@ -15,6 +15,7 @@ Depth = 2:3
 
 ```@docs
 QuestBase.DifferentialEquation
+QuestBase.d
 QuestBase.rearrange_standard(::QuestBase.DifferentialEquation)
 QuestBase.rearrange_standard!(::QuestBase.DifferentialEquation)
 QuestBase.rearrange!
@@ -55,10 +56,9 @@ QuestBase.substitute_all
 
 ## Symbolic Utilities
 
-QuestBase contains a number of symbolic utilities to help with the symbolic manipulation of the equations of motion. These are function on the top of the Symbolics.jl package and are considered **non-public**.
+QuestBase contains symbolic utilities built on Symbolics.jl for rewriting and projecting equations of motion.
 
 ```@docs
-QuestBase.d
 QuestBase.nonpolynomial_terms
 QuestBase.is_polynomial
 ```

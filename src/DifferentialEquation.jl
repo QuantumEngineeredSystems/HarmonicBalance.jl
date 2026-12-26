@@ -288,11 +288,15 @@ end
 """
 $(TYPEDSIGNATURES)
 
-Return the independent dependent variables of `diff_eom`.
+Return the independent variables of `diff_eom`.
 """
 function get_independent_variables(diff_eom::DifferentialEquation)
     return Num.(flatten(unique([arguments(unwrap(x)) for x in keys(diff_eom.equations)])))
 end
+
+"Return the mapping of complex natural variables to their `(real, imag)` parts."
+complex_variables(diff_eq::DifferentialEquation) = diff_eq.complex_variables
+complex_variables(::Any) = OrderedDict{Num,Tuple{Num,Num}}()
 
 """
 $(TYPEDSIGNATURES)

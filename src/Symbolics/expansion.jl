@@ -179,7 +179,7 @@ function expanded_expression(terms::Vector{ExpandedTerm})
                     ok, r = _expanded_const_rational(f)
                     ok || return _expanded_expression_fallback(terms)
                     coeff *= r
-                elseif _is_plain_atom(f)
+                elseif is_plain_atom(f)
                     n_plain += 1
                 else
                     return _expanded_expression_fallback(terms)

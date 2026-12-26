@@ -143,9 +143,12 @@ function show_ansatz(u::HarmonicVariable, v::HarmonicVariable)
     return amplitude * "*exp(-i" * string(u.ω) * string(t) * ")"
 end
 
-Base.display(var::HarmonicVariable) = display(var.name)
-Base.display(var::Vector{HarmonicVariable}) = display.(getfield.(var, Symbol("name")))
+"""
+$(TYPEDSIGNATURES)
 
+Return the harmonic ansatz contribution of `new_var` with frequency `ω`, time `t`, and kind
+`kind` (`CosineQuadrature`, `SineQuadrature`, or `ZeroHarmonic`).
+"""
 function coordinate_transform(new_var::Num, ω::Num, t::Num, kind::HarmonicKind)
     kind == CosineQuadrature && return new_var * cos(ω * t)
     kind == SineQuadrature && return new_var * sin(ω * t)
@@ -181,13 +184,13 @@ function create_harmonic_variable(
 end
 
 "when HV is used for substitute, substitute its symbol"
-function QuestBase.substitute_all(eq::Union{Num,Equation}, rules::Dict{HarmonicVariable})
+function substitute_all(eq::Union{Num,Equation}, rules::Dict{HarmonicVariable})
     return Symbolics.substitute(
         eq, Dict{Num,Any}(zip([hv.symbol for hv in keys(rules)], values(rules)))
     )
 end
 
-function QuestBase.substitute_all(var::HarmonicVariable, rules)
+function substitute_all(var::HarmonicVariable, rules)
     sym, freq = var.symbol, var.ω
     return HarmonicVariable(
         substitute_all(sym, rules),
@@ -198,7 +201,7 @@ function QuestBase.substitute_all(var::HarmonicVariable, rules)
     )
 end
 
-function QuestBase.substitute_all(vars::Vector{HarmonicVariable}, rules)
+function substitute_all(vars::Vector{HarmonicVariable}, rules)
     return [substitute_all(var, rules) for var in vars]
 end
 

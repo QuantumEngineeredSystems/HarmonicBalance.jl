@@ -178,3 +178,27 @@ end
     @test isequal(only(substitute_all(heq, u => w).ansatz[x]).cosine, w)
     @test isequal(only(heq.ansatz[x]).cosine, u)
 end
+
+@testset "keyword constructor and complex_variables" begin
+    @variables α
+    eqs = [D(u) + α * u ~ v, D(v) ~ -u]
+    heq_auto = HarmonicEquation(eqs, [hv1, hv2]; source=nat_eq)
+    @test length(heq_auto.parameters) == 1 && isequal(only(heq_auto.parameters), α)
+    @test QuestBase.source(heq_auto) === nat_eq
+    @test isempty(QuestBase.complex_variables(heq_auto))
+
+    heq_empty_pars = HarmonicEquation(
+        eqs,
+        [hv1, hv2];
+        source=:custom_source,
+        parameters=Num[],
+        probe=Num[1 0; 0 1],
+        last_order=Num[u],
+    )
+    @test isempty(heq_empty_pars.parameters)
+    @test QuestBase.source(heq_empty_pars) === :custom_source
+    @test size(heq_empty_pars.ansatz_probe[x]) == (1, 2)
+    @test length(heq_empty_pars.last_order) == 1
+    @test isempty(QuestBase.complex_variables(heq_empty_pars))
+    @test isempty(QuestBase.complex_variables(:custom_source))
+end

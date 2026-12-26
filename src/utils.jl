@@ -3,14 +3,6 @@ dummy_symbolic_Jacobian(n::Int) = fill(Num(NaN), n, n)
 
 flatten(a) = collect(Iterators.flatten(a))
 
-"Show fields of an object."
-function show_fields(object)
-    for field in fieldnames(typeof(object))
-        display(string(field))
-        display(getfield(object, field))
-    end
-end
-
 macro eqtest(expr)
     @assert expr.head == :call && expr.args[1] in [:(==), :(!=)]
     return esc(

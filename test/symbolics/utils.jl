@@ -148,3 +148,24 @@ end
     @eqtest substitute_all([a, c, e], rules) == [b, d, f]
     @eqtest substitute_all(a + b * im, rules) == b + b * im
 end
+
+@testset "occurs_in and build_sorted_acdict!" begin
+    using SymbolicUtils: BasicSymbolic, SymReal
+    using Symbolics: unwrap
+    @variables a b c
+    ua, ub, uc = unwrap(a), unwrap(b), unwrap(c)
+    expr = unwrap(a^2 + b)
+    @test QuestBase.occurs_in(ua, expr)
+    @test QuestBase.occurs_in(ub, expr)
+    @test !QuestBase.occurs_in(uc, expr)
+
+    kh = UInt[hash(ua), hash(ub)]
+    ks = BasicSymbolic{SymReal}[ua, ub]
+    vs = Number[1, 2]
+    ac = QuestBase.build_sorted_acdict!(kh, ks, vs)
+    @test length(ac) == 2
+    @test ac[ua] == 1 && ac[ub] == 2
+    @test_throws DimensionMismatch QuestBase.build_sorted_acdict!(
+        UInt[hash(ua)], BasicSymbolic{SymReal}[ua, ub], Number[1, 2]
+    )
+end

@@ -95,6 +95,44 @@ end
 """
 $(TYPEDSIGNATURES)
 
+Construct a `HarmonicEquation` with explicit keyword fields. When `parameters` is `nothing`
+(the default), parameters are inferred from `equations` and `variables`; pass `parameters=Num[]`
+to specify an empty parameter list explicitly. `ansatz` and `ansatz_probe` default from
+`variables` and `size(probe, 2)`.
+"""
+function HarmonicEquation(
+    equations::Vector{Equation},
+    variables::Vector{HarmonicVariable};
+    source,
+    parameters::Union{Nothing,Vector{Num}}=nothing,
+    jacobian::Matrix{Num}=dummy_symbolic_Jacobian(length(variables)),
+    probe::Matrix{Num}=zeros(Num, length(equations), 0),
+    ansatz::Dict{Num,Vector{FourierComponent}}=harmonic_ansatz(variables),
+    ansatz_probe::Dict{Num,Matrix{FourierComponent}}=unprobed_ansatz(
+        ansatz, size(probe, 2)
+    ),
+    last_order::Vector{Num}=Num[],
+)
+    eom = HarmonicEquation(
+        equations,
+        variables,
+        parameters === nothing ? Num[] : parameters,
+        jacobian,
+        probe,
+        ansatz,
+        ansatz_probe,
+        source,
+        last_order,
+    )
+    if parameters === nothing
+        eom.parameters = harmonic_parameters(eom)
+    end
+    return eom
+end
+
+"""
+$(TYPEDSIGNATURES)
+
 The harmonic ansatz of the natural variables of `variables`, as one [`FourierComponent`](@ref)
 per harmonic variable.
 """
@@ -158,6 +196,8 @@ See also [`source`](@ref).
 """
 source_type(eom::HarmonicEquation{T}) where {T} = T
 
+complex_variables(eom::HarmonicEquation) = complex_variables(source(eom))
+
 "Get the parameters (not time nor variables) of a HarmonicEquation"
 function harmonic_parameters(eom::HarmonicEquation)
     all_symbols = Num[]
@@ -174,7 +214,7 @@ end
 
 """
 $(TYPEDSIGNATURES)
-Get the internal symbols of the independent variables of `eom`.
+Get the internal symbols of the harmonic variables of `eom`.
 """
 function Symbolics.get_variables(eom::HarmonicEquation)::Vector{Num}
     return get_variables.(eom.variables)
@@ -215,8 +255,6 @@ function show_ansatz(eom::HarmonicEquation)
     return join(lines)
 end
 
-Base.show(eom::HarmonicEquation) = show_fields(eom)
-
 """
 $(TYPEDSIGNATURES)
 
@@ -251,8 +289,8 @@ end
 copy_source(source::DifferentialEquation) = copy(source)
 copy_source(source) = deepcopy(source)
 
-"Apply `rules` to both `equations` and `variables` field of `eom`"
-function substitute_all(eom::HarmonicEquation, rules::Union{Dict,Pair})::HarmonicEquation
+"Apply `rules` to the equations, probes, last-order terms, ansatz, and ansatz probes of `eom`."
+function substitute_all(eom::HarmonicEquation, rules::_RuleCollection)::HarmonicEquation
     new_eom = copy(eom)
     new_eom.equations = expand_derivatives.(substitute_all(eom.equations, rules))
     new_eom.probe = Num[Num(substitute_all(unwrap(f), rules)) for f in eom.probe]
@@ -395,7 +433,7 @@ end
 """
 $(TYPEDSIGNATURES)
 
-(Re)-declare the variables of `eom` in module scope.
+Return freshly declared `Num` variables matching the names of the variables of `eom`.
 """
 function declare_variables(eom::HarmonicEquation)
     vars_orig = get_variables(eom)
