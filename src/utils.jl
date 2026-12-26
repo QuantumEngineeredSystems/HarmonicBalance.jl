@@ -1,17 +1,48 @@
-function common_type(A::Array)
-    types = unique(reduce(vcat, [unique(typeof.(ps)) for ps in A]))
-    return promote_type(types...)
+function _build_parameter_grid(
+    sweeps::OrderedDict{Num,Vector{T}},
+    fixed_parameters::OrderedDict{Num,T},
+    permutation::Vector{Int},
+) where {T}
+    swept_vecs = collect(values(sweeps))
+    fixed_vals = collect(values(fixed_parameters))
+    n_swept = length(swept_vecs)
+    n_total = length(permutation)
+    dims = Tuple(length(v) for v in swept_vecs)
+    out = Array{Vector{T},length(swept_vecs)}(undef, dims)
+    @inbounds for idx in CartesianIndices(out)
+        p = Vector{T}(undef, n_total)
+        for k in 1:n_total
+            src = permutation[k]
+            p[k] = src <= n_swept ? swept_vecs[src][idx[src]] : fixed_vals[src - n_swept]
+        end
+        out[idx] = p
+    end
+    return out
 end
-function collect_parameters(sweeps::OrderedDict, fixed_parameters::OrderedDict)
-    param_ranges = collect(values(sweeps))
-    iter = Iterators.product(param_ranges..., values(fixed_parameters)...)
-    return collect(iter)
+
+function _build_parameter_grid(
+    sweeps::OrderedDict, fixed_parameters::OrderedDict, permutation::Vector{Int}
+)
+    sw, fx = promote_types(sweeps, fixed_parameters)
+    return _build_parameter_grid(sw, fx, permutation)
 end
-function type_stable_parameters(sweeps::OrderedDict, fixed_parameters::OrderedDict)
-    input_array = collect_parameters(sweeps, fixed_parameters)
-    T = common_type(input_array)
-    return [convert.(T, ps) for ps in input_array]
+function _to_ordered_dict(@nospecialize(x))::OrderedDict{Num,Any}
+    x isa OrderedDict{Num,Any} && return x
+    d = OrderedDict{Num,Any}()
+    if x isa Pair
+        d[first(x)] = last(x)
+    elseif x isa AbstractDict
+        for (k, v) in pairs(x)
+            d[k] = v
+        end
+    else
+        for p in x
+            d[first(p)] = last(p)
+        end
+    end
+    return d
 end
+
 function parameter_type(sweeps::AbstractDict, fixed_parameters::AbstractDict)
     T = Union{}
     for range in values(sweeps), value in range
@@ -23,14 +54,25 @@ function parameter_type(sweeps::AbstractDict, fixed_parameters::AbstractDict)
     return T
 end
 
+function _promote_types_typed(
+    ::Type{T}, sweeps::AbstractDict, fixed_parameters::AbstractDict
+) where {T}
+    promoted_sweeps = OrderedDict{Num,Vector{T}}()
+    for (key, range) in pairs(sweeps)
+        promoted_sweeps[key] = Vector{T}(range)
+    end
+    promoted_fixed = OrderedDict{Num,T}()
+    for (key, val) in pairs(fixed_parameters)
+        promoted_fixed[key] = T(val)
+    end
+    return promoted_sweeps, promoted_fixed
+end
+
 function promote_types(sweeps::AbstractDict, fixed_parameters::AbstractDict)
     T = parameter_type(sweeps, fixed_parameters)
-
-    promoted_sweeps = OrderedDict{Num,Vector{T}}(
-        key => Vector{T}(range) for (key, range) in pairs(sweeps)
-    )
-    promoted_fixed = OrderedDict{Num,T}(fixed_parameters)
-    return promoted_sweeps, promoted_fixed
+    T === Float64 && return _promote_types_typed(Float64, sweeps, fixed_parameters)
+    T === ComplexF64 && return _promote_types_typed(ComplexF64, sweeps, fixed_parameters)
+    return _promote_types_typed(T, sweeps, fixed_parameters)
 end
 
 "Remove occurrences of `sweeps` elements from `fixed_parameters`."
@@ -70,4 +112,18 @@ _parse_expression(x::Expr)::Num = Symbolics.parse_expr_to_symbolic(x, @__MODULE_
 _parse_expression(x::Symbol)::Num = Symbolics.parse_expr_to_symbolic(x, @__MODULE__)
 _parse_expression(x::String)::Num = _parse_expression(Meta.parse(x))
 
-tuple_to_vector(t::Tuple) = [i for i in t]
+@inline function _run_chunks!(f::F, n_pts::Int) where {F}
+    n_pts <= 0 && return nothing
+    nt = min(Threads.nthreads(), n_pts)
+    if nt <= 1
+        f(1, n_pts)
+    else
+        chunk = cld(n_pts, nt)
+        Threads.@threads for tid in 1:nt
+            lo = (tid - 1) * chunk + 1
+            hi = min(tid * chunk, n_pts)
+            lo <= hi && f(lo, hi)
+        end
+    end
+    return nothing
+end

@@ -12,17 +12,38 @@ using HarmonicBalance: HarmonicBalance
 using Latexify: Latexify
 
 @testset "Concretely typed" begin
-    CI = get(ENV, "CI", nothing) == "true" || get(ENV, "GITHUB_TOKEN", nothing) !== nothing
-    julia_version = VERSION >= v"1.11.0-DEV.0" # fails on 1.11
-    if !CI && !julia_version
-        all_concrete(HarmonicSteadyState.WarmUp)
-        all_concrete(HarmonicSteadyState.TotalDegree)
-        all_concrete(HarmonicSteadyState.Polyhedral)
-        all_concrete(HarmonicSteadyState.Result)
-        all_concrete(HarmonicSteadyState.HomotopyContinuationProblem)
-        all_concrete(HarmonicSteadyState.HarmonicEquation)
-        all_concrete(HarmonicSteadyState.AdiabaticSweep)
+    @test all_concrete(HarmonicSteadyState.WarmUp{HarmonicSteadyState.Polyhedral})
+    @test all_concrete(HarmonicSteadyState.TotalDegree)
+    @test all_concrete(HarmonicSteadyState.Polyhedral)
+    @test all_concrete(HarmonicSteadyState._SLPMatrix)
+    @test all_concrete(HarmonicSteadyState._SLPScalar)
+    @test all_concrete(HarmonicSteadyState._SLPImplicitJacobian)
+    @test all_concrete(HarmonicSteadyState._SLPDirectJacobian)
+    @test all_concrete(HarmonicSteadyState._ODEVerifier)
+end
+
+@testset "Load-time method invalidations" begin
+    probe = """
+    proj = Base.parsed_toml(joinpath($(repr(dirname(dirname(@__DIR__)))), "Project.toml"))
+    for (name, uuid) in sort!(collect(proj["deps"]); by=first)
+        try
+            Base.require(Base.PkgId(Base.UUID(uuid), name))
+        catch
+        end
     end
+    raw = ccall(:jl_debug_method_invalidation, Any, (Cint,), 1)
+    try
+        @eval using HarmonicSteadyState
+    finally
+        ccall(:jl_debug_method_invalidation, Any, (Cint,), 0)
+    end
+    println("RAW_INVS=", length(raw))
+    """
+    cmd = `$(Base.julia_cmd()) --startup-file=no --project=$(Base.active_project()) -e $probe`
+    out = read(cmd, String)
+    m = match(r"RAW_INVS=(\d+)", out)
+    @test m !== nothing
+    @test parse(Int, m.captures[1]) == 0
 end
 
 @testset "ExplicitImports" begin
@@ -39,6 +60,7 @@ end
     TimeEvolution = Base.get_extension(HarmonicSteadyState, :TimeEvolution)
     SteadyStateDiffEqExt = Base.get_extension(HarmonicSteadyState, :SteadyStateDiffEqExt)
     PlotsExt = Base.get_extension(HarmonicSteadyState, :PlotsExt)
+    PlotsTimeEvolutionExt = Base.get_extension(HarmonicSteadyState, :PlotsTimeEvolutionExt)
 
     Aqua.test_ambiguities([HarmonicSteadyState])
     Aqua.test_all(
@@ -46,9 +68,8 @@ end
         piracies=(treat_as_own=[System],),
         ambiguities=false,
         persistent_tasks=false,
-        stale_deps=(; ignore=[:SciMLBase]),
     )
-    for mod in [TimeEvolution, SteadyStateDiffEqExt, PlotsExt]
+    for mod in [TimeEvolution, SteadyStateDiffEqExt, PlotsExt, PlotsTimeEvolutionExt]
         @test check_no_stale_explicit_imports(mod) == nothing
         @test check_all_explicit_imports_via_owners(mod) == nothing
         # Aqua.test_ambiguities(mod)

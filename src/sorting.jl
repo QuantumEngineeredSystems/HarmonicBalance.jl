@@ -11,17 +11,27 @@ The `sorting` keyword argument specifies the method used to get continuous solut
 Options are `:hilbert` (1D sorting along a Hilbert curve), `:nearest` (nearest-neighbor sorting),
 and `:none`. The `show_progress` keyword argument indicates whether a progress bar should be displayed.
 """
-function sort_solutions(
-    solutions::Solutions(T); sorting=:nearest, show_progress=true
+function _sort_solutions(
+    solutions::Solutions(T), sorting::Symbol, show_progress::Bool
 ) where {T}
-    sorting_schemes = [:none, :hilbert, :nearest]
+    sorting_schemes = (:none, :hilbert, :nearest)
     sorting ∈ sorting_schemes ||
-        error("Only the following sorting options are allowed:  ", sorting_schemes)
+        error("Only the following sorting options are allowed:  ", collect(sorting_schemes))
     sorting == :none && return solutions
-    l = length(size(solutions))
+    l = ndims(solutions)
     l == 1 && return sort_1D(solutions; show_progress)
     l == 2 && return sort_2D(solutions; sorting, show_progress)
     return error("do not know how to solve solution which are not 1D or 2D")
+end
+
+function sort_solutions(
+    solutions::Solutions(T); sorting::Symbol=:nearest, show_progress::Bool=true
+) where {T}
+    return _sort_solutions(solutions, sorting, show_progress)
+end
+
+function _sort_solutions!(res::Result, sorting::Symbol, show_progress::Bool)
+    return res.solutions .= _sort_solutions(res.solutions, sorting, show_progress)
 end
 
 """
@@ -33,8 +43,8 @@ Sorts the solutions in `res` in-place according to the specified `sorting` metho
 specifies the method used to get continuous solution branches. Options are `:hilbert`, `:nearest`,
 and `:none`. The `show_progress` keyword argument indicates whether a progress bar should be displayed.
 """
-function sort_solutions!(res::Result; sorting=:nearest, show_progress=true)
-    return res.solutions .= sort_solutions(res.solutions; sorting, show_progress)
+function sort_solutions!(res::Result; sorting::Symbol=:nearest, show_progress::Bool=true)
+    return _sort_solutions!(res, sorting, show_progress)
 end
 
 #####
@@ -60,10 +70,16 @@ is_repetitive(array) = length(unique(array)) !== length(array)
 function get_distance_matrix(
     ref::Vector{SteadyState(T)}, to_sort::Vector{SteadyState(T)}
 ) where {T}
-    length(ref) != length(to_sort) &&
-        error("trying to align two solutions of unequal length!")
-    distances = Distances.pairwise(Distances.Euclidean(), ref, to_sort)
-    return replace!(distances, NaN => Inf) # findall does not work with NaN but works with Inf
+    n = length(to_sort)
+    length(ref) != n && error("trying to align two solutions of unequal length!")
+    distances = Matrix{Float64}(undef, n, n)
+    @inbounds for k in 1:n
+        tk = to_sort[k]
+        for j in 1:n
+            distances[j, k] = sqrt(_sq_dist(ref[j], tk))
+        end
+    end
+    return distances
 end
 
 "Match each solution from to_sort to a closest partner from refs"
@@ -252,16 +268,16 @@ function _pack_real_matrix(sols::Vector{SteadyState(T)}, idxs::Vector{Int}) wher
     return M
 end
 
-function _align_kdtree!(
+@noinline Base.@nospecializeinfer function _align_kdtree!(
     order::Vector{Int},
-    refs::Vector{Vector{SteadyState(T)}},
-    to_sort::Vector{SteadyState(T)},
+    @nospecialize(refs),
+    @nospecialize(to_sort),
     best_col::Vector{Int},
     best_val::Vector{Float64},
     row_perm::Vector{Int},
     matched::BitVector,
     matched_ref::BitVector,
-) where {T}
+)::Vector{Int}
     n = length(to_sort)
     fin_to = Int[k for k in 1:n if all(isfinite, to_sort[k])]
     if isempty(fin_to)

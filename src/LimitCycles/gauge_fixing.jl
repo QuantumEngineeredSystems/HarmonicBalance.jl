@@ -39,10 +39,9 @@ end
 function _gaugefixed_Jacobian(
     eom::HarmonicEquation, fixed_var::HarmonicVariable, soltype::DataType; sym_order, rules
 )
-    rules = Dict(rules)
-    setindex!(rules, 0, remove_brackets(fixed_var))
-    jac = get_implicit_Jacobian(eom; rules, sym_order=sym_order)
-    return JacobianFunction(soltype)(jac)
+    rules = Dict{Num,Any}(rules)
+    rules[remove_brackets(fixed_var)] = 0
+    return get_implicit_Jacobian(eom; rules, sym_order=sym_order)
 end
 
 """
@@ -52,7 +51,7 @@ Construct a `HomotopyContinuationProblem` from `eom` in the case where U(1) symm
 due to having added a limit cycle frequency `ω_lc`.
 """
 function _cycle_Problem(eom::HarmonicEquation, swept, fixed, ω_lc::Num)
-    eom = deepcopy(eom) # do not mutate eom
+    eom = copy(eom) # do not mutate eom
     isempty(get_cycle_variables(eom, ω_lc)) ? error("No Hopf variables found!") : nothing
     if !any(isequal.(eom.parameters, ω_lc))
         error(ω_lc, " is not a parameter of the harmonic equation!")

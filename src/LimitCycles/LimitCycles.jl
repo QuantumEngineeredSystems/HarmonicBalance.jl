@@ -34,7 +34,6 @@ using HarmonicSteadyState:
     _free_symbols,
     OrderedDict,
     promote_types,
-    JacobianFunction,
     filter_duplicate_parameters,
     stability_spectrum
 

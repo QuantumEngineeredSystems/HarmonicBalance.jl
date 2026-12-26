@@ -24,7 +24,6 @@ using HarmonicSteadyState.LinearResponse: ResponseFrame, get_noise_spectrum
 using Plots: heatmap, theme_palette, scatter, RGB, cgrad
 using Latexify: Latexify, latexify
 using Latexify.LaTeXStrings: LaTeXStrings, @L_str
-using SciMLBase: SciMLBase
 
 const _set_Plots_default = Dict{Symbol,Any}([
     :fontfamily => "computer modern",

@@ -44,7 +44,7 @@ function get_steady_states(
 )
     run = HC.RunSettings(; executor, seed, show_progress)
     return _get_steady_states(
-        prob, method, run, compile, coordinates; sorting, classify_default, verbose
+        prob, method, run, compile, coordinates, sorting, classify_default, verbose
     )
 end
 
@@ -53,10 +53,14 @@ function _get_steady_states(
     method::Monodromy,
     run::HC.RunSettings{E},
     compile::HC.CompileMode.T,
-    coordinates::CoordinateMode;
-    kwargs...,
+    coordinates::CoordinateMode,
+    sorting::Symbol,
+    classify_default::Bool,
+    verbose::Bool,
 ) where {E<:HC.AbstractExecutor}
-    return _get_steady_states(prob, WarmUp(method), run, compile, coordinates; kwargs...)
+    return _get_steady_states(
+        prob, WarmUp(method), run, compile, coordinates, sorting, classify_default, verbose
+    )
 end
 
 function _get_steady_states(
@@ -64,10 +68,10 @@ function _get_steady_states(
     method::_SteadyStateSolver,
     run::HC.RunSettings{E},
     compile::HC.CompileMode.T,
-    coordinates::CoordinateMode;
-    sorting::Symbol=:nearest,
-    classify_default::Bool=true,
-    verbose::Bool=false,
+    coordinates::CoordinateMode,
+    sorting::Symbol,
+    classify_default::Bool,
+    verbose::Bool,
 ) where {E<:HC.AbstractExecutor}
     # make sure the variables are in our namespace to make them accessible later
     declare_variables(prob)
@@ -86,7 +90,7 @@ function _get_steady_states(
         swept_parameters,
         unique_fixed,
         prob,
-        Dict(),
+        Dict{String,Array{BitVector,ndims(solutions)}}(),
         zeros(Int64, size(solutions)...),
         prob.jacobian,
         HC.seed(run),
@@ -94,7 +98,7 @@ function _get_steady_states(
 
     verbose && @info "Sort solutions"
     if sorting != :none
-        sort_solutions!(result; sorting, show_progress=HC.show_progress(run))
+        _sort_solutions!(result, sorting, HC.show_progress(run))
     end
 
     verbose && @info "Classify solutions"
@@ -103,21 +107,90 @@ function _get_steady_states(
     return result
 end
 
+function _solve_eom_steady_states(
+    eom::HarmonicEquation,
+    method::_SteadyStateSolver,
+    swept::OrderedDict{Num,Vector{T}},
+    fixed::OrderedDict{Num,T},
+    jacobian_backend,
+    run::HC.RunSettings{E},
+    compile::HC.CompileMode.T,
+    coordinates::CoordinateMode,
+    sorting::Symbol,
+    classify_default::Bool,
+    verbose::Bool,
+) where {T<:Number,E<:HC.AbstractExecutor}
+    prob = _build_problem(eom, swept, fixed, true, jacobian_backend)
+    return _get_steady_states(
+        prob, method, run, compile, coordinates, sorting, classify_default, verbose
+    )
+end
+
 function get_steady_states(
     eom::HarmonicEquation,
     method::_SteadyStateSolver,
-    swept,
-    fixed;
+    @nospecialize(swept),
+    @nospecialize(fixed);
     jacobian_backend=nothing,
-    kwargs...,
+    executor::HC.AbstractExecutor=HC.ThreadedExecutor(),
+    seed::Integer=DEFAULT_SEED,
+    compile::HC.CompileMode.T=HC.CompileMode.INTERPRETED,
+    coordinates::CoordinateMode=AUTO_COORDINATES,
+    show_progress::Bool=true,
+    sorting::Symbol=:nearest,
+    classify_default::Bool=true,
+    verbose::Bool=false,
 )
-    return get_steady_states(
-        HomotopyContinuationProblem(
-            eom, OrderedDict(swept), OrderedDict(fixed); jacobian_backend
-        ),
-        method;
-        kwargs...,
-    )
+    raw_sw = _to_ordered_dict(swept)
+    raw_fx = _to_ordered_dict(fixed)
+    T = parameter_type(raw_sw, raw_fx)
+    run = HC.RunSettings(; executor, seed, show_progress)
+    if T === Float64
+        swept_p, fixed_p = _promote_types_typed(Float64, raw_sw, raw_fx)
+        return _solve_eom_steady_states(
+            eom,
+            method,
+            swept_p,
+            fixed_p,
+            jacobian_backend,
+            run,
+            compile,
+            coordinates,
+            sorting,
+            classify_default,
+            verbose,
+        )
+    elseif T === ComplexF64
+        swept_p, fixed_p = _promote_types_typed(ComplexF64, raw_sw, raw_fx)
+        return _solve_eom_steady_states(
+            eom,
+            method,
+            swept_p,
+            fixed_p,
+            jacobian_backend,
+            run,
+            compile,
+            coordinates,
+            sorting,
+            classify_default,
+            verbose,
+        )
+    else
+        swept_p, fixed_p = _promote_types_typed(T, raw_sw, raw_fx)
+        return _solve_eom_steady_states(
+            eom,
+            method,
+            swept_p,
+            fixed_p,
+            jacobian_backend,
+            run,
+            compile,
+            coordinates,
+            sorting,
+            classify_default,
+            verbose,
+        )
+    end
 end
 function get_steady_states(eom::HarmonicEquation, pairs::Union{Dict,OrderedDict}; kwargs...)
     swept = filter(x -> length(x[2]) > 1, pairs)
@@ -135,14 +208,33 @@ function get_steady_states(
     return get_steady_states(eom, method, swept, fixed; kwargs...)
 end
 function get_steady_states(
-    eom::HarmonicEquation, swept, fixed; jacobian_backend=nothing, kwargs...
+    eom::HarmonicEquation,
+    @nospecialize(swept),
+    @nospecialize(fixed);
+    jacobian_backend=nothing,
+    executor::HC.AbstractExecutor=HC.ThreadedExecutor(),
+    seed::Integer=DEFAULT_SEED,
+    compile::HC.CompileMode.T=HC.CompileMode.INTERPRETED,
+    coordinates::CoordinateMode=AUTO_COORDINATES,
+    show_progress::Bool=true,
+    sorting::Symbol=:nearest,
+    classify_default::Bool=true,
+    verbose::Bool=false,
 )
     return get_steady_states(
-        HomotopyContinuationProblem(
-            eom, OrderedDict(swept), OrderedDict(fixed); jacobian_backend
-        ),
-        WarmUp();
-        kwargs...,
+        eom,
+        WarmUp(),
+        swept,
+        fixed;
+        jacobian_backend,
+        executor,
+        seed,
+        compile,
+        coordinates,
+        show_progress,
+        sorting,
+        classify_default,
+        verbose,
     )
 end
 
@@ -177,9 +269,34 @@ If length(order) < length(array), the remaining positions are kept.
 """
 function _reorder_nested(a::Array, order::Vector{Int})
     a[1] isa Union{Array,BitVector} || return a
-    order =
-        length(order) == length(a[1]) ? order : vcat(order, setdiff(1:length(a[1]), order)) # pad if needed
-    return [el[order] for el in a]
+    n = length(a[1])
+    ord = if length(order) < n
+        full = Vector{Int}(undef, n)
+        copyto!(full, 1, order, 1, length(order))
+        pos = length(order)
+        for i in 1:n
+            if !(i in order)
+                pos += 1
+                full[pos] = i
+            end
+        end
+        full
+    else
+        order
+    end
+    is_id = true
+    @inbounds for i in 1:n
+        if ord[i] != i
+            is_id = false
+            break
+        end
+    end
+    is_id && return a
+    out = similar(a)
+    @inbounds for i in eachindex(a, out)
+        out[i] = a[i][ord]
+    end
+    return out
 end
 
 """
@@ -192,12 +309,8 @@ function _prepare_input_params(
     unique_fixed, permutation = unique_fixed_and_permutations(
         prob, sweeps, fixed_parameters
     )
-
-    input_array = type_stable_parameters(sweeps, fixed_parameters)
-    # order each parameter vector to match the order in prob
-    input_array = getindex.(input_array, [permutation])
-    # HC wants arrays, not tuples
-    return unique_fixed, tuple_to_vector.(input_array)
+    input_array = _build_parameter_grid(sweeps, fixed_parameters, permutation)
+    return unique_fixed, input_array
 end
 
 """
@@ -348,20 +461,21 @@ function _apply_wirtinger(
     length(exprs_uv) == length(vars_uv) || return fixed_sys, false
 
     vars_zw = copy(vars_uv)
-    subs_pairs = Vector{Pair{HC.Expression,HC.Expression}}(undef, 2 * length(wt.pairs))
+    subs_dict = Dict{HC.Expression,HC.Expression}()
+    sizehint!(subs_dict, 2 * length(wt.pairs))
     paired = falses(length(vars_uv))
     for (k, (i, j)) in enumerate(wt.pairs)
         zk = HC.variable(Symbol(:__hss_z_, k))
         wk = HC.variable(Symbol(:__hss_w_, k))
         vars_zw[i] = zk
         vars_zw[j] = wk
-        subs_pairs[2 * k - 1] = vars_uv[i] => (zk + wk) / 2
-        subs_pairs[2 * k] = vars_uv[j] => (zk - wk) / (2im)
+        subs_dict[vars_uv[i]] = (zk + wk) / 2
+        subs_dict[vars_uv[j]] = (zk - wk) / (2im)
         paired[i] = true
         paired[j] = true
     end
 
-    subbed = HC.Expression[HC.subs(e, subs_pairs...) for e in exprs_uv]
+    subbed = HC.subs(exprs_uv, subs_dict)
     exprs_zw = Vector{HC.Expression}(undef, length(subbed))
     for (i, j) in wt.pairs
         ei, ej = subbed[i], subbed[j]
@@ -759,6 +873,18 @@ function _solve_fiber(
     return sols, start_parameters
 end
 
+struct _SweepResultCollector
+    failed::Threads.Atomic{Int}
+    coincident::Threads.Atomic{Int}
+end
+
+function (c::_SweepResultCollector)(r::HC.Result, _)
+    stats = HC.statistics(r)
+    stats.failed > 0 && Threads.atomic_add!(c.failed, stats.failed)
+    stats.coincident_paths > 0 && Threads.atomic_add!(c.coincident, stats.coincident_paths)
+    return HC.solutions(r)
+end
+
 "Uses HomotopyContinuation to solve `problem` at specified `parameter_values`."
 function _solve_sweep(
     problem::HomotopyContinuationProblem,
@@ -797,18 +923,11 @@ function _solve_sweep(
     )
 
     targets_vec = vec(parameter_values)
-    failed_count = Threads.Atomic{Int}(0)
-    coincident_count = Threads.Atomic{Int}(0)
+    collector = _SweepResultCollector(Threads.Atomic{Int}(0), Threads.Atomic{Int}(0))
     sweep_alg = HC.ParameterSweep(
         start_sols,
         p_start => targets_vec;
-        transform_result=(r, _) -> begin
-            stats = HC.statistics(r)
-            stats.failed > 0 && Threads.atomic_add!(failed_count, stats.failed)
-            stats.coincident_paths > 0 &&
-                Threads.atomic_add!(coincident_count, stats.coincident_paths)
-            return HC.solutions(r)
-        end,
+        transform_result=collector,
         tracker_options=tracker(method),
         endgame_options=endgame(method),
     )
@@ -819,9 +938,9 @@ function _solve_sweep(
         seed=HC.seed(run),
         show_progress=HC.show_progress(run),
     )
-    if failed_count[] > 0 || coincident_count[] > 0
+    if collector.failed[] > 0 || collector.coincident[] > 0
         @warn "ParameterSweep had tracking issues across targets " *
-            "(failed=$(failed_count[]), coincident_paths=$(coincident_count[]), " *
+            "(failed=$(collector.failed[]), coincident_paths=$(collector.coincident[]), " *
             "seed=$(HC.seed(run)))."
     end
 

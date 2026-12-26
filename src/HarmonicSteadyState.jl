@@ -24,28 +24,43 @@ using QuestBase:
 # default global settings
 IM_TOL::Float64 = 1e-6
 function set_imaginary_tolerance(x::Float64)
-    @eval(IM_TOL::Float64=$x)
+    global IM_TOL = x
+    return x
 end
 
 using DocStringExtensions: TYPEDSIGNATURES, TYPEDEF, TYPEDFIELDS
 using OrderedCollections: OrderedDict
+using PrecompileTools: @compile_workload
 using ProgressMeter: ProgressMeter, Progress
-using LinearAlgebra: LinearAlgebra, BLAS, cond, eigen, eigvals, ldiv!, lu!, opnorm, svdvals
+using LinearAlgebra:
+    LinearAlgebra,
+    BLAS,
+    BlasInt,
+    LAPACK,
+    cond,
+    eigen,
+    eigvals!,
+    ldiv!,
+    lu!,
+    mul!,
+    opnorm,
+    svdvals
 using Random: Random # for setting seed
 
 using DifferentiationInterface: DifferentiationInterface, Constant
-using Distances: Distances
 using NearestNeighbors: KDTree, nn
 using BijectiveHilbert: BijectiveHilbert, Simple2D, encode_hilbert
 using HomotopyContinuation: HomotopyContinuation
+using StraightLinePrograms: StraightLinePrograms
 using Symbolics: Symbolics, wrap, Num, get_variables
 using SymbolicUtils: SymbolicUtils, unwrap
 
 const HC = HomotopyContinuation
 import FunctionWrappers: FunctionWrapper
-using RuntimeGeneratedFunctions: RuntimeGeneratedFunction
 
 include("extension_functions.jl")
+
+include("slp_eval.jl")
 
 include("HC_wrapper.jl")
 using .HC_wrapper
@@ -140,5 +155,7 @@ function __init__()
     end
     return nothing
 end
+
+include("precompile.jl")
 
 end

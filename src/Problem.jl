@@ -30,12 +30,8 @@ system at each steady state. Pass `jacobian_backend=AutoForwardDiff()` (from
 equations numerically instead. The symbolic rearranged Jacobian stored in `eom` is
 not compiled by this constructor.
 """
-mutable struct HomotopyContinuationProblem{
-    ParType<:Number,
-    Jac<:JacobianFunction(ComplexF64), # HC.jl only supports Float64
-    Source,
-    Spectrum,
-} <: SteadyStateProblem
+mutable struct HomotopyContinuationProblem{ParType<:Number,Jac,Source,Spectrum} <:
+               SteadyStateProblem
     "The harmonic variables to be solved for."
     variables::Vector{Num}
     "All symbols which are not the harmonic variables."
@@ -101,43 +97,72 @@ function HomotopyContinuationProblem(
     swept::OrderedDict,
     fixed::OrderedDict,
     system,
-    jacobian,
+    jacobian::Jac,
     eom::HarmonicEquation,
-)
+) where {Jac}
     spectrum = stability_spectrum(
         eom,
         jacobian,
         Num[variables; collect(keys(swept))],
         filter_duplicate_parameters(swept, fixed),
     )
+    if spectrum isa FirstOrderSpectrum{Jac}
+        return HomotopyContinuationProblem(
+            variables, parameters, swept, fixed, system, jacobian, eom, spectrum
+        )
+    end
     return HomotopyContinuationProblem(
         variables, parameters, swept, fixed, system, jacobian, eom, spectrum
     )
+end
+
+function _build_problem(
+    eom::HarmonicEquation,
+    swept::OrderedDict{Num,Vector{T}},
+    fixed::OrderedDict{Num,T},
+    compile_jacobian::Bool,
+    jacobian_backend,
+) where {T<:Number}
+    S = HomotopyContinuation.System(eom)
+    vars_new = _declare_eom_variables(eom)
+
+    if compile_jacobian
+        jac = _compile_Jacobian(eom, ComplexF64, swept, fixed; backend=jacobian_backend)
+        # ^ HC.jl only supports Float64 (https://github.com/JuliaHomotopyContinuation/HomotopyContinuation.jl/issues/604)
+        if jac isa _SLPImplicitJacobian
+            return HomotopyContinuationProblem(
+                vars_new, eom.parameters, swept, fixed, S, jac, eom
+            )
+        end
+        return HomotopyContinuationProblem(
+            vars_new, eom.parameters, swept, fixed, S, jac, eom
+        )
+    else
+        return HomotopyContinuationProblem(vars_new, eom.parameters, swept, fixed, S)
+    end
 end
 
 "Constructor for the type `HomotopyContinuationProblem` (to be solved by HomotopyContinuation)
 from a `HarmonicEquation`."
 function HomotopyContinuationProblem(
     eom::HarmonicEquation,
-    swept::AbstractDict,
-    fixed::AbstractDict;
-    compile_jacobian=true,
+    @nospecialize(swept::AbstractDict),
+    @nospecialize(fixed::AbstractDict);
+    compile_jacobian::Bool=true,
     jacobian_backend=nothing,
 )
-    S = HomotopyContinuation.System(eom)
-    vars_new = declare_variables(eom)
-
-    swept, fixed = promote_types(swept, fixed)
-    # check_fixed_and_sweep(eom, swept, fixed) # check later in `solve_homotopy`
-
-    if compile_jacobian
-        jac = _compile_Jacobian(eom, ComplexF64, swept, fixed; backend=jacobian_backend)
-        # ^ HC.jl only supports Float64 (https://github.com/JuliaHomotopyContinuation/HomotopyContinuation.jl/issues/604)
-        return HomotopyContinuationProblem(
-            vars_new, eom.parameters, swept, fixed, S, jac, eom
-        )
+    raw_sw = _to_ordered_dict(swept)
+    raw_fx = _to_ordered_dict(fixed)
+    T = parameter_type(raw_sw, raw_fx)
+    if T === Float64
+        swept_p, fixed_p = _promote_types_typed(Float64, raw_sw, raw_fx)
+        return _build_problem(eom, swept_p, fixed_p, compile_jacobian, jacobian_backend)
+    elseif T === ComplexF64
+        swept_p, fixed_p = _promote_types_typed(ComplexF64, raw_sw, raw_fx)
+        return _build_problem(eom, swept_p, fixed_p, compile_jacobian, jacobian_backend)
     else
-        return HomotopyContinuationProblem(vars_new, eom.parameters, swept, fixed, S)
+        swept_p, fixed_p = _promote_types_typed(T, raw_sw, raw_fx)
+        return _build_problem(eom, swept_p, fixed_p, compile_jacobian, jacobian_backend)
     end
 end # Probably should merge both constructors
 
@@ -224,50 +249,71 @@ function _free_symbols(p::HomotopyContinuationProblem)::Vector{Num}
 end
 
 function QuestBase.declare_variables(p::HomotopyContinuationProblem)
-    return declare_variable.(string.(cat(p.parameters, p.variables; dims=1)))
+    out = Vector{Num}(undef, length(p.parameters) + length(p.variables))
+    k = 0
+    for x in p.parameters
+        k += 1
+        out[k] = declare_variable(string(x))
+    end
+    for x in p.variables
+        k += 1
+        out[k] = declare_variable(string(x))
+    end
+    return out
 end
 
 function check_fixed_and_sweep(
     eom::Union{HomotopyContinuationProblem,HarmonicEquation}, sweeps, fixed_parameters
 )
     # Check if any of the variables are being fixed/swept
-    variable_names = var_name.([keys(fixed_parameters)..., keys(sweeps)...])
-    for var in get_variables(eom)
-        if var_name(var) ∈ variable_names
-            e = ArgumentError(
+    var_by_name = Dict{String,Num}(var_name(v) => v for v in get_variables(eom))
+    for dict in (fixed_parameters, sweeps), k in keys(dict)
+        var = get(var_by_name, var_name(k), nothing)
+        var === nothing || throw(
+            ArgumentError(
                 "Parameter '$(var)' is a variable of the system and as such cannot be fixed
-                nor swept. Please only provide system parameters."
-            )
-            throw(e)
-        end
-    end
-
-    all_keys = cat(collect(keys(sweeps)), collect(keys(fixed_parameters)); dims=1)
-    param_counts = Dict(
-        par => count(x -> isequal(x, par), all_keys) for par in eom.parameters
-    )
-
-    # Error if any parameter is missing
-    missing_params = filter(p -> param_counts[p] == 0, eom.parameters)
-    if !isempty(missing_params)
-        e = ArgumentError("Missing parameters: $(join(missing_params, ", "))")
-        throw(e)
-    end
-
-    # Error if any parameter appears multiple times
-    duplicate_params = filter(p -> param_counts[p] > 1, eom.parameters)
-    if !isempty(duplicate_params)
-        e = ArgumentError(
-            "Parameters appear multiple times: $(join(duplicate_params, ", "))"
+                nor swept. Please only provide system parameters.",
+            ),
         )
-        throw(e)
     end
 
-    # Error if there are extra parameters not in eom
-    extra_params = setdiff(all_keys, eom.parameters)
-    if !isempty(extra_params)
-        e = ArgumentError("Unknown parameters provided: $(join(extra_params, ", "))")
-        throw(e)
+    params = eom.parameters
+    n_params = length(params)
+    counts = zeros(Int, n_params)
+    has_extra = false
+    for dict in (sweeps, fixed_parameters), k in keys(dict)
+        found = false
+        for i in 1:n_params
+            if isequal(k, params[i])
+                counts[i] += 1
+                found = true
+                break
+            end
+        end
+        found || (has_extra = true)
+    end
+
+    if any(==(0), counts)
+        missing_params = [params[i] for i in 1:n_params if counts[i] == 0]
+        throw(ArgumentError("Missing parameters: $(join(missing_params, ", "))"))
+    end
+
+    if any(>(1), counts)
+        duplicate_params = [params[i] for i in 1:n_params if counts[i] > 1]
+        throw(
+            ArgumentError(
+                "Parameters appear multiple times: $(join(duplicate_params, ", "))"
+            ),
+        )
+    end
+
+    if has_extra
+        all_keys = Num[k for k in keys(sweeps)]
+        for k in keys(fixed_parameters)
+            push!(all_keys, k)
+        end
+        extra_params = setdiff(all_keys, params)
+        throw(ArgumentError("Unknown parameters provided: $(join(extra_params, ", "))"))
     end
 
     return nothing
@@ -280,8 +326,31 @@ function unique_fixed_and_permutations(
 
     # Create permutation for parameter ordering
     unique_fixed = filter_duplicate_parameters(sweeps, fixed_parameters)
-    all_keys = cat(collect(keys(sweeps)), collect(keys(fixed_parameters)); dims=1)
-    permutation = [findfirst(x -> isequal(x, par), all_keys) for par in eom.parameters]
+    params = eom.parameters
+    n_sweeps = length(sweeps)
+    permutation = Vector{Int}(undef, length(params))
+    for (pidx, par) in enumerate(params)
+        pos = 0
+        i = 0
+        for k in keys(sweeps)
+            i += 1
+            if isequal(k, par)
+                pos = i
+                break
+            end
+        end
+        if pos == 0
+            i = n_sweeps
+            for k in keys(fixed_parameters)
+                i += 1
+                if isequal(k, par)
+                    pos = i
+                    break
+                end
+            end
+        end
+        permutation[pidx] = pos
+    end
 
     return unique_fixed, permutation
 end

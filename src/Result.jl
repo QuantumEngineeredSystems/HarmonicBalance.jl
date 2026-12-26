@@ -8,7 +8,7 @@ $(TYPEDFIELDS)
 
 """
 mutable struct Result{
-    D,SolType<:Number,ParType<:Number,F<:JacobianFunction(SolType),Source,Spectrum
+    D,SolType<:Number,ParType<:Number,F,Source,Spectrum,Prob<:HomotopyContinuationProblem
 }
     "The variable values of steady-state solutions."
     solutions::Array{Vector{Vector{SolType}},D}
@@ -17,7 +17,7 @@ mutable struct Result{
     "The parameters fixed throughout the solutions."
     fixed_parameters::OrderedDict{Num,ParType}
     "The `HomotopyContinuationProblem` used to generate this."
-    problem::HomotopyContinuationProblem{ParType,F,Source}
+    problem::Prob
     """
     Maps strings such as \"stable\", \"physical\" etc to arrays of values,
     classifying the solutions (see method `classify_solutions!`).
@@ -44,6 +44,33 @@ mutable struct Result{
 end
 
 function Result(
+    solutions::Array{Vector{Vector{SolType}},D},
+    swept_parameters::OrderedDict{Num,Vector{ParType}},
+    fixed_parameters::OrderedDict{Num,ParType},
+    problem::Prob,
+    classes::Dict{String,Array{BitVector,D}},
+    binary_labels::Array{Int64,D},
+    jacobian::F,
+    seed::UInt32,
+) where {D,SolType<:Number,ParType<:Number,F,Prob<:HomotopyContinuationProblem}
+    Source = source_type(problem)
+    spectrum =
+        jacobian === problem.jacobian ? problem.spectrum : FirstOrderSpectrum(jacobian)
+
+    return Result{D,SolType,ParType,F,Source,typeof(spectrum),Prob}(
+        solutions,
+        swept_parameters,
+        fixed_parameters,
+        problem,
+        classes,
+        binary_labels,
+        jacobian,
+        spectrum,
+        seed,
+    )
+end
+
+function Result(
     solutions,
     swept_parameters,
     fixed_parameters,
@@ -57,9 +84,12 @@ function Result(
     partype = parameter_type(swept_parameters, fixed_parameters)
     dim = ndims(solutions)
     Source = source_type(problem)
-    spectrum = problem.spectrum
+    spectrum =
+        jacobian === problem.jacobian ? problem.spectrum : FirstOrderSpectrum(jacobian)
 
-    return Result{dim,soltype,partype,typeof(jacobian),Source,typeof(spectrum)}(
+    return Result{
+        dim,soltype,partype,typeof(jacobian),Source,typeof(spectrum),typeof(problem)
+    }(
         solutions,
         swept_parameters,
         fixed_parameters,
