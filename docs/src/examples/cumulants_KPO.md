@@ -72,7 +72,7 @@ However, the phase diagram seems to wrong. Indeed, plotting, the photon number `
 fixed = (U => 0.001, κ => 0.002, G => 0.01)
 varied = (Δ => range(-0.03, 0.03, 200))
 problem_c2 = HarmonicSteadyState.HomotopyContinuationProblem(eqs_c2, param, varied, fixed)
-result = get_steady_states(problem_c2, TotalDegree())
+result = get_steady_states(problem_c2, Pointwise(TotalDegree()))
 plot(result; y="a⁺aᵣ", class="stable")
 ````
 
@@ -95,7 +95,7 @@ eqs_c3 = complete(eqs_RWA)
 fixed = (U => 0.001, κ => 0.002, G => 0.01)
 varied = (Δ => range(-0.03, 0.03, 50))
 problem_c3 = HarmonicSteadyState.HomotopyContinuationProblem(eqs_c3, param, varied, fixed)
-result = get_steady_states(problem_c3, TotalDegree())
+result = get_steady_states(problem_c3, Pointwise(TotalDegree()))
 classify_solutions!(result, "a⁺aᵣ < 0", "neg photon number");
 plot(result; y="a⁺aᵣ", class="stable")
 ````

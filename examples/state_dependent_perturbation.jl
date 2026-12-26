@@ -65,8 +65,8 @@ harmonic_normal = get_harmonic_equations(system)
 res = 80
 fixed = HSS.OrderedDict(ω0 => 1.0, α => 1.0, J => 0.005, γ => 0.005)
 varied = HSS.OrderedDict((ω => range(0.99, 1.01, res), λ => range(1e-6, 0.03, res)))
-method = TotalDegree()
-result_ωλ = get_steady_states(harmonic_normal, method, varied, fixed; show_progress=false);
+method = Pointwise(TotalDegree(); show_progress=false)
+result_ωλ = get_steady_states(harmonic_normal, method, varied, fixed);
 plot_phase_diagram(result_ωλ; class="stable")
 
 # The phase diagram shows the number of stable steady states in the ``\omega-\lambda`` plane. We find a familiar structure with two Arnold tongues (also known as Mathieu stability zones) around the drive frequency ``\omega_s=\sqrt{\omega_0^2-J}`` and ``\omega_s=\sqrt{\omega_0^2+J}``.
@@ -119,10 +119,8 @@ add_harmonic!(system, xs, ω)
 add_harmonic!(system, xa, ω)
 harmonic_normal = get_harmonic_equations(system);
 
-method = TotalDegree()
-result_ωλ_normal = get_steady_states(
-    harmonic_normal, method, varied, fixed; show_progress=false
-);
+method = Pointwise(TotalDegree(); show_progress=false)
+result_ωλ_normal = get_steady_states(harmonic_normal, method, varied, fixed);
 
 plot_phase_diagram(result_ωλ_normal; class="stable")
 
@@ -142,7 +140,7 @@ add_harmonic!(system_uncoupled, xs, ω)
 harmonic_uncoupled = get_harmonic_equations(system_uncoupled);
 
 plot_phase_diagram(
-    get_steady_states(harmonic_uncoupled, method, varied, fixed; show_progress=false);
+    get_steady_states(harmonic_uncoupled, method, varied, fixed);
     class="stable",
     xlims=(0.99, 1.01),
     ylims=(1e-6, 0.03),
@@ -205,7 +203,9 @@ harmonic_tmp.equations = HB.Symbolics.substitute(
     HB.rearrange_standard(harmonic_normal).equations[1:2], Dict(u2 => ua, v2 => va)
 )
 harmonic_tmp.parameters = push!(harmonic_tmp.parameters, ua, va)
-prob = HarmonicSteadyState.HomotopyContinuationProblem(harmonic_tmp, varied, fixed)
+prob = HarmonicSteadyState.HomotopyContinuationProblem(
+    harmonic_tmp, varied, fixed; compile_jacobian=false
+)
 
 # We will sweep over the ``\omega-\lambda`` plane and substitute the non-zero amplitude solution of the antisymmetric mode into the coupled equations of thesymmetric mode.
 
@@ -225,10 +225,10 @@ input_array = map(idx -> push!(input_array[idx], A[idx]...), CartesianIndices(in
 function solve_perturbed_system(prob, input)
     result_full = HSS.ProgressMeter.@showprogress map(input_array) do input
         HSS.HomotopyContinuation.solve(
-            prob.system;
-            start_system=:total_degree,
+            prob.system,
+            TotalDegree();
             target_parameters=input,
-            threading=false,
+            executor=HSS.HomotopyContinuation.SerialExecutor(),
             show_progress=false,
         )
     end
@@ -248,7 +248,7 @@ function solve_perturbed_system(prob, input)
         Dict(),
         zeros(Int64, size(solutions)...),
         compiled_J,
-        HSS.seed(method),
+        HSS.DEFAULT_SEED,
     )
 
     my_classify_default!(result)
