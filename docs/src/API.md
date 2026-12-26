@@ -24,6 +24,7 @@ HarmonicSteadyState.Result
 HarmonicSteadyState.HomotopyContinuationProblem
 HarmonicSteadyState.HomotopyContinuationMethod
 WarmUp
+Monodromy
 CoordinateMode
 ```
 

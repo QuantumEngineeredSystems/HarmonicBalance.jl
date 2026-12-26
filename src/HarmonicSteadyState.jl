@@ -77,6 +77,7 @@ export HarmonicEquation # for Meanfield equations
 export WarmUp
 export TotalDegree
 export Polyhedral
+export Monodromy
 export CoordinateMode, AUTO_COORDINATES, WIRTINGER_COORDINATES, QUADRATURE_COORDINATES
 
 # handle solutions

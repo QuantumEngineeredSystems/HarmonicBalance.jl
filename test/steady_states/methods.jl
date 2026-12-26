@@ -191,3 +191,135 @@ end
     HarmonicSteadyState._check_zero!(raw_sing, sys_sing, [[0.0]], HC.SerialExecutor())
     @test isempty(raw_sing[1])
 end
+
+@testset "Monodromy" begin
+    @test @inferred(Monodromy()) isa
+        Monodromy{Tuple{},typeof(HC.weighted_normal),HC.HeuristicDuplicates}
+    @test @inferred(Monodromy(; group_actions=x -> -x)) isa Monodromy{<:Tuple{Function}}
+    @test @inferred(WarmUp(Monodromy())) isa WarmUp{<:Monodromy}
+    @test_throws ArgumentError Monodromy(Vector{ComplexF64}[], [1.0])
+    @test_throws ArgumentError Monodromy([[1.0, 2.0]], ComplexF64[])
+    @test_throws ArgumentError Monodromy(; target_solutions_count=0)
+    @test_throws ArgumentError Monodromy(; max_loops_no_progress=-1)
+    @test_throws ArgumentError WarmUp(
+        Monodromy([[0.0, 0.0]], [1.0, 2.0]); start_parameters=[1.0, 2.0]
+    )
+
+    @testset "1-KPO standalone and Z2 symmetry" begin
+        @variables α ω ω0 λ γ t x(t)
+        de = DifferentialEquation(
+            d(d(x, t), t) + γ * d(x, t) + ω0^2 * (1 - λ * cos(2 * ω * t)) * x + α * x^3, x
+        )
+        add_harmonic!(de, x, ω)
+        heq = get_harmonic_equations(de)
+
+        fixed = OrderedDict(α => 1.0, ω0 => 1.0, λ => 0.2, γ => 0.01)
+        varied = OrderedDict(ω => range(0.95, 1.05, 5))
+
+        res_mono = get_steady_states(
+            heq,
+            Monodromy(; target_solutions_count=5),
+            varied,
+            fixed;
+            seed=UInt32(1),
+            show_progress=false,
+        )
+        @test length(res_mono.solutions[1]) == 5
+
+        res_sym = get_steady_states(
+            heq,
+            WarmUp(Monodromy(; group_actions=x -> -x, target_solutions_count=3)),
+            varied,
+            fixed;
+            seed=UInt32(1),
+            show_progress=false,
+        )
+        @test length(res_sym.solutions[1]) == 5
+        @test sum(reduce(vcat, get_class(res_sym, "stable"))) ==
+            sum(reduce(vcat, get_class(res_mono, "stable")))
+
+        # Invalid group action must throw ArgumentError
+        @test_throws ArgumentError get_steady_states(
+            heq,
+            Monodromy(; group_actions=x -> x .+ 1.0),
+            varied,
+            fixed;
+            seed=UInt32(1),
+            show_progress=false,
+        )
+
+        # Invalid start solution must throw ArgumentError (INVALID_STARTVALUE)
+        @test_throws ArgumentError get_steady_states(
+            heq,
+            Monodromy([[10.0, 10.0]], [1.0, 1.0, 0.2, 0.01, 1.0]),
+            varied,
+            fixed;
+            seed=UInt32(1),
+            show_progress=false,
+        )
+    end
+
+    @testset "2-KPO Z2 + swap symmetry with equal site parameters" begin
+        @variables t x1(t) x2(t) ω ω1 ω2 γ α λ J
+        eq1 =
+            d(d(x1, t), t) +
+            γ * d(x1, t) +
+            ω1^2 * (1 - λ * cos(2 * ω * t)) * x1 +
+            α * x1^3 - J * x2 ~ 0
+        eq2 =
+            d(d(x2, t), t) +
+            γ * d(x2, t) +
+            ω2^2 * (1 - λ * cos(2 * ω * t)) * x2 +
+            α * x2^3 - J * x1 ~ 0
+        de = DifferentialEquation([eq1, eq2], [x1, x2])
+        add_harmonic!(de, x1, ω)
+        add_harmonic!(de, x2, ω)
+        heq = get_harmonic_equations(de)
+
+        fixed = OrderedDict(ω1 => 1.0, ω2 => 1.0, γ => 0.2, α => 1.0, λ => 0.3, J => 0.2)
+        varied = OrderedDict(ω => range(0.98, 1.02, 3))
+        swap_12(x) = [x[3], x[4], x[1], x[2]]
+
+        res_poly = get_steady_states(
+            heq, WarmUp(Polyhedral()), varied, fixed; seed=UInt32(1), show_progress=false
+        )
+        res_mono = get_steady_states(
+            heq,
+            Monodromy(; group_actions=(x -> -x, swap_12)),
+            varied,
+            fixed;
+            seed=UInt32(1),
+            show_progress=false,
+        )
+        @test length(res_mono.solutions[1]) == length(res_poly.solutions[1]) == 25
+        @test sum(reduce(vcat, get_class(res_mono, "stable"))) ==
+            sum(reduce(vcat, get_class(res_poly, "stable")))
+    end
+
+    @testset "transcendental phase parameters stay bounded" begin
+        @variables Ω γ λ F θ ψ α ω t x(t)
+        de = DifferentialEquation(
+            d(d(x, t), t) +
+            γ * d(x, t) +
+            Ω^2 * (1 - λ * cos(2 * ω * t + ψ)) * x +
+            α * x^3 +
+            F * cos(ω * t + θ),
+            x,
+        )
+        add_harmonic!(de, x, ω)
+        heq = get_harmonic_equations(de)
+        fixed = OrderedDict(
+            Ω => 1.0, γ => 0.05, λ => 0.2, F => 0.05, α => 1.0, θ => 0.3, ψ => 0.4
+        )
+        varied = OrderedDict(ω => range(0.95, 1.05, 3))
+        res = get_steady_states(
+            heq,
+            Monodromy(; target_solutions_count=5),
+            varied,
+            fixed;
+            seed=UInt32(1),
+            show_progress=false,
+        )
+        @test length(res.solutions[1]) == 5
+    end
+end
