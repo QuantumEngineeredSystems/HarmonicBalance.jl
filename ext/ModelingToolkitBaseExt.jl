@@ -1,6 +1,6 @@
 module ModelingToolkitBaseExt
 
-using DocStringExtensions
+using DocStringExtensions: TYPEDSIGNATURES
 
 export System, ODEProblem
 

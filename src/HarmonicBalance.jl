@@ -1,7 +1,6 @@
 module HarmonicBalance
 
-using DocStringExtensions
-using Random: Random # for setting seed
+using DocStringExtensions: TYPEDSIGNATURES, SIGNATURES
 
 using QuestBase.OrderedCollections: OrderedDict, OrderedSet
 
@@ -34,9 +33,8 @@ using QuestBase:
     rearrange_standard,
     rearrange_standard!,
     fourier_series,
-    FourierComponent
-
-using QuestBase: QuestBase, is_harmonic, substitute_all, drop_powers, d
+    FourierComponent,
+    drop_powers
 
 using Symbolics:
     Symbolics,
@@ -58,16 +56,8 @@ include("lie_transform.jl")
 include("krylov-bogoliubov.jl")
 
 # Precompilation setup
-using PrecompileTools: @setup_workload, @compile_workload
-@setup_workload begin
-    # Putting some things in `@setup_workload` instead of `@compile_workload` can reduce the size of the
-    # precompile file and potentially make loading faster.
-    @compile_workload begin
-        # all calls in this block will be precompiled, regardless of whether
-        # they belong to your package or not (on Julia 1.8 and higher)
-        include("precompilation.jl")
-    end
-end
+using PrecompileTools: @compile_workload
+include("precompilation.jl")
 
 # symbolics equations
 export @variables
