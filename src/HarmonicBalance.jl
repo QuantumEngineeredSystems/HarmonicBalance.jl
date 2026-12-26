@@ -56,7 +56,7 @@ include("lie_transform.jl")
 include("krylov-bogoliubov.jl")
 
 # Precompilation setup
-using PrecompileTools: @setup_workload, @compile_workload
+using PrecompileTools: @compile_workload
 include("precompilation.jl")
 
 # symbolics equations

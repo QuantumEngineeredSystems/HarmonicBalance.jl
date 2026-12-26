@@ -67,15 +67,21 @@ function get_krylov_equations(
     # check before rearranging: `rearrange_standard!` can hide a variable in a denominator
     assert_averageable(diff_eom, ft)
 
-    dEOM = copy(diff_eom)
-    !is_rearranged_standard(dEOM) ? rearrange_standard!(dEOM) : nothing
     # a probe on each natural equation, before dividing by the mass, follows the averaging
     # to give the `probe`
+    was_standard = is_rearranged_standard(diff_eom)
     probed, probes = add_probes(diff_eom, ft)
-    !is_rearranged_standard(probed) ? rearrange_standard!(probed) : nothing
-    eom, readouts = van_der_Pol(probed, ft)
+    !was_standard && !is_rearranged_standard(probed) && rearrange_standard!(probed)
+    dEOM = if was_standard
+        copy(diff_eom)
+    else
+        _unprobed_copy(probed, probes)
+    end
+    eom, readouts = van_der_Pol(
+        probed, ft; check_harmonic=_has_time_denominator(probed, ft)
+    )
 
-    slow_flow!(eom; fast_time=ft, slow_time=st, degree=2)
+    _krylov_slow_time!(eom, ft, st)
 
     rearrange!(eom, d(get_variables(eom), st))
     field = Num[eq.lhs for eq in eom.equations]
@@ -87,22 +93,121 @@ function get_krylov_equations(
     natural = Int[something(findfirst(isequal(r[2]), outputs)) for r in readouts]
     carriers = FourierComponent[r[3] for r in readouts]
     sources = Int[r[1] for r in readouts]
-    averaged, series, last_order = lie_transform(
-        field, get_variables(eom), ft, order, reflected, carriers, natural, sources
+    probe_for_var = Union{Nothing,Num}[
+        get(probes, (hv.natural_variable, hv.ω, hv.kind), nothing) for hv in eom.variables
+    ]
+    all_probes = collect(values(probes))
+    probed_result = lie_transform_probed(
+        field,
+        get_variables(eom),
+        ft,
+        order,
+        reflected,
+        carriers,
+        natural,
+        sources,
+        probe_for_var,
+        all_probes,
     )
+    if probed_result === nothing
+        averaged, series, last_order = lie_transform(
+            field, get_variables(eom), ft, order, reflected, carriers, natural, sources
+        )
+        eom.equations = Equation[a ~ eq.rhs for (a, eq) in zip(averaged, eom.equations)]
+        eom.last_order = last_order
+        eom.ansatz = Dict{Num,Vector{FourierComponent}}()
+        natural_variables = QuestBase.natural_variables(dEOM)
+        for (k, (x, imaginary)) in enumerate(outputs)
+            (imaginary || !any(isequal(x), natural_variables)) && continue
+            j = findfirst(isequal((x, true)), outputs)
+            eom.ansatz[x] =
+                isnothing(j) ? series[k] : complex_amplitude(series[k], series[j], Num(0))
+        end
+        return remove_probes!(eom, probes, dEOM)
+    end
+    averaged, series, last_order, probe_matrix, series_probes = probed_result
     eom.equations = Equation[a ~ eq.rhs for (a, eq) in zip(averaged, eom.equations)]
     eom.last_order = last_order
-    # the natural variables follow from the averaged ones by the near-identity transformation
+    eom.probe = probe_matrix
     eom.ansatz = Dict{Num,Vector{FourierComponent}}()
+    eom.ansatz_probe = Dict{Num,Matrix{FourierComponent}}()
     natural_variables = QuestBase.natural_variables(dEOM)
     for (k, (x, imaginary)) in enumerate(outputs)
         # the derivatives a lowering adds are no natural variables
         (imaginary || !any(isequal(x), natural_variables)) && continue
         j = findfirst(isequal((x, true)), outputs)
-        eom.ansatz[x] =
-            isnothing(j) ? series[k] : complex_amplitude(series[k], series[j], Num(0))
+        if isnothing(j)
+            eom.ansatz[x] = series[k]
+            eom.ansatz_probe[x] = series_probes[k]
+        else
+            eom.ansatz[x], eom.ansatz_probe[x] = complex_amplitude_with_probes(
+                series[k], series[j], series_probes[k], series_probes[j], Num(0)
+            )
+        end
     end
-    return remove_probes!(eom, probes, dEOM)
+    probe_set = Set{Num}(all_probes)
+    filter!(p -> !(p in probe_set), eom.parameters)
+    eom.source_equations = dEOM
+    return eom
+end
+
+function _unprobed_copy(probed::DifferentialEquation, probes)
+    unprobed = copy(probed)
+    symbols = Dict{BasicSymbolic{SymReal},Num}(unwrap(ξ) => ξ for ξ in values(probes))
+    fallback_rules = Dict{Num,Int}(ξ => 0 for ξ in values(probes))
+    for (p, eq) in probed.equations
+        lhs_clean, _ = _split_linear_probes(unwrap(eq.lhs), symbols, fallback_rules)
+        rhs_clean, _ = _split_linear_probes(unwrap(eq.rhs), symbols, fallback_rules)
+        unprobed.equations[p] = Num(lhs_clean) ~ Num(rhs_clean)
+    end
+    return unprobed
+end
+
+function _has_time_denominator(eom::DifferentialEquation, t::Num)
+    tu = unwrap(t)
+    for eq in values(eom.equations)
+        _node_has_time_denominator(unwrap(eq.lhs), tu) && return true
+        _node_has_time_denominator(unwrap(eq.rhs), tu) && return true
+    end
+    return false
+end
+
+function _node_has_time_denominator(
+    node::BasicSymbolic{SymReal}, tu::BasicSymbolic{SymReal}
+)
+    if SymbolicUtils.isdiv(node)
+        num, den = QuestBase.numerator_denominator(node)
+        any(v -> isequal(v, tu), get_variables(den)) && return true
+        return _node_has_time_denominator(num, tu)
+    elseif SymbolicUtils.isadd(node)
+        for k in keys(node.dict)
+            _node_has_time_denominator(k, tu) && return true
+        end
+    elseif SymbolicUtils.ismul(node)
+        for k in keys(node.dict)
+            _node_has_time_denominator(k, tu) && return true
+        end
+    end
+    return false
+end
+
+"Fast-time to slow-time substitution for first-order `van_der_Pol` equations."
+function _krylov_slow_time!(eom::HarmonicEquation, fast_time::Num, slow_time::Num)
+    nvars = length(eom.variables)
+    replace = Vector{Pair{Num,Num}}(undef, 2 * nvars)
+    new_vars = Vector{HarmonicVariable}(undef, nvars)
+    for (i, hvar) in enumerate(eom.variables)
+        old_sym = hvar.symbol
+        new_sym = declare_variable(var_name(old_sym), slow_time)
+        replace[i] = old_sym => new_sym
+        replace[nvars + i] = d(old_sym, fast_time, 1) => d(new_sym, slow_time, 1)
+        new_vars[i] = HarmonicVariable(
+            new_sym, hvar.name, hvar.kind, hvar.ω, hvar.natural_variable
+        )
+    end
+    eom.equations = substitute_all(eom.equations, replace)
+    eom.variables = new_vars
+    return nothing
 end
 function proper_krylov_system(diff_eom::QuestBase.DifferentialEquation, order::Int)
     order < 1 && error("The order of the Krylov-Bogoliubov method must be at least 1!")
@@ -149,12 +254,14 @@ Each read-out `(j, output, carrier)` adds the variable `j` times `carrier` to `o
 `(x, false)` for a real variable or the real part of a complex one, `(x, true)` for its
 imaginary part, in the lab frame.
 """
-function van_der_Pol(eom::QuestBase.DifferentialEquation, t::Num)
+function van_der_Pol(eom::QuestBase.DifferentialEquation, t::Num; check_harmonic::Bool=true)
     orders = QuestBase.derivative_orders(eom)
     dEOM = copy(eom)
     first_order_transform!(dEOM, t)
 
-    !is_harmonic(dEOM, t) && error("The differential equation is not harmonic in ", t, " !")
+    check_harmonic &&
+        !is_harmonic(dEOM, t) &&
+        error("The differential equation is not harmonic in ", t, " !")
     eqs = get_equations(dEOM)
     rules = Dict{Num,Num}()
     vars = HarmonicVariable[]
@@ -284,4 +391,88 @@ function complex_amplitude(
         end
     end
     return terms
+end
+
+function complex_amplitude_with_probes(
+    real::Vector{FourierComponent},
+    imaginary::Vector{FourierComponent},
+    real_probes::Matrix{FourierComponent},
+    imaginary_probes::Matrix{FourierComponent},
+    ω::Num,
+)
+    same(a, b) = isequal(Symbolics.expand(a - b), 0)
+    frequencies = Num[]
+    for c in [real; imaginary]
+        any(ν -> same(ν, c.frequency), frequencies) || push!(frequencies, c.frequency)
+    end
+    ncols = size(real_probes, 2)
+    terms = FourierComponent[]
+    probe_rows = Vector{Vector{FourierComponent}}()
+    simp(x) = iszero(x) ? Num(0) : Symbolics.simplify_fractions(Symbolics.expand(x))
+    for ν in frequencies
+        r_idxs = findall(c -> same(c.frequency, ν), real)
+        i_idxs = findall(c -> same(c.frequency, ν), imaginary)
+        cᵣ = sum((real[idx].cosine for idx in r_idxs); init=Num(0))
+        sᵣ = sum((real[idx].sine for idx in r_idxs); init=Num(0))
+        cᵢ = sum((imaginary[idx].cosine for idx in i_idxs); init=Num(0))
+        sᵢ = sum((imaginary[idx].sine for idx in i_idxs); init=Num(0))
+
+        pcᵣ = Num[
+            sum((real_probes[idx, j].cosine for idx in r_idxs); init=Num(0)) for
+            j in 1:ncols
+        ]
+        psᵣ = Num[
+            sum((real_probes[idx, j].sine for idx in r_idxs); init=Num(0)) for j in 1:ncols
+        ]
+        pcᵢ = Num[
+            sum((imaginary_probes[idx, j].cosine for idx in i_idxs); init=Num(0)) for
+            j in 1:ncols
+        ]
+        psᵢ = Num[
+            sum((imaginary_probes[idx, j].sine for idx in i_idxs); init=Num(0)) for
+            j in 1:ncols
+        ]
+
+        candidates = if isequal(ν, 0)
+            [(ω, cᵣ, cᵢ, pcᵣ, pcᵢ)]
+        else
+            [
+                (
+                    ω + ν,
+                    (cᵣ - sᵢ) / 2,
+                    (cᵢ + sᵣ) / 2,
+                    Num[(pcᵣ[j] - psᵢ[j]) / 2 for j in 1:ncols],
+                    Num[(pcᵢ[j] + psᵣ[j]) / 2 for j in 1:ncols],
+                ),
+                (
+                    ω - ν,
+                    (cᵣ + sᵢ) / 2,
+                    (cᵢ - sᵣ) / 2,
+                    Num[(pcᵣ[j] + psᵢ[j]) / 2 for j in 1:ncols],
+                    Num[(pcᵢ[j] - psᵣ[j]) / 2 for j in 1:ncols],
+                ),
+            ]
+        end
+        for (frequency, cosine, sine, pcos, psin) in candidates
+            cosine = simp(cosine)
+            sine = simp(sine)
+            pcos_s = Num[simp(x) for x in pcos]
+            psin_s = Num[simp(x) for x in psin]
+            if iszero(cosine) && iszero(sine) && all(iszero, pcos_s) && all(iszero, psin_s)
+                continue
+            end
+            push!(terms, FourierComponent(frequency, cosine, sine))
+            push!(
+                probe_rows,
+                FourierComponent[
+                    FourierComponent(frequency, pcos_s[j], psin_s[j]) for j in 1:ncols
+                ],
+            )
+        end
+    end
+    probe_mat = Matrix{FourierComponent}(undef, length(terms), ncols)
+    for i in eachindex(terms), j in 1:ncols
+        probe_mat[i, j] = probe_rows[i][j]
+    end
+    return terms, probe_mat
 end

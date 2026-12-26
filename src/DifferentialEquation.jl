@@ -7,12 +7,29 @@ specifies the independent variable used for differentiation. The harmonics are u
 """
 function first_order_transform!(diff_eom::DifferentialEquation, time)
     states = unwrap.(get_variables(diff_eom))
-    orders = _state_orders(collect(values(diff_eom.equations)), states)
+    eqs = collect(values(diff_eom.equations))
+    orders = _state_orders(eqs, states)
     D = Differential(time)
     highest = Num[(D^orders[state])(state) for state in states]
-    rearrange!(diff_eom, highest)
+    if !_is_rearranged_for(eqs, highest)
+        rearrange!(diff_eom, highest)
+    end
     diff_eom.equations = ode_order_lowering(diff_eom.equations, time, orders)
     return nothing
+end
+
+function _is_rearranged_for(eqs::Vector{Equation}, highest::Vector{Num})
+    length(eqs) == length(highest) || return false
+    for (eq, h) in zip(eqs, highest)
+        isequal(eq.lhs, h) || return false
+    end
+    highest_u = unwrap.(highest)
+    for eq in eqs
+        for v in get_variables(eq.rhs)
+            any(h -> isequal(v, h), highest_u) && return false
+        end
+    end
+    return true
 end
 
 # Symbolics 7 packs D(D(x)) into Differential(t, 2)(x). Sum the order fields
