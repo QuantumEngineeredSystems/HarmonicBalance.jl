@@ -199,4 +199,29 @@ end
         Symbolics.Num[0 0; 0 0],
     )
     @test length(eom.parameters) == 4
+
+    # custom probe coupling matrix on DifferentialEquation (e.g. higher-order cumulants)
+    @variables α(t)::Complex β(t)::Complex κ
+    coupled = DifferentialEquation(
+        [d(α, t) ~ -im * ω0 * α - κ * α, d(β, t) ~ -2 * im * ω0 * β - κ * β], [α, β]
+    )
+    # α's probe drives β as 2 ξ α (i.e. Re/Im coupling in the 4x4 real system)
+    αᵣ, αᵢ = coupled.complex_variables[HarmonicBalance.QuestBase.natural_variable(α)]
+    coupled.probe = Symbolics.Num[
+        1 0 0 0
+        0 1 0 0
+        2αᵣ -2αᵢ 1 0
+        2αᵢ 2αᵣ 0 1
+    ]
+    add_harmonic!(coupled, α, ω)
+    add_harmonic!(coupled, β, 2ω)
+    eom_c = get_harmonic_equations(coupled)
+    u1, v1 = eom_c.variables[1].symbol, eom_c.variables[2].symbol
+    expected = Symbolics.Num[
+        1 0 0 0
+        0 1 0 0
+        2u1 -2v1 1 0
+        2v1 2u1 0 1
+    ]
+    @test isequal(Symbolics.expand.(eom_c.probe - expected), zeros(Symbolics.Num, 4, 4))
 end
