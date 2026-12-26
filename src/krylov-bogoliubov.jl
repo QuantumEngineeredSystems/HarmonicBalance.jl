@@ -181,8 +181,12 @@ function _unprobed_copy(probed::DifferentialEquation, probes)
     symbols = Dict{BasicSymbolic{SymReal},Num}(unwrap(ξ) => ξ for ξ in values(probes))
     fallback_rules = Dict{Num,Int}(ξ => 0 for ξ in values(probes))
     for (p, eq) in probed.equations
-        lhs_clean, _ = _split_linear_probes(unwrap(eq.lhs), symbols, fallback_rules)
-        rhs_clean, _ = _split_linear_probes(unwrap(eq.rhs), symbols, fallback_rules)
+        lhs_clean, _ = _split_linear_probes(
+            unwrap(eq.lhs), symbols, fallback_rules; need_derivs=false
+        )
+        rhs_clean, _ = _split_linear_probes(
+            unwrap(eq.rhs), symbols, fallback_rules; need_derivs=false
+        )
         unprobed.equations[p] = Num(lhs_clean) ~ Num(rhs_clean)
     end
     return unprobed
@@ -199,18 +203,34 @@ end
 
 function _node_has_time_denominator(
     node::BasicSymbolic{SymReal}, tu::BasicSymbolic{SymReal}
-)
+)::Bool
     if SymbolicUtils.isdiv(node)
         num, den = QuestBase.numerator_denominator(node)
-        any(v -> isequal(v, tu), get_variables(den)) && return true
+        QuestBase.occurs_within(tu, den) && return true
         return _node_has_time_denominator(num, tu)
     elseif SymbolicUtils.isadd(node)
         for k in keys(node.dict)
             _node_has_time_denominator(k, tu) && return true
         end
     elseif SymbolicUtils.ismul(node)
-        for k in keys(node.dict)
+        for (k, v) in node.dict
+            QuestBase.is_negative_real(v) && QuestBase.occurs_within(tu, k) && return true
             _node_has_time_denominator(k, tu) && return true
+        end
+    elseif SymbolicUtils.iscall(node)
+        op = SymbolicUtils.operation(node)
+        args = SymbolicUtils.arguments(node)
+        if op === (^) &&
+            length(args) == 2 &&
+            SymbolicUtils.isconst(args[2]) &&
+            QuestBase.is_negative_real(SymbolicUtils.unwrap_const(args[2])) &&
+            QuestBase.occurs_within(tu, args[1])
+            return true
+        end
+        for arg in args
+            arg isa BasicSymbolic{SymReal} &&
+                _node_has_time_denominator(arg, tu) &&
+                return true
         end
     end
     return false
@@ -243,24 +263,6 @@ function proper_krylov_system(diff_eom::QuestBase.DifferentialEquation, order::I
     return nothing
 end
 
-"""
-$(TYPEDSIGNATURES)
-
-`eom` lowered to first order and put in the frame of its harmonics, the system
-``\\dot u = f(u, t)`` that Krylov-Bogoliubov averages, and how each natural variable reads
-out of the new variables. A variable of order ``n`` has the ``n`` states
-``x, \\dot x, \\dots, x^{(n-1)}``, which become as many amplitudes: a pair
-``x = u \\cos\\omega t - v \\sin\\omega t`` for each nonzero harmonic of a real variable, plus
-a constant for its zero harmonic, and ``a = \\sum_j (u_j + i v_j) e^{-i\\omega_j t}`` for a
-complex one. The derivative ``x^{(k)}`` is that of the ansatz with the amplitudes held
-fixed (variation of parameters), which determines the flow of the amplitudes when the
-harmonics are distinct. A variable without harmonics is taken as it is, with its
-derivatives below its order.
-
-Each read-out `(j, output, carrier)` adds the variable `j` times `carrier` to `output`,
-`(x, false)` for a real variable or the real part of a complex one, `(x, true)` for its
-imaginary part, in the lab frame.
-"""
 function _vdp_trig_deriv(
     ω::Num,
     t::Num,
@@ -320,19 +322,10 @@ function _vdp_extract_parameters(
     params = Num[]
     seen = Set{BasicSymbolic{SymReal}}()
     for expr in exprs
-        for v in get_variables(unwrap(expr))
-            Symbolics.is_derivative(v) && continue
-            (v in excluded || v in seen) && continue
-            push!(seen, v)
-            push!(params, Num(v))
-        end
+        _collect_parameters!(params, seen, excluded, unwrap(expr))
     end
     for hv in vars
-        for v in get_variables(unwrap(hv.ω))
-            (v in excluded || v in seen) && continue
-            push!(seen, v)
-            push!(params, Num(v))
-        end
+        _collect_parameters!(params, seen, excluded, unwrap(hv.ω); skip_derivatives=false)
     end
     return params
 end
@@ -350,6 +343,24 @@ struct _VdpBlock
     part_dterms::Vector{Vector{Tuple{Num,Int,Num,Bool}}}
 end
 
+"""
+$(TYPEDSIGNATURES)
+
+`eom` lowered to first order and put in the frame of its harmonics, the system
+``\\dot u = f(u, t)`` that Krylov-Bogoliubov averages, and how each natural variable reads
+out of the new variables. A variable of order ``n`` has the ``n`` states
+``x, \\dot x, \\dots, x^{(n-1)}``, which become as many amplitudes: a pair
+``x = u \\cos\\omega t - v \\sin\\omega t`` for each nonzero harmonic of a real variable, plus
+a constant for its zero harmonic, and ``a = \\sum_j (u_j + i v_j) e^{-i\\omega_j t}`` for a
+complex one. The derivative ``x^{(k)}`` is that of the ansatz with the amplitudes held
+fixed (variation of parameters), which determines the flow of the amplitudes when the
+harmonics are distinct. A variable without harmonics is taken as it is, with its
+derivatives below its order.
+
+Each read-out `(j, output, carrier)` adds the variable `j` times `carrier` to `output`,
+`(x, false)` for a real variable or the real part of a complex one, `(x, true)` for its
+imaginary part, in the lab frame.
+"""
 function _van_der_Pol_field(
     eom::QuestBase.DifferentialEquation, ft::Num, st::Num; check_harmonic::Bool=true
 )
@@ -643,115 +654,27 @@ function _van_der_Pol_field(
     return raw_exprs, transforms, vars, readouts, parameters
 end
 
-function van_der_Pol(eom::QuestBase.DifferentialEquation, t::Num; check_harmonic::Bool=true)
-    orders = QuestBase.derivative_orders(eom)
-    dEOM = copy(eom)
-    first_order_transform!(dEOM, t)
+_same_frequency(a::Num, b::Num) = isequal(Symbolics.expand(a - b), 0)
+function _simp_amplitude(x::Num)
+    return iszero(x) ? Num(0) : Symbolics.simplify_fractions(Symbolics.expand(x))
+end
 
-    check_harmonic &&
-        !is_harmonic(dEOM, t) &&
-        error("The differential equation is not harmonic in ", t, " !")
-    rules = Dict{Num,Num}()
-    lhs_rules = Dict{Num,Num}()
-    vars = HarmonicVariable[]
-    readouts = Tuple{Int,Tuple{Num,Bool},FourierComponent}[]
-    constant = FourierComponent(Num(0), Num(1), Num(0))
-    read!(output, carrier) = push!(readouts, (length(vars), output, carrier))
-    trig_cache = Dict{Tuple{BasicSymbolic{SymReal},Bool},Num}()
-
-    # keep count to label new variables
-    uv_idx = 1
-    a_idx = 1
-    t_u = unwrap(t)
-    for nvar in QuestBase.natural_variables(eom)
-        parts = QuestBase.parts(eom, nvar)
-        n = orders[first(parts)]
-        complex = haskey(eom.complex_variables, nvar)
-        state(part, k) = Num(lower_varname(unwrap(part), t_u, k))
-        if !is_rotated(eom, nvar) && !(complex && n == 1)
-            # the variable and its derivatives below its order, as the lowering names them;
-            # each reads out as itself
-            for (p, part) in enumerate(parts), k in 0:(n - 1)
-                st_k = state(part, k)
-                rule, hvar = create_harmonic_variable(
-                    st_k, Num(0), t, ZeroHarmonic; new_symbol="a" * string(a_idx)
-                )
-                rules[st_k] = rule
-                lhs_rules[st_k] = d(hvar.symbol, t)
-                push!(vars, hvar)
-                k == 0 && read!((nvar, p == 2), constant)
-                a_idx += 1
-            end
-            continue
-        end
-        part_terms = [Tuple{Num,Int,Num,Bool}[] for _ in parts]
-        part_dterms = [Tuple{Num,Int,Num,Bool}[] for _ in parts]
-        if complex
-            for ω in rotations(eom, nvar)
-                hvar_u, hvar_v = complex_amplitude_variables(nvar, ω, t, uv_idx)
-                u, v = hvar_u.symbol, hvar_v.symbol
-                du, dv = d(u, t), d(v, t)
-                push!(part_terms[1], (u, 1, ω, true), (v, 1, ω, false))
-                push!(part_terms[2], (v, 1, ω, true), (u, -1, ω, false))
-                push!(part_dterms[1], (du, 1, ω, true), (dv, 1, ω, false))
-                push!(part_dterms[2], (dv, 1, ω, true), (du, -1, ω, false))
-                push!(vars, hvar_u)
-                read!((nvar, false), FourierComponent(ω, Num(1), Num(0)))
-                iszero(ω) || read!((nvar, true), FourierComponent(ω, Num(0), Num(-1)))
-                push!(vars, hvar_v)
-                iszero(ω) || read!((nvar, false), FourierComponent(ω, Num(0), Num(1)))
-                read!((nvar, true), FourierComponent(ω, Num(1), Num(0)))
-                uv_idx += 1
-            end
-        else
-            for ω in eom.harmonics[nvar]
-                if iszero(ω)
-                    _, hvar = create_harmonic_variable(
-                        nvar, Num(0), t, ZeroHarmonic; new_symbol="a" * string(a_idx)
-                    )
-                    a = hvar.symbol
-                    push!(part_terms[1], (a, 1, Num(0), true))
-                    push!(part_dterms[1], (d(a, t), 1, Num(0), true))
-                    push!(vars, hvar)
-                    read!((nvar, false), constant)
-                    a_idx += 1
-                    continue
-                end
-                _, hvar_u = create_harmonic_variable(
-                    nvar, ω, t, CosineQuadrature; new_symbol="u" * string(uv_idx)
-                )
-                _, hvar_v = create_harmonic_variable(
-                    nvar, ω, t, SineQuadrature; new_symbol="v" * string(uv_idx)
-                )
-                u, v = hvar_u.symbol, hvar_v.symbol
-                push!(part_terms[1], (u, 1, ω, true), (v, -1, ω, false))
-                push!(part_dterms[1], (d(u, t), 1, ω, true), (d(v, t), -1, ω, false))
-                push!(vars, hvar_u)
-                read!((nvar, false), FourierComponent(ω, Num(1), Num(0)))
-                push!(vars, hvar_v)
-                read!((nvar, false), FourierComponent(ω, Num(0), Num(-1)))
-                uv_idx += 1
-            end
-        end
-        for (p, part) in enumerate(parts)
-            ansatz_k = _vdp_linear_combo(part_terms[p], t, 0, trig_cache)
-            for k in 0:(n - 1)
-                st_k = state(part, k)
-                rules[st_k] = ansatz_k
-                ansatz_next = _vdp_linear_combo(part_terms[p], t, k + 1, trig_cache)
-                lhs_rules[st_k] =
-                    _vdp_linear_combo(part_dterms[p], t, k, trig_cache) + ansatz_next
-                ansatz_k = ansatz_next
-            end
-        end
+function _unique_frequencies(
+    real::Vector{FourierComponent}, imaginary::Vector{FourierComponent}
+)
+    frequencies = Num[]
+    for series in (real, imaginary), c in series
+        any(ν -> _same_frequency(ν, c.frequency), frequencies) ||
+            push!(frequencies, c.frequency)
     end
-    eqs = Equation[
-        let rhs_n = Num(eq.rhs)
-            rhs_sub = haskey(rules, rhs_n) ? rules[rhs_n] : _vdp_sub_rhs(eq.rhs, rules)
-            lhs_rules[st_var] ~ rhs_sub
-        end for (st_var, eq) in dEOM.equations
-    ]
-    return HarmonicEquation(eqs, vars, eom), readouts
+    return frequencies
+end
+
+function _complex_sidebands(ν::Num, ω::Num, cᵣ::Num, sᵣ::Num, cᵢ::Num, sᵢ::Num)
+    if isequal(ν, 0)
+        return ((ω, cᵣ, cᵢ),)
+    end
+    return ((ω + ν, (cᵣ - sᵢ) / 2, (cᵢ + sᵣ) / 2), (ω - ν, (cᵣ + sᵢ) / 2, (cᵢ - sᵣ) / 2))
 end
 
 """
@@ -765,28 +688,18 @@ amplitude ``z = z_r + i z_i`` has the real Fourier series `real` and `imaginary`
 function complex_amplitude(
     real::Vector{FourierComponent}, imaginary::Vector{FourierComponent}, ω::Num
 )
-    same(a, b) = isequal(Symbolics.expand(a - b), 0)
-    frequencies = Num[]
-    for c in [real; imaginary]
-        any(ν -> same(ν, c.frequency), frequencies) || push!(frequencies, c.frequency)
-    end
-    coefficients(series, ν) = (
-        sum(c -> c.cosine, filter(c -> same(c.frequency, ν), series); init=Num(0)),
-        sum(c -> c.sine, filter(c -> same(c.frequency, ν), series); init=Num(0)),
-    )
     terms = FourierComponent[]
-    for ν in frequencies
-        (cᵣ, sᵣ), (cᵢ, sᵢ) = coefficients(real, ν), coefficients(imaginary, ν)
-        candidates = if isequal(ν, 0)
-            [(ω, cᵣ, cᵢ)]
-        else
-            [(ω + ν, (cᵣ - sᵢ) / 2, (cᵢ + sᵣ) / 2), (ω - ν, (cᵣ + sᵢ) / 2, (cᵢ - sᵣ) / 2)]
-        end
-        for (frequency, cosine, sine) in candidates
+    for ν in _unique_frequencies(real, imaginary)
+        r_idxs = findall(c -> _same_frequency(c.frequency, ν), real)
+        i_idxs = findall(c -> _same_frequency(c.frequency, ν), imaginary)
+        cᵣ = sum((real[idx].cosine for idx in r_idxs); init=Num(0))
+        sᵣ = sum((real[idx].sine for idx in r_idxs); init=Num(0))
+        cᵢ = sum((imaginary[idx].cosine for idx in i_idxs); init=Num(0))
+        sᵢ = sum((imaginary[idx].sine for idx in i_idxs); init=Num(0))
+        for (frequency, cosine, sine) in _complex_sidebands(ν, ω, cᵣ, sᵣ, cᵢ, sᵢ)
             # the halves of the lab-frame parts combine into one fraction
-            cosine, sine = map((cosine, sine)) do c
-                return Symbolics.simplify_fractions(Symbolics.expand(c))
-            end
+            cosine = _simp_amplitude(cosine)
+            sine = _simp_amplitude(sine)
             iszero(cosine) && iszero(sine) && continue
             push!(terms, FourierComponent(frequency, cosine, sine))
         end
@@ -801,18 +714,12 @@ function complex_amplitude_with_probes(
     imaginary_probes::Matrix{FourierComponent},
     ω::Num,
 )
-    same(a, b) = isequal(Symbolics.expand(a - b), 0)
-    frequencies = Num[]
-    for c in [real; imaginary]
-        any(ν -> same(ν, c.frequency), frequencies) || push!(frequencies, c.frequency)
-    end
     ncols = size(real_probes, 2)
     terms = FourierComponent[]
     probe_rows = Vector{Vector{FourierComponent}}()
-    simp(x) = iszero(x) ? Num(0) : Symbolics.simplify_fractions(Symbolics.expand(x))
-    for ν in frequencies
-        r_idxs = findall(c -> same(c.frequency, ν), real)
-        i_idxs = findall(c -> same(c.frequency, ν), imaginary)
+    for ν in _unique_frequencies(real, imaginary)
+        r_idxs = findall(c -> _same_frequency(c.frequency, ν), real)
+        i_idxs = findall(c -> _same_frequency(c.frequency, ν), imaginary)
         cᵣ = sum((real[idx].cosine for idx in r_idxs); init=Num(0))
         sᵣ = sum((real[idx].sine for idx in r_idxs); init=Num(0))
         cᵢ = sum((imaginary[idx].cosine for idx in i_idxs); init=Num(0))
@@ -834,31 +741,24 @@ function complex_amplitude_with_probes(
             j in 1:ncols
         ]
 
-        candidates = if isequal(ν, 0)
-            [(ω, cᵣ, cᵢ, pcᵣ, pcᵢ)]
-        else
-            [
-                (
-                    ω + ν,
-                    (cᵣ - sᵢ) / 2,
-                    (cᵢ + sᵣ) / 2,
-                    Num[(pcᵣ[j] - psᵢ[j]) / 2 for j in 1:ncols],
-                    Num[(pcᵢ[j] + psᵣ[j]) / 2 for j in 1:ncols],
-                ),
-                (
-                    ω - ν,
-                    (cᵣ + sᵢ) / 2,
-                    (cᵢ - sᵣ) / 2,
-                    Num[(pcᵣ[j] + psᵢ[j]) / 2 for j in 1:ncols],
-                    Num[(pcᵢ[j] - psᵣ[j]) / 2 for j in 1:ncols],
-                ),
-            ]
-        end
-        for (frequency, cosine, sine, pcos, psin) in candidates
-            cosine = simp(cosine)
-            sine = simp(sine)
-            pcos_s = Num[simp(x) for x in pcos]
-            psin_s = Num[simp(x) for x in psin]
+        main_bands = _complex_sidebands(ν, ω, cᵣ, sᵣ, cᵢ, sᵢ)
+        for (bi, (frequency, cosine, sine)) in enumerate(main_bands)
+            cosine = _simp_amplitude(cosine)
+            sine = _simp_amplitude(sine)
+            pcos_s = Vector{Num}(undef, ncols)
+            psin_s = Vector{Num}(undef, ncols)
+            for j in 1:ncols
+                if isequal(ν, 0)
+                    pcos_s[j] = _simp_amplitude(pcᵣ[j])
+                    psin_s[j] = _simp_amplitude(pcᵢ[j])
+                elseif bi == 1
+                    pcos_s[j] = _simp_amplitude((pcᵣ[j] - psᵢ[j]) / 2)
+                    psin_s[j] = _simp_amplitude((pcᵢ[j] + psᵣ[j]) / 2)
+                else
+                    pcos_s[j] = _simp_amplitude((pcᵣ[j] + psᵢ[j]) / 2)
+                    psin_s[j] = _simp_amplitude((pcᵢ[j] - psᵣ[j]) / 2)
+                end
+            end
             if iszero(cosine) && iszero(sine) && all(iszero, pcos_s) && all(iszero, psin_s)
                 continue
             end

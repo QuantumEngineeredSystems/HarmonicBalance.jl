@@ -56,7 +56,7 @@ function frequency(basis::FrequencyBasis, key::FrequencyKey)
     has_term = false
     for (k, a) in zip(key, basis.atoms)
         iszero(k) && continue
-        term = isone(k) ? a : (k == -1 ? -a : _number_value(k) * a)
+        term = isone(k) ? a : (k == -1 ? -a : QuestBase.number_value(k) * a)
         acc = has_term ? acc + term : term
         has_term = true
     end
@@ -412,11 +412,6 @@ function times_monomial(
     return result
 end
 
-function derivative(p::Polynomial{C,W}, atom::Int) where {C,W}
-    dp = _derivative_nonempty(p, atom)
-    return dp === nothing ? Polynomial{C,W}() : dp
-end
-
 function _derivative_nonempty(
     p::Polynomial{C,W}, atom::Int
 )::Union{Nothing,Polynomial{C,W}} where {C,W}
@@ -453,18 +448,19 @@ end
 
 ### Output ###
 
-_number_value(v::Real) = v
-_number_value(v::Rational) = isone(denominator(v)) ? numerator(v) : v
+@inline _monomial_exp(m::PackedMonomial, shifts::Vector{Int}, i::Int) =
+    exponent(m, i) + @inbounds(shifts[i])
+@inline _monomial_exp(::Nothing, exps::Vector{Int}, i::Int) = @inbounds exps[i]
 
-function _monomial_from_shifts(
-    m::PackedMonomial{W}, shifts::Vector{Int}, atoms::AtomTable, all_plain::Bool
-) where {W}
+function _build_monomial(
+    m::M, exps::Vector{Int}, atoms::AtomTable, all_plain::Bool, coeff::Number=1
+) where {M<:Union{Nothing,PackedMonomial}}
     natoms = length(atoms.unwrapped)
     n_nz = 0
     first_i = 0
     first_e = 0
     @inbounds for i in 1:natoms
-        e = exponent(m, i) + shifts[i]
+        e = _monomial_exp(m, exps, i)
         if e > 0
             n_nz += 1
             if n_nz == 1
@@ -475,60 +471,33 @@ function _monomial_from_shifts(
     end
     n_nz == 0 && return nothing
     if all_plain
-        if n_nz == 1
+        if n_nz == 1 && coeff === 1
             u = @inbounds atoms.unwrapped[first_i]
             return first_e == 1 ? u : u^first_e
         end
-        powers = SymbolicUtils.ACDict{SymReal}()
-        sizehint!(powers, n_nz)
+        kh = Vector{UInt}(undef, n_nz)
+        ks = Vector{BasicSymbolic{SymReal}}(undef, n_nz)
+        vs = Vector{Number}(undef, n_nz)
+        pos = 0
         @inbounds for i in 1:natoms
-            e = exponent(m, i) + shifts[i]
-            e > 0 && (powers[atoms.unwrapped[i]] = e)
-        end
-        return SymbolicUtils.Mul{SymReal}(1, powers; type=Real)
-    end
-    factors = BasicSymbolic{SymReal}[]
-    sizehint!(factors, n_nz)
-    @inbounds for i in 1:natoms
-        e = exponent(m, i) + shifts[i]
-        e > 0 && push!(factors, e == 1 ? atoms.unwrapped[i] : atoms.unwrapped[i]^e)
-    end
-    return length(factors) == 1 ? factors[1] : mul_worker(SymReal, factors)
-end
-
-function _monomial_from_exponents(exps::Vector{Int}, atoms::AtomTable, all_plain::Bool)
-    natoms = length(atoms.unwrapped)
-    n_nz = 0
-    first_i = 0
-    first_e = 0
-    @inbounds for i in 1:natoms
-        e = exps[i]
-        if e > 0
-            n_nz += 1
-            if n_nz == 1
-                first_i = i
-                first_e = e
+            e = _monomial_exp(m, exps, i)
+            if e > 0
+                pos += 1
+                u = atoms.unwrapped[i]
+                ks[pos] = u
+                kh[pos] = hash(u)::UInt
+                vs[pos] = e
             end
         end
-    end
-    n_nz == 0 && return nothing
-    if all_plain
-        if n_nz == 1
-            u = @inbounds atoms.unwrapped[first_i]
-            return first_e == 1 ? u : u^first_e
-        end
-        powers = SymbolicUtils.ACDict{SymReal}()
-        sizehint!(powers, n_nz)
-        @inbounds for i in 1:natoms
-            e = exps[i]
-            e > 0 && (powers[atoms.unwrapped[i]] = e)
-        end
-        return SymbolicUtils.Mul{SymReal}(1, powers; type=Real)
+        n_nz > 1 && QuestBase._sort_vecdict_arrays!(kh, ks, vs)
+        return SymbolicUtils.Mul{SymReal}(
+            coeff, SymbolicUtils.ACDict{SymReal}(kh, ks, vs); type=Real
+        )
     end
     factors = BasicSymbolic{SymReal}[]
     sizehint!(factors, n_nz)
     @inbounds for i in 1:natoms
-        e = exps[i]
+        e = _monomial_exp(m, exps, i)
         e > 0 && push!(factors, e == 1 ? atoms.unwrapped[i] : atoms.unwrapped[i]^e)
     end
     return length(factors) == 1 ? factors[1] : mul_worker(SymReal, factors)
@@ -563,57 +532,54 @@ function _fraction_no_compound(p::Polynomial{C,W}, atoms::AtomTable) where {C,W}
             if iszero(c)
                 unwrap(Num(0))
             else
-                cv = _number_value(c)
-                n_nz = 0
-                first_i = 0
-                first_e = 0
-                @inbounds for i in 1:natoms
-                    e = exponent(m, i) + shifts[i]
-                    if e > 0
-                        n_nz += 1
-                        if n_nz == 1
-                            first_i = i
-                            first_e = e
-                        end
-                    end
-                end
-                if n_nz == 0
-                    SymbolicUtils.Const{SymReal}(cv)
-                elseif n_nz == 1 && isone(cv)
-                    u = @inbounds atoms.unwrapped[first_i]
-                    first_e == 1 ? u : u^first_e
-                else
-                    powers = SymbolicUtils.ACDict{SymReal}()
-                    sizehint!(powers, n_nz)
-                    @inbounds for i in 1:natoms
-                        e = exponent(m, i) + shifts[i]
-                        e > 0 && (powers[atoms.unwrapped[i]] = e)
-                    end
-                    SymbolicUtils.Mul{SymReal}(cv, powers; type=Real)
-                end
+                cv = QuestBase.number_value(c)
+                node = _build_monomial(m, shifts, atoms, true, isone(cv) ? 1 : cv)
+                node === nothing ? SymbolicUtils.Const{SymReal}(cv) : node
             end
         else
+            nt = length(p.terms)
             const_val = zero(C)
-            ac = SymbolicUtils.ACDict{SymReal}()
-            sizehint!(ac, length(p.terms))
+            kh = Vector{UInt}(undef, nt)
+            ks = Vector{BasicSymbolic{SymReal}}(undef, nt)
+            vs = Vector{Number}(undef, nt)
+            n = 0
             for (m, c) in p.terms
                 iszero(c) && continue
-                key = _monomial_from_shifts(m, shifts, atoms, true)
+                key = _build_monomial(m, shifts, atoms, true)
                 if key === nothing
                     const_val += c
                 else
-                    ac[key] = _number_value(c)
+                    n += 1
+                    @inbounds begin
+                        ks[n] = key
+                        kh[n] = hash(key)::UInt
+                        vs[n] = QuestBase.number_value(c)
+                    end
                 end
             end
-            SymbolicUtils.Add{SymReal}(_number_value(const_val), ac; type=Real)
+            if n == 0
+                SymbolicUtils.Const{SymReal}(QuestBase.number_value(const_val))
+            else
+                if n < nt
+                    resize!(kh, n)
+                    resize!(ks, n)
+                    resize!(vs, n)
+                end
+                n > 1 && QuestBase._sort_vecdict_arrays!(kh, ks, vs)
+                SymbolicUtils.Add{SymReal}(
+                    QuestBase.number_value(const_val),
+                    SymbolicUtils.ACDict{SymReal}(kh, ks, vs);
+                    type=Real,
+                )
+            end
         end
     else
         terms = BasicSymbolic{SymReal}[]
         sizehint!(terms, length(p.terms))
         for (m, c) in p.terms
             iszero(c) && continue
-            key = _monomial_from_shifts(m, shifts, atoms, false)
-            c_node = SymbolicUtils.Const{SymReal}(_number_value(c))
+            key = _build_monomial(m, shifts, atoms, false)
+            c_node = SymbolicUtils.Const{SymReal}(QuestBase.number_value(c))
             if key === nothing
                 push!(terms, c_node)
             elseif isone(c)
@@ -625,7 +591,7 @@ function _fraction_no_compound(p::Polynomial{C,W}, atoms::AtomTable) where {C,W}
         isempty(terms) ? unwrap(Num(0)) : add_worker(SymReal, terms)
     end
     has_shift || return Num(num_node)
-    denom_node = _monomial_from_exponents(shifts, atoms, all_plain)
+    denom_node = _build_monomial(nothing, shifts, atoms, all_plain)
     return denom_node === nothing ? Num(num_node) : Num(num_node) / Num(denom_node)
 end
 
@@ -729,34 +695,64 @@ function sparse_expression(p::Dict{SparseMonomial,C}, atoms::AtomTable) where {C
         all_plain || break
     end
     if all_plain
+        nt = length(p)
         const_val = zero(C)
-        ac = SymbolicUtils.ACDict{SymReal}()
-        sizehint!(ac, length(p))
+        kh = Vector{UInt}(undef, nt)
+        ks = Vector{BasicSymbolic{SymReal}}(undef, nt)
+        vs = Vector{Number}(undef, nt)
+        n = 0
         for (m, c) in p
             iszero(c) && continue
             if isempty(m)
                 const_val += c
-            elseif length(m) == 1
-                i, e = m[1]
-                u = @inbounds atoms.unwrapped[i]
-                ac[e == 1 ? u : u^e] = _number_value(c)
             else
-                powers = SymbolicUtils.ACDict{SymReal}()
-                sizehint!(powers, length(m))
-                for (i, e) in m
-                    powers[@inbounds atoms.unwrapped[i]] = e
+                key = if length(m) == 1
+                    i, e = m[1]
+                    u = @inbounds atoms.unwrapped[i]
+                    e == 1 ? u : u^e
+                else
+                    nm = length(m)
+                    pkh = Vector{UInt}(undef, nm)
+                    pks = Vector{BasicSymbolic{SymReal}}(undef, nm)
+                    pvs = Vector{Number}(undef, nm)
+                    @inbounds for (pi, (i, e)) in enumerate(m)
+                        u = atoms.unwrapped[i]
+                        pks[pi] = u
+                        pkh[pi] = hash(u)::UInt
+                        pvs[pi] = e
+                    end
+                    QuestBase._sort_vecdict_arrays!(pkh, pks, pvs)
+                    SymbolicUtils.Mul{SymReal}(
+                        1, SymbolicUtils.ACDict{SymReal}(pkh, pks, pvs); type=Real
+                    )
                 end
-                ac[SymbolicUtils.Mul{SymReal}(1, powers; type=Real)] = _number_value(c)
+                n += 1
+                @inbounds begin
+                    ks[n] = key
+                    kh[n] = hash(key)::UInt
+                    vs[n] = QuestBase.number_value(c)
+                end
             end
         end
-        return SymbolicUtils.Add{SymReal}(_number_value(const_val), ac; type=Real)
+        n == 0 && return SymbolicUtils.Const{SymReal}(QuestBase.number_value(const_val))
+        if n < nt
+            resize!(kh, n)
+            resize!(ks, n)
+            resize!(vs, n)
+        end
+        n > 1 && QuestBase._sort_vecdict_arrays!(kh, ks, vs)
+        return SymbolicUtils.Add{SymReal}(
+            QuestBase.number_value(const_val),
+            SymbolicUtils.ACDict{SymReal}(kh, ks, vs);
+            type=Real,
+        )
     end
     terms = BasicSymbolic{SymReal}[]
     sizehint!(terms, length(p))
     for (m, c) in p
         iszero(c) && continue
         factors = BasicSymbolic{SymReal}[]
-        isone(c) || push!(factors, SymbolicUtils.Const{SymReal}(_number_value(c)))
+        isone(c) || push!(factors, SymbolicUtils.Const{SymReal}(QuestBase.number_value(c)))
         for (i, e) in m
             u = @inbounds atoms.unwrapped[i]
             push!(factors, e == 1 ? u : u^e)
@@ -1268,33 +1264,6 @@ packed-polynomial arithmetic, pruning quadratic-and-higher probe monomials and r
 unprobed `(averaged, series, last_order)` together with exact `(probe, series_probes)`.
 Returns `nothing` if a probe appears in a denominator (caller falls back to symbolic removal).
 """
-function lie_transform_probed(
-    field::Vector{Num},
-    variables::Vector{Num},
-    t::Num,
-    order::Int,
-    reflected::Vector{Bool},
-    carriers::Vector{FourierComponent},
-    natural::Vector{Int},
-    sources::Vector{Int},
-    probe_for_var::Vector{Union{Nothing,Num}},
-    all_probes::Vector{Num},
-)
-    series = [fourier_series(component, t) for component in field]
-    return lie_transform_probed(
-        series,
-        variables,
-        order,
-        reflected,
-        carriers,
-        natural,
-        sources,
-        probe_for_var,
-        all_probes,
-        coefficient_type(series),
-    )
-end
-
 function lie_transform_probed(
     series::Vector{Vector{FourierComponent}},
     variables::Vector{Num},
@@ -1884,9 +1853,10 @@ function average_packed_probed(
         pmat = Matrix{FourierComponent}(undef, nfreq, ncols)
         for (fi, key) in enumerate(frequencies)
             freq = frequency(basis, key)
-            if haskey(spectrum.cosines, key)
+            c_poly = get(spectrum.cosines, key, nothing)
+            if c_poly !== nothing
                 c0, ccols = _split_polynomial_probes(
-                    spectrum.cosines[key],
+                    c_poly,
                     probe_mask,
                     all_probe_atoms,
                     atom_to_col,
@@ -1898,9 +1868,10 @@ function average_packed_probed(
                 ccols = nothing
                 c0_expr = Num(0)
             end
-            if haskey(spectrum.sines, key)
+            s_poly = get(spectrum.sines, key, nothing)
+            if s_poly !== nothing
                 s0, scols = _split_polynomial_probes(
-                    spectrum.sines[key],
+                    s_poly,
                     probe_mask,
                     all_probe_atoms,
                     atom_to_col,
