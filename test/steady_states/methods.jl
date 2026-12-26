@@ -12,10 +12,10 @@ using Test
     @test @inferred(TotalDegree()) isa HC.TotalDegree
     @test @inferred(Polyhedral()) isa HC.Polyhedral
     @test @inferred(Polyhedral(; only_torus=true)) isa HC.Polyhedral
-    @test @inferred(WarmUp()) isa WarmUp{HC.TotalDegree}
-    @test @inferred(WarmUp(Polyhedral())) isa WarmUp{HC.Polyhedral}
-    @test @inferred(WarmUp(; warm_up_method=Polyhedral())) isa WarmUp{HC.Polyhedral}
-    @test @inferred(WarmUp(; start_parameters=[1, 2, 3])) isa WarmUp{HC.TotalDegree}
+    @test @inferred(WarmUp()) isa WarmUp{HC.Polyhedral}
+    @test @inferred(WarmUp(TotalDegree())) isa WarmUp{HC.TotalDegree}
+    @test @inferred(WarmUp(; warm_up_method=TotalDegree())) isa WarmUp{HC.TotalDegree}
+    @test @inferred(WarmUp(; start_parameters=[1, 2, 3])) isa WarmUp{HC.Polyhedral}
     @test_throws ArgumentError WarmUp(:invalid)
 
     @testset "zero-eval System lowering and deterministic RunSettings" begin
@@ -69,20 +69,102 @@ using Test
     end
 end
 
-@testset "Polyhedral" begin
-    @variables α ω ω0 λ γ t x(t)
-    diff_eq = DifferentialEquation(
-        d(d(x, t), t) + γ * d(x, t) + ω0^2 * (1 - λ * cos(2 * ω * t)) * x + α * x^3, x
-    )
-    add_harmonic!(diff_eq, x, ω)
-    harmonic_eq = get_harmonic_equations(diff_eq)
+@testset "Polyhedral and Wirtinger coordinates" begin
+    @testset "only_torus in quadrature coordinates" begin
+        @variables α ω ω0 λ γ t x(t)
+        diff_eq = DifferentialEquation(
+            d(d(x, t), t) + γ * d(x, t) + ω0^2 * (1 - λ * cos(2 * ω * t)) * x + α * x^3, x
+        )
+        add_harmonic!(diff_eq, x, ω)
+        harmonic_eq = get_harmonic_equations(diff_eq)
 
-    fixed = OrderedDict((α => 1.0, ω0 => 1.1, λ => 0.001, γ => 0.01))
-    varied = OrderedDict((ω => range(0.9, 1.1, 10),))
-    result = get_steady_states(
-        harmonic_eq, Polyhedral(; only_torus=true), varied, fixed; show_progress=false
-    )
-    @test sum(reduce(vcat, get_class(result, "stable"))) == 0
+        fixed = OrderedDict((α => 1.0, ω0 => 1.1, λ => 0.001, γ => 0.01))
+        varied = OrderedDict((ω => range(0.9, 1.1, 10),))
+        result = get_steady_states(
+            harmonic_eq,
+            Polyhedral(; only_torus=true),
+            varied,
+            fixed;
+            coordinates=QUADRATURE_COORDINATES,
+            show_progress=false,
+        )
+        @test sum(reduce(vcat, get_class(result, "stable"))) == 0
+    end
+
+    @testset "2-Duffing mixed volume reduction (81 -> 9)" begin
+        @variables t x1(t) x2(t) ω ω1 ω2 γ α F J
+        eq1 = d(d(x1, t), t) + γ * d(x1, t) + ω1^2 * x1 + α * x1^3 - J * x2 ~ F * cos(ω * t)
+        eq2 = d(d(x2, t), t) + γ * d(x2, t) + ω2^2 * x2 + α * x2^3 - J * x1 ~ 0
+        de = DifferentialEquation([eq1, eq2], [x1, x2])
+        add_harmonic!(de, x1, ω)
+        add_harmonic!(de, x2, ω)
+        heq = get_harmonic_equations(de)
+
+        fixed = OrderedDict(ω1 => 1.0, ω2 => 1.05, γ => 0.2, α => 1.0, F => 0.3, J => 0.2)
+        varied = OrderedDict(ω => range(0.95, 1.05, 5))
+        prob = HarmonicSteadyState.HomotopyContinuationProblem(heq, varied, fixed)
+
+        p0 = randn(Random.MersenneTwister(1), ComplexF64, HC.nparameters(prob.system))
+        fixed_sys = HC.fix_parameters(prob.system, p0)
+        wt = HarmonicSteadyState._wirtinger_transform(prob, AUTO_COORDINATES)
+        @test length(wt.pairs) == 2
+        zw_sys, used = HarmonicSteadyState._apply_wirtinger(fixed_sys, wt, AUTO_COORDINATES)
+        @test used
+        @test HC.mixed_volume(fixed_sys) == 81
+        @test HC.mixed_volume(zw_sys) == 9
+
+        res_auto = get_steady_states(
+            prob, WarmUp(Polyhedral()); seed=UInt32(1), show_progress=false
+        )
+        res_quad = get_steady_states(
+            prob,
+            WarmUp(Polyhedral());
+            coordinates=QUADRATURE_COORDINATES,
+            seed=UInt32(1),
+            show_progress=false,
+        )
+        res_pw = get_steady_states(prob, Polyhedral(); seed=UInt32(1), show_progress=false)
+        @test length(res_auto.solutions[1]) == 9
+        @test length(res_quad.solutions[1]) == 9
+        @test length(res_pw.solutions[1]) == 9
+        @test sum(reduce(vcat, get_class(res_auto, "stable"))) ==
+            sum(reduce(vcat, get_class(res_quad, "stable")))
+        @test sum(reduce(vcat, get_class(res_pw, "stable"))) ==
+            sum(reduce(vcat, get_class(res_quad, "stable")))
+    end
+
+    @testset "2-KPO mixed volume reduction (80 -> 24)" begin
+        @variables t x1(t) x2(t) ω ω0 γ α λ J
+        eq1 =
+            d(d(x1, t), t) +
+            γ * d(x1, t) +
+            ω0^2 * (1 - λ * cos(2 * ω * t)) * x1 +
+            α * x1^3 - J * x2 ~ 0
+        eq2 =
+            d(d(x2, t), t) +
+            γ * d(x2, t) +
+            ω0^2 * (1 - λ * cos(2 * ω * t)) * x2 +
+            α * x2^3 - J * x1 ~ 0
+        de = DifferentialEquation([eq1, eq2], [x1, x2])
+        add_harmonic!(de, x1, ω)
+        add_harmonic!(de, x2, ω)
+        heq = get_harmonic_equations(de)
+
+        fixed = OrderedDict(ω0 => 1.0, γ => 0.2, α => 1.0, λ => 0.3, J => 0.2)
+        varied = OrderedDict(ω => range(0.98, 1.02, 3))
+        prob = HarmonicSteadyState.HomotopyContinuationProblem(heq, varied, fixed)
+
+        p0 = randn(Random.MersenneTwister(1), ComplexF64, HC.nparameters(prob.system))
+        fixed_sys = HC.fix_parameters(prob.system, p0)
+        wt = HarmonicSteadyState._wirtinger_transform(prob, AUTO_COORDINATES)
+        zw_sys, used = HarmonicSteadyState._apply_wirtinger(fixed_sys, wt, AUTO_COORDINATES)
+        @test used
+        @test HC.mixed_volume(fixed_sys) == 80
+        @test HC.mixed_volume(zw_sys) == 24
+
+        res_kpo = get_steady_states(prob, WarmUp(); seed=UInt32(1), show_progress=false)
+        @test length(res_kpo.solutions[1]) == 25
+    end
 end
 
 @testset "random_start_parameters preserves zero fixed parameters" begin
@@ -97,16 +179,13 @@ end
 @testset "_check_zero! recovery, deduplication, and singularity filter" begin
     @variables u v p
     sys_reg = HC.System([u + u^3 + p, v + v^3], [u, v], [p])
-    # Exact regular zero root at p = 0: recovered when missing, not duplicated when present
     raw = [Vector{ComplexF64}[], [ComplexF64[0.0, 0.0]]]
     HarmonicSteadyState._check_zero!(raw, sys_reg, [[0.0], [0.0]], HC.SerialExecutor())
     @test length(raw[1]) == 1 && all(iszero, raw[1][1])
     @test length(raw[2]) == 1
-    # Driven (p = 1.0): origin is not a root
     raw_driven = [Vector{ComplexF64}[]]
     HarmonicSteadyState._check_zero!(raw_driven, sys_reg, [[1.0]], HC.SerialExecutor())
     @test isempty(raw_driven[1])
-    # Singular zero root (J(0) = 0): rejected
     sys_sing = HC.System([u^2 + p, v^2], [u, v], [p])
     raw_sing = [Vector{ComplexF64}[]]
     HarmonicSteadyState._check_zero!(raw_sing, sys_sing, [[0.0]], HC.SerialExecutor())

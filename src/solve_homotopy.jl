@@ -5,6 +5,7 @@
         executor=HomotopyContinuation.ThreadedExecutor(),
         seed=0xd8e5d8df,
         compile=HomotopyContinuation.CompileMode.INTERPRETED,
+        coordinates=AUTO_COORDINATES,
         show_progress=true,
         sorting=:nearest,
         classify_default=true,
@@ -21,6 +22,8 @@ specified by `swept_parameters`, keeping `fixed_parameters` constant.
   and used for local random draws without mutating global RNG state.
 - `compile`: `HomotopyContinuation.CompileMode.T` (`INTERPRETED`, `COMPILED`, or
   `COMPILED_ALL`). Ignored on `GPUExecutor`, which compiles device kernels directly.
+- `coordinates`: [`CoordinateMode`](@ref) consulted by `Polyhedral` fiber solves (default:
+  `AUTO_COORDINATES`).
 - `show_progress`: indicate whether a progress bar should be displayed.
 - `sorting`: branch-sorting strategy (`:nearest`, `:hilbert`, or `:none`).
 - `classify_default`: if `true`, run the default solution classification.
@@ -33,6 +36,7 @@ function get_steady_states(
     executor::HC.AbstractExecutor=HC.ThreadedExecutor(),
     seed::Integer=DEFAULT_SEED,
     compile::HC.CompileMode.T=HC.CompileMode.INTERPRETED,
+    coordinates::CoordinateMode=AUTO_COORDINATES,
     show_progress::Bool=true,
     sorting::Symbol=:nearest,
     classify_default::Bool=true,
@@ -40,7 +44,7 @@ function get_steady_states(
 )
     run = HC.RunSettings(; executor, seed, show_progress)
     return _get_steady_states(
-        prob, method, run, compile; sorting, classify_default, verbose
+        prob, method, run, compile, coordinates; sorting, classify_default, verbose
     )
 end
 
@@ -48,7 +52,8 @@ function _get_steady_states(
     prob::HomotopyContinuationProblem,
     method::_SteadyStateSolver,
     run::HC.RunSettings{E},
-    compile::HC.CompileMode.T;
+    compile::HC.CompileMode.T,
+    coordinates::CoordinateMode;
     sorting::Symbol=:nearest,
     classify_default::Bool=true,
     verbose::Bool=false,
@@ -63,7 +68,7 @@ function _get_steady_states(
         prob, swept_parameters, fixed_parameters
     )
     verbose && @info "Find solutions"
-    solutions = get_solutions(prob, method, input_array, run, compile)
+    solutions = get_solutions(prob, method, input_array, run, compile, coordinates)
 
     result = Result(
         solutions,
@@ -131,9 +136,14 @@ function get_steady_states(
 end
 
 function get_solutions(
-    prob, method, input_array, run::HC.RunSettings, compile::HC.CompileMode.T
+    prob,
+    method,
+    input_array,
+    run::HC.RunSettings,
+    compile::HC.CompileMode.T,
+    coordinates::CoordinateMode=AUTO_COORDINATES,
 )
-    raw = _solve_sweep(prob, method, input_array, run, compile)
+    raw = _solve_sweep(prob, method, input_array, run, compile, coordinates)
 
     if all(isempty, raw)
         @warn "No solutions found!"
@@ -145,7 +155,9 @@ end
 
 function get_solutions(prob, method, input_array; show_progress::Bool=true)
     run = HC.RunSettings(; seed=DEFAULT_SEED, show_progress)
-    return get_solutions(prob, method, input_array, run, HC.CompileMode.INTERPRETED)
+    return get_solutions(
+        prob, method, input_array, run, HC.CompileMode.INTERPRETED, AUTO_COORDINATES
+    )
 end
 
 """
@@ -276,6 +288,113 @@ function _check_zero!(
     return nothing
 end
 
+function _wirtinger_transform(
+    problem::HomotopyContinuationProblem, mode::CoordinateMode
+)::WirtingerTransform
+    mode == QUADRATURE_COORDINATES && return WirtingerTransform(Tuple{Int,Int}[])
+    eom = source(problem)
+    eom isa HarmonicEquation || return WirtingerTransform(Tuple{Int,Int}[])
+    hvars = eom.variables
+    length(hvars) == HC.nvariables(problem.system) ||
+        return WirtingerTransform(Tuple{Int,Int}[])
+    pairs = Tuple{Int,Int}[]
+    for (i, hv) in enumerate(hvars)
+        partner_kind = if hv.kind == CosineQuadrature
+            SineQuadrature
+        elseif hv.kind == RealPart
+            ImaginaryPart
+        else
+            continue
+        end
+        j = findfirst(
+            hv2 ->
+                hv2.kind == partner_kind &&
+                isequal(hv2.natural_variable, hv.natural_variable) &&
+                isequal(hv2.ω, hv.ω),
+            hvars,
+        )
+        isnothing(j) || push!(pairs, (i, j))
+    end
+    return WirtingerTransform(pairs)
+end
+
+function _total_monomials(
+    exprs::AbstractVector{HC.Expression}, vars::Vector{HC.Expression}
+)::Int
+    total = 0
+    for f in exprs
+        total += length(HC.coefficients(f, vars))
+    end
+    return total
+end
+
+function _apply_wirtinger(
+    fixed_sys::HC.System, wt::WirtingerTransform, mode::CoordinateMode
+)::Tuple{HC.System,Bool}
+    isempty(wt.pairs) && return fixed_sys, false
+    vars_uv = collect(HC.variables(fixed_sys))
+    exprs_uv = HC.expressions(fixed_sys)
+    length(exprs_uv) == length(vars_uv) || return fixed_sys, false
+
+    vars_zw = copy(vars_uv)
+    subs_pairs = Vector{Pair{HC.Expression,HC.Expression}}(undef, 2 * length(wt.pairs))
+    paired = falses(length(vars_uv))
+    for (k, (i, j)) in enumerate(wt.pairs)
+        zk = HC.variable(Symbol(:__hss_z_, k))
+        wk = HC.variable(Symbol(:__hss_w_, k))
+        vars_zw[i] = zk
+        vars_zw[j] = wk
+        subs_pairs[2 * k - 1] = vars_uv[i] => (zk + wk) / 2
+        subs_pairs[2 * k] = vars_uv[j] => (zk - wk) / (2im)
+        paired[i] = true
+        paired[j] = true
+    end
+
+    subbed = HC.Expression[HC.subs(e, subs_pairs...) for e in exprs_uv]
+    exprs_zw = Vector{HC.Expression}(undef, length(subbed))
+    for (i, j) in wt.pairs
+        ei, ej = subbed[i], subbed[j]
+        exprs_zw[i] = HC.expand(ei + im * ej)
+        exprs_zw[j] = HC.expand(ei - im * ej)
+    end
+    for k in eachindex(subbed)
+        paired[k] || (exprs_zw[k] = HC.expand(subbed[k]))
+    end
+
+    if mode == AUTO_COORDINATES
+        if _total_monomials(exprs_zw, vars_zw) > _total_monomials(exprs_uv, vars_uv)
+            return fixed_sys, false
+        end
+    end
+    return HC.System(exprs_zw; variables=vars_zw), true
+end
+
+function _from_wirtinger!(
+    sols::Vector{Vector{ComplexF64}}, wt::WirtingerTransform
+)::Vector{Vector{ComplexF64}}
+    for s in sols
+        @inbounds for (i, j) in wt.pairs
+            zk, wk = s[i], s[j]
+            s[i] = (zk + wk) / 2
+            s[j] = (zk - wk) / (2im)
+        end
+    end
+    return sols
+end
+
+function _polish_solutions!(
+    sols::Vector{Vector{ComplexF64}}, cache::HC.NewtonCache, p::AbstractVector{<:Number}
+)::Vector{Vector{ComplexF64}}
+    for s in sols
+        nr = HC.newton(cache, s, p; atol=1e-14, rtol=1e-14, max_iters=5)
+        if HC.is_success(nr)
+            sol = HC.solution(nr)
+            all(isfinite, sol) && copyto!(s, sol)
+        end
+    end
+    return sols
+end
+
 function _solve_fiber(
     ::HomotopyContinuationProblem,
     sys::HC.System,
@@ -283,6 +402,7 @@ function _solve_fiber(
     start_parameters::Vector{ComplexF64},
     run::HC.RunSettings,
     ::HC.CompileMode.T,
+    ::CoordinateMode,
 )
     fixed_sys = HC.FixedParameterSystem(sys, start_parameters)
     res = HC.solve(
@@ -303,18 +423,23 @@ function _solve_fiber(
     start_parameters::Vector{ComplexF64},
     run::HC.RunSettings,
     compile::HC.CompileMode.T,
+    coordinates::CoordinateMode,
 )
     fixed_sys = HC.fix_parameters(problem.system, start_parameters)
-    compiled_fixed = _compile_system(fixed_sys, compile, HC.executor(run))
+    wt = _wirtinger_transform(problem, coordinates)
+    poly_sys, used_wirtinger = _apply_wirtinger(fixed_sys, wt, coordinates)
+    compiled_poly = _compile_system(poly_sys, compile, HC.executor(run))
     res = HC.solve(
-        compiled_fixed,
+        compiled_poly,
         alg;
         executor=HC.executor(run),
         seed=HC.seed(run),
         show_progress=HC.show_progress(run),
     )
     _log_hc_diagnostics(res, "WarmUp Polyhedral")
-    return HC.solutions(res), start_parameters
+    sols = HC.solutions(res)
+    used_wirtinger && _from_wirtinger!(sols, wt)
+    return sols, start_parameters
 end
 
 "Uses HomotopyContinuation to solve `problem` at specified `parameter_values`."
@@ -324,6 +449,7 @@ function _solve_sweep(
     parameter_values,
     run::HC.RunSettings,
     compile::HC.CompileMode.T,
+    coordinates::CoordinateMode,
 )
     exec = HC.executor(run)
     sys = _compile_system(problem.system, compile, exec)
@@ -336,7 +462,7 @@ function _solve_sweep(
     end
 
     start_sols, p_start = _solve_fiber(
-        problem, sys, method.warm_up_method, start_parameters, run, compile
+        problem, sys, method.warm_up_method, start_parameters, run, compile, coordinates
     )
 
     targets_vec = vec(parameter_values)
@@ -398,6 +524,7 @@ function _solve_sweep(
     parameter_values,
     run::HC.RunSettings,
     compile::HC.CompileMode.T,
+    coordinates::CoordinateMode,
 )
     exec = HC.executor(run)
     sys = if alg isa HC.TotalDegree
@@ -405,6 +532,12 @@ function _solve_sweep(
     else
         problem.system
     end
+    wt = if alg isa HC.Polyhedral
+        _wirtinger_transform(problem, coordinates)
+    else
+        WirtingerTransform(Tuple{Int,Int}[])
+    end
+    polish_cache = isempty(wt.pairs) ? nothing : HC.NewtonCache(problem.system)
     result_full = Vector{Vector{Vector{ComplexF64}}}(undef, length(parameter_values))
     bar = if HC.show_progress(run)
         Progress(
@@ -421,14 +554,32 @@ function _solve_sweep(
     for i in eachindex(parameter_values)
         p = parameter_values[i]
         isnothing(bar) || ProgressMeter.next!(bar)
-        point_sys = _point_system(sys, alg, p, compile, exec)
-        res = HC.solve(
-            point_sys, alg; executor=exec, seed=HC.seed(run), show_progress=false
-        )
-        stats = HC.statistics(res)
-        total_failed += stats.failed
-        total_coincident += stats.coincident_paths
-        result_full[i] = HC.solutions(res)
+        if alg isa HC.Polyhedral && !isempty(wt.pairs)
+            fixed_sys = HC.fix_parameters(sys, p)
+            poly_sys, used_wirtinger = _apply_wirtinger(fixed_sys, wt, coordinates)
+            point_sys = _compile_system(poly_sys, compile, exec)
+            res = HC.solve(
+                point_sys, alg; executor=exec, seed=HC.seed(run), show_progress=false
+            )
+            stats = HC.statistics(res)
+            total_failed += stats.failed
+            total_coincident += stats.coincident_paths
+            sols = HC.solutions(res)
+            if used_wirtinger
+                _from_wirtinger!(sols, wt)
+                isnothing(polish_cache) || _polish_solutions!(sols, polish_cache, p)
+            end
+            result_full[i] = sols
+        else
+            point_sys = _point_system(sys, alg, p, compile, exec)
+            res = HC.solve(
+                point_sys, alg; executor=exec, seed=HC.seed(run), show_progress=false
+            )
+            stats = HC.statistics(res)
+            total_failed += stats.failed
+            total_coincident += stats.coincident_paths
+            result_full[i] = HC.solutions(res)
+        end
     end
     if total_failed > 0 || total_coincident > 0
         @warn "Pointwise $(nameof(typeof(alg))) sweep had tracking issues " *

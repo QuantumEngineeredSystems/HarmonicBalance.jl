@@ -16,6 +16,26 @@ const TotalDegree = HC.TotalDegree
 const Polyhedral = HC.Polyhedral
 const DEFAULT_SEED = UInt32(0xd8e5d8df)
 
+"""
+    CoordinateMode
+
+Coordinate formulation used internally by `Polyhedral` fiber solves:
+- `AUTO_COORDINATES`: transform `(u, v)` and `(Re, Im)` harmonic pairs into Wirtinger
+  `(z, w)` coordinates when doing so does not increase total monomial count, otherwise keep
+  canonical `(u, v)` / `(Re, Im)` coordinates.
+- `WIRTINGER_COORDINATES`: always transform paired harmonic variables into `(z, w)`.
+- `QUADRATURE_COORDINATES`: always keep canonical `(u, v)` / `(Re, Im)` coordinates.
+"""
+@enum CoordinateMode::UInt8 begin
+    AUTO_COORDINATES
+    WIRTINGER_COORDINATES
+    QUADRATURE_COORDINATES
+end
+
+struct WirtingerTransform
+    pairs::Vector{Tuple{Int,Int}}
+end
+
 const _SteadyStateSolver = Union{SteadyStateMethod,HC.AbstractStartSystemAlgorithm}
 
 _check_warmup_method(::HC.AbstractStartSystemAlgorithm) = nothing
@@ -29,19 +49,19 @@ _check_warmup_method(::HC.AbstractStartSystemAlgorithm) = nothing
 end
 
 """
-    WarmUp(warm_up_method=TotalDegree(); start_parameters=ComplexF64[], check_zero=true,
+    WarmUp(warm_up_method=Polyhedral(); start_parameters=ComplexF64[], check_zero=true,
            tracker_options=HC.TrackerOptions(), endgame_options=HC.EndgameOptions())
-    WarmUp(; warm_up_method=TotalDegree(), ...)
+    WarmUp(; warm_up_method=Polyhedral(), ...)
 
-Solve one generic fiber with `warm_up_method` (`TotalDegree()` or `Polyhedral()`), then
+Solve one generic fiber with `warm_up_method` (`Polyhedral()` or `TotalDegree()`), then
 track all target sweep points via `HomotopyContinuation.ParameterSweep`.
 
 Without explicit `start_parameters`, each non-zero parameter is drawn as a random complex
 number scaled to the largest magnitude it takes across the sweep, while parameters that are
 identically zero across the sweep stay at zero.
 
-Execution settings (`executor`, `seed`, `compile`, `show_progress`) are passed directly to
-[`get_steady_states`](@ref) or [`get_limit_cycles`](@ref).
+Execution settings (`executor`, `seed`, `compile`, `coordinates`, `show_progress`) are
+passed directly to [`get_steady_states`](@ref) or [`get_limit_cycles`](@ref).
 
 # Fields
 $(TYPEDFIELDS)
@@ -71,7 +91,7 @@ struct WarmUp{M} <: HomotopyContinuationMethod
     end
 end
 
-WarmUp(; warm_up_method=TotalDegree(), kwargs...) = WarmUp(warm_up_method; kwargs...)
+WarmUp(; warm_up_method=Polyhedral(), kwargs...) = WarmUp(warm_up_method; kwargs...)
 
 """
     tracker(method::WarmUp) -> HomotopyContinuation.TrackerOptions

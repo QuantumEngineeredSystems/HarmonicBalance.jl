@@ -15,6 +15,7 @@ using QuestBase:
     SineQuadrature,
     ZeroHarmonic,
     RealPart,
+    ImaginaryPart,
     imaginary_partner,
     LimitCycleFrequency,
     source,
@@ -76,6 +77,7 @@ export HarmonicEquation # for Meanfield equations
 export WarmUp
 export TotalDegree
 export Polyhedral
+export CoordinateMode, AUTO_COORDINATES, WIRTINGER_COORDINATES, QUADRATURE_COORDINATES
 
 # handle solutions
 export get_steady_states
