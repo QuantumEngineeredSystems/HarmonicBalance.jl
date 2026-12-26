@@ -349,7 +349,7 @@ Each read-out `(j, output, carrier)` adds the variable `j` times `carrier` to `o
 imaginary part, in the lab frame.
 """
 function _van_der_Pol_field(
-    eom::QuestBase.DifferentialEquation, ft::Num, st::Num; check_harmonic::Bool=true
+    eom::DifferentialEquation, ft::Num, st::Num; check_harmonic::Bool=true
 )
     orders = QuestBase.derivative_orders(eom)
     dEOM = copy(eom)

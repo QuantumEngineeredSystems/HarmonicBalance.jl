@@ -125,12 +125,12 @@ function slow_flow!(eom::HarmonicEquation; fast_time::Num, slow_time::Num, degre
     vars = Num[hvar.symbol for hvar in eom.variables]
     new_vars = Num[substitute_all(var, fast_time => slow_time) for var in vars]
     replace0 = map(Pair, vars, new_vars) # zeroth degree derivative is separate since Differential^0 does not work
-    replace_degrees = [
+    replace_degrees = Pair{Num,Num}[
         d(var, fast_time, deg) => d(new_var, slow_time, deg) for
         (hvar, var, new_var) in zip(eom.variables, vars, new_vars) for
         deg in 1:(kept(hvar) - 1)
     ]
-    replace = flatten([replace0, replace_degrees])
+    replace = vcat(replace0, replace_degrees)
 
     # the other derivatives are removed
     drop = Pair{Num,Int}[
@@ -556,9 +556,10 @@ function get_harmonic_equations(
     diff_eom::DifferentialEquation;
     fast_time=nothing,
     slow_time=nothing,
-    degree::Int=2,
+    degree::Integer=2,
     explicit_jacobian::Bool=false,
 )
+    deg = Int(degree)
     slow_time = isnothing(slow_time) ? (@variables T; T) : slow_time
     fast_time = isnothing(fast_time) ? get_independent_variables(diff_eom)[1] : fast_time
     # the zero harmonic of a variable that is not rotated drops the time dependence of its
@@ -585,10 +586,12 @@ function get_harmonic_equations(
     if isnothing(diff_eom.probe)
         assert_averageable(diff_eom, fast_time)
         probed, probes = add_probes(diff_eom, fast_time)
-        eom = _slow_flow_ansatz(probed; fast_time, slow_time, degree, param_source=diff_eom)
+        eom = _slow_flow_ansatz(
+            probed; fast_time, slow_time, degree=deg, param_source=diff_eom
+        )
     else
         probed, probes = add_probes(diff_eom, fast_time)
-        eom = slow_flow_ansatz(probed; fast_time, slow_time, degree)
+        eom = slow_flow_ansatz(probed; fast_time, slow_time, degree=deg)
     end
     # perform averaging over the frequencies originally specified in dEOM
     fourier_transform!(eom, fast_time)
