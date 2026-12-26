@@ -117,7 +117,7 @@ end
 
 """
     get_limit_cycles(
-        eom::HarmonicEquation, method::SteadyStateMethod, swept, fixed, ω_lc; kwargs...)
+        eom::HarmonicEquation, method=WarmUp(), swept, fixed, ω_lc; kwargs...)
 
 Variant of `get_steady_states` for a limit cycle problem characterised by a Hopf frequency (usually called ω_lc)
 
@@ -128,7 +128,7 @@ function get_limit_cycles(eom::HarmonicEquation, swept, fixed, ω_lc; kwargs...)
     return get_limit_cycles(prob, WarmUp(), swept, fixed, ω_lc; kwargs...)
 end
 function get_limit_cycles(
-    eom::HarmonicEquation, method::SteadyStateMethod, swept, fixed, ω_lc; kwargs...
+    eom::HarmonicEquation, method::_SteadyStateSolver, swept, fixed, ω_lc; kwargs...
 )
     prob = limit_cycle_problem(eom, swept, fixed, ω_lc)
     return get_limit_cycles(prob, method, swept, fixed, ω_lc; kwargs...)
@@ -139,7 +139,7 @@ function get_limit_cycles(eom::HarmonicEquation, pairs::Dict, ω_lc; kwargs...)
     return get_limit_cycles(eom, swept, fixed, ω_lc; kwargs...)
 end
 function get_limit_cycles(
-    eom::HarmonicEquation, method::SteadyStateMethod, pairs::Dict, ω_lc; kwargs...
+    eom::HarmonicEquation, method::_SteadyStateSolver, pairs::Dict, ω_lc; kwargs...
 )
     swept = filter(x -> length(x[2]) > 1, pairs)
     fixed = filter(x -> length(x[2]) == 1, pairs)
@@ -147,7 +147,7 @@ function get_limit_cycles(
 end
 function get_limit_cycles(
     prob::HomotopyContinuationProblem,
-    method::HomotopyContinuationMethod,
+    method::_SteadyStateSolver,
     swept,
     fixed,
     ω_lc;

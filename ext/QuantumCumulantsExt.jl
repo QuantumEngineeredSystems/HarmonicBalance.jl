@@ -131,8 +131,8 @@ function QuestBase.DifferentialEquation(eqs::MeanfieldEquations)
     symbols = mapreduce(eq -> Symbolics.get_variables(eq.rhs), union, eqs.equations)
     # skip averages and the imaginary unit symbol `im`
     parameters = [
-        Symbolics.wrap(v) for v in symbols if
-        SymbolicUtils.issym(v) && nameof(v) != :im && !(v in avg_syms)
+        Symbolics.wrap(v) for
+        v in symbols if SymbolicUtils.issym(v) && nameof(v) != :im && !(v in avg_syms)
     ]
     _, parts = real_parameters(filter(is_complex, parameters))
     diff_eq, ops, averages = mean_field_system(eqs, parts)

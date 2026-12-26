@@ -1,78 +1,58 @@
 """
     get_steady_states(
         prob::HomotopyContinuationProblem,
-        method::HomotopyContinuationMethod;
+        method=WarmUp();
+        executor=HomotopyContinuation.ThreadedExecutor(),
+        seed=0xd8e5d8df,
+        compile=HomotopyContinuation.CompileMode.INTERPRETED,
         show_progress=true,
         sorting=:nearest,
         classify_default=true,
-        verbose=false
-        )
+        verbose=false,
+    )
 
-Solves `problem` with the `method` over the ranges specified by `swept_parameters`,
-keeping `fixed_parameters` constant.
-`swept_parameters` accepts pairs mapping symbolic variables to arrays or ranges.
-`fixed_parameters` accepts pairs mapping symbolic variables to numbers.
+Solves `prob` with `method` (`WarmUp`, `TotalDegree`, or `Polyhedral`) over the ranges
+specified by `swept_parameters`, keeping `fixed_parameters` constant.
 
 ### Keyword arguments
-- `show_progress`: Indicate whether a progress bar should be displayed.
-- `sorting`: the method used by `sort_solutions` to get continuous solutions branches.
-    The current options are `:hilbert` (1D sorting along a Hilbert curve), `:nearest`
-    (nearest-neighbor sorting) and `:none`.
-- `classify_default`: If `true`, the solutions will be classified using the default
-    classification method.
-- `jacobian_backend`: When constructing a problem from a `HarmonicEquation`, use an
-    ADTypes backend such as `AutoForwardDiff()` to differentiate the harmonic equations.
-    Load the corresponding differentiation package first. The default, `nothing`, uses
-    symbolic derivatives with a numerical mass-matrix solve. For an existing problem,
-    choose the backend in its `HomotopyContinuationProblem` constructor.
-
-### Example
-solving a simple harmonic oscillator
-``m \\ddot{x} + γ \\dot{x} + ω_0^2 x = F \\cos(ωt)`` to obtain the response
-as a function of ``ω``
-```julia-repl
-# having obtained a HomotopyContinuationProblem object, let's find steady states
-julia> range = (ω => range(0.8, 1.2, 100) ) # 100 parameter sets to solve
-julia> fixed = ParameterList(m => 1, γ => 0.01, F => 0.5, ω_0 => 1)
-julia> get_steady_states(problem, range, fixed)
-
-A steady state result for 100 parameter points
-
-    Solution branches:   1
-       of which real:    1
-       of which stable:  1
-
-    Classes: stable, physical, Hopf, binary_labels
-
-```
-
-It is also possible to perform 2-dimensional sweeps.
-```julia-repl
-# The swept parameters take precedence over fixed -> use the same fixed
-julia> range = (ω => range(0.8,1.2,100), F => range(0.1,1.0,10) )
-
-# The swept parameters take precedence over fixed -> the F in fixed is now ignored
-julia> get_steady_states(problem, range, fixed)
-
-A steady state result for 1000 parameter points
-
-    Solution branches:   1
-       of which real:    1
-       of which stable:  1
-
-    Classes: stable, physical, Hopf, binary_labels
-```
-
+- `executor`: `HomotopyContinuation.AbstractExecutor` used for path tracking (default:
+  `ThreadedExecutor()`).
+- `seed`: integer seed in `0:typemax(UInt32)` passed to `HomotopyContinuation.RunSettings`
+  and used for local random draws without mutating global RNG state.
+- `compile`: `HomotopyContinuation.CompileMode.T` (`INTERPRETED`, `COMPILED`, or
+  `COMPILED_ALL`). Ignored on `GPUExecutor`, which compiles device kernels directly.
+- `show_progress`: indicate whether a progress bar should be displayed.
+- `sorting`: branch-sorting strategy (`:nearest`, `:hilbert`, or `:none`).
+- `classify_default`: if `true`, run the default solution classification.
+- `jacobian_backend`: when constructing a problem from a `HarmonicEquation`, use an
+  ADTypes backend such as `AutoForwardDiff()` to differentiate the harmonic equations.
 """
 function get_steady_states(
     prob::HomotopyContinuationProblem,
-    method::HomotopyContinuationMethod;
-    show_progress=true,
-    sorting=:nearest,
-    classify_default=true,
-    verbose=false,
+    method::_SteadyStateSolver=WarmUp();
+    executor::HC.AbstractExecutor=HC.ThreadedExecutor(),
+    seed::Integer=DEFAULT_SEED,
+    compile::HC.CompileMode.T=HC.CompileMode.INTERPRETED,
+    show_progress::Bool=true,
+    sorting::Symbol=:nearest,
+    classify_default::Bool=true,
+    verbose::Bool=false,
 )
-    Random.seed!(seed(method))
+    run = HC.RunSettings(; executor, seed, show_progress)
+    return _get_steady_states(
+        prob, method, run, compile; sorting, classify_default, verbose
+    )
+end
+
+function _get_steady_states(
+    prob::HomotopyContinuationProblem,
+    method::_SteadyStateSolver,
+    run::HC.RunSettings{E},
+    compile::HC.CompileMode.T;
+    sorting::Symbol=:nearest,
+    classify_default::Bool=true,
+    verbose::Bool=false,
+) where {E<:HC.AbstractExecutor}
     # make sure the variables are in our namespace to make them accessible later
     declare_variables(prob)
 
@@ -83,7 +63,7 @@ function get_steady_states(
         prob, swept_parameters, fixed_parameters
     )
     verbose && @info "Find solutions"
-    solutions = get_solutions(prob, method, input_array; show_progress)
+    solutions = get_solutions(prob, method, input_array, run, compile)
 
     result = Result(
         solutions,
@@ -93,12 +73,12 @@ function get_steady_states(
         Dict(),
         zeros(Int64, size(solutions)...),
         prob.jacobian,
-        seed(method),
+        HC.seed(run),
     )
 
     verbose && @info "Sort solutions"
     if sorting != :none
-        sort_solutions!(result; sorting, show_progress)
+        sort_solutions!(result; sorting, show_progress=HC.show_progress(run))
     end
 
     verbose && @info "Classify solutions"
@@ -109,7 +89,7 @@ end
 
 function get_steady_states(
     eom::HarmonicEquation,
-    method::SteadyStateMethod,
+    method::_SteadyStateSolver,
     swept,
     fixed;
     jacobian_backend=nothing,
@@ -130,7 +110,7 @@ function get_steady_states(eom::HarmonicEquation, pairs::Union{Dict,OrderedDict}
 end
 function get_steady_states(
     eom::HarmonicEquation,
-    method::SteadyStateMethod,
+    method::_SteadyStateSolver,
     pairs::Union{Dict,OrderedDict};
     kwargs...,
 )
@@ -150,15 +130,22 @@ function get_steady_states(
     )
 end
 
-function get_solutions(prob, method, input_array; show_progress)
-    raw = _get_raw_solution(prob, method, input_array; show_progress)
+function get_solutions(
+    prob, method, input_array, run::HC.RunSettings, compile::HC.CompileMode.T
+)
+    raw = _solve_sweep(prob, method, input_array, run, compile)
 
-    if all(isempty.(raw))
+    if all(isempty, raw)
         @warn "No solutions found!"
         return raw
     else
-        pad_solutions(raw)
+        return pad_solutions(raw)
     end
+end
+
+function get_solutions(prob, method, input_array; show_progress::Bool=true)
+    run = HC.RunSettings(; seed=DEFAULT_SEED, show_progress)
+    return get_solutions(prob, method, input_array, run, HC.CompileMode.INTERPRETED)
 end
 
 """
@@ -169,7 +156,7 @@ function _reorder_nested(a::Array, order::Vector{Int})
     a[1] isa Union{Array,BitVector} || return a
     order =
         length(order) == length(a[1]) ? order : vcat(order, setdiff(1:length(a[1]), order)) # pad if needed
-    return new_array = [el[order] for el in a]
+    return [el[order] for el in a]
 end
 
 """
@@ -191,95 +178,261 @@ function _prepare_input_params(
 end
 
 """
-Random complex start parameters for the warm-up, on the scale of the targets: a standard
-complex normal draw per parameter times the largest magnitude it takes in
-`parameter_values`. The parameter homotopy to every target is then a relative change of
-order one. Draws of order one towards targets of order ten or more make the path tracking
-ill-conditioned and lose solutions.
+Random complex start parameters for the warm-up, sampled in a full-dimensional complex
+neighborhood around the sweep midpoint: each non-zero parameter is perturbed by a random
+complex offset of relative magnitude `0.125` to `0.25`. This avoids every real discriminant
+hypersurface with probability 1 while keeping the start fiber well-conditioned and close to
+the target sweep. Parameters that are identically zero across the sweep stay zero so
+homotopies remain on the exact subspace and avoid unnecessary paths to infinity.
 """
-function random_start_parameters(parameter_values::AbstractArray{<:AbstractVector})
+function random_start_parameters(
+    parameter_values::AbstractArray{<:AbstractVector},
+    rng::Random.AbstractRNG=Random.default_rng(),
+)
     example = first(parameter_values)
-    scale = map(eachindex(example)) do i
+    T = complex(eltype(example))
+    out = Vector{T}(undef, length(example))
+    mid = parameter_values[cld(length(parameter_values), 2)]
+    for i in eachindex(example)
         magnitude = maximum(p -> abs(p[i]), parameter_values)
-        return iszero(magnitude) ? one(magnitude) : magnitude
+        if iszero(magnitude)
+            out[i] = zero(T)
+        else
+            base = abs(mid[i]) < 0.1 * magnitude ? T(magnitude) : T(mid[i])
+            out[i] = base * (1 + 0.25 * cis(2π * rand(rng)) * (0.5 + 0.5 * rand(rng)))
+        end
     end
-    return randn(complex(eltype(example)), length(example)) .* scale
+    return out
+end
+
+function _log_hc_diagnostics(res::HC.Result, stage::AbstractString)
+    stats = HC.statistics(res)
+    if stats.failed > 0 || stats.coincident_paths > 0
+        @warn "$stage had tracking issues (failed=$(stats.failed), " *
+            "coincident_paths=$(stats.coincident_paths), seed=$(stats.seed))."
+    end
+    return nothing
+end
+
+_worker_count(::HC.SerialExecutor, ::Int) = 1
+_worker_count(exec::HC.ThreadedExecutor, n::Int) = min(exec.ntasks, n)
+_worker_count(::HC.AbstractExecutor, n::Int) = min(Threads.nthreads(), n)
+
+function _check_zero_chunk!(
+    raw_solutions, sys::HC.System, parameter_values, lo::Int, hi::Int
+)
+    cache = HC.NewtonCache(sys)
+    zero_x = zeros(ComplexF64, HC.nvariables(sys))
+    for i in lo:hi
+        sols = raw_solutions[i]
+        has_zero = false
+        for s in sols
+            if !isempty(s) && maximum(abs, s) <= 1e-6
+                has_zero = true
+                break
+            end
+        end
+        has_zero && continue
+
+        p = parameter_values[i]
+        r0 = HC.evaluate(sys, zero_x, p)
+        maximum(abs, r0; init=0.0) <= 1e-6 || continue
+
+        nr = HC.newton(cache, zero_x, p; atol=1e-12, rtol=1e-12, max_iters=5)
+        if HC.is_success(nr)
+            sol = HC.solution(nr)
+            if !isempty(sol) && maximum(abs, sol) <= 1e-12
+                c = cond(cache)
+                if isfinite(c) && c < 1e12
+                    push!(sols, sol)
+                end
+            end
+        end
+    end
+    return nothing
+end
+
+function _check_zero!(
+    raw_solutions, sys::HC.System, parameter_values, exec::HC.AbstractExecutor
+)
+    n = length(parameter_values)
+    n == 0 && return nothing
+    nt = _worker_count(exec, n)
+    if nt <= 1
+        _check_zero_chunk!(raw_solutions, sys, parameter_values, 1, n)
+        return nothing
+    end
+    old_blas = BLAS.get_num_threads()
+    BLAS.set_num_threads(1)
+    try
+        Threads.@threads for tid in 1:nt
+            lo = div((tid - 1) * n, nt) + 1
+            hi = div(tid * n, nt)
+            _check_zero_chunk!(raw_solutions, sys, parameter_values, lo, hi)
+        end
+    finally
+        BLAS.set_num_threads(old_blas)
+    end
+    return nothing
+end
+
+function _solve_fiber(
+    ::HomotopyContinuationProblem,
+    sys::HC.System,
+    alg::HC.TotalDegree,
+    start_parameters::Vector{ComplexF64},
+    run::HC.RunSettings,
+    ::HC.CompileMode.T,
+)
+    fixed_sys = HC.FixedParameterSystem(sys, start_parameters)
+    res = HC.solve(
+        fixed_sys,
+        alg;
+        executor=HC.executor(run),
+        seed=HC.seed(run),
+        show_progress=HC.show_progress(run),
+    )
+    _log_hc_diagnostics(res, "WarmUp TotalDegree")
+    return HC.solutions(res), start_parameters
+end
+
+function _solve_fiber(
+    problem::HomotopyContinuationProblem,
+    ::HC.System,
+    alg::HC.Polyhedral,
+    start_parameters::Vector{ComplexF64},
+    run::HC.RunSettings,
+    compile::HC.CompileMode.T,
+)
+    fixed_sys = HC.fix_parameters(problem.system, start_parameters)
+    compiled_fixed = _compile_system(fixed_sys, compile, HC.executor(run))
+    res = HC.solve(
+        compiled_fixed,
+        alg;
+        executor=HC.executor(run),
+        seed=HC.seed(run),
+        show_progress=HC.show_progress(run),
+    )
+    _log_hc_diagnostics(res, "WarmUp Polyhedral")
+    return HC.solutions(res), start_parameters
 end
 
 "Uses HomotopyContinuation to solve `problem` at specified `parameter_values`."
-function _get_raw_solution(
-    problem::HomotopyContinuationProblem, method::WarmUp, parameter_values; show_progress
+function _solve_sweep(
+    problem::HomotopyContinuationProblem,
+    method::WarmUp,
+    parameter_values,
+    run::HC.RunSettings,
+    compile::HC.CompileMode.T,
 )
-    warm_up_method = method.warm_up_method
-    sys = _hc_system(problem, method)
+    exec = HC.executor(run)
+    sys = _compile_system(problem.system, compile, exec)
+    rng = Random.MersenneTwister(HC.seed(run))
 
     start_parameters = if isempty(method.start_parameters)
-        random_start_parameters(parameter_values)
+        ComplexF64.(random_start_parameters(parameter_values, rng))
     else
         method.start_parameters
     end
 
-    warmup_solution = HC.solve(
-        HC.fix_parameters(sys, start_parameters),
-        _hc_algorithm(warm_up_method);
-        show_progress,
-        alg_default_options(warm_up_method)...,
+    start_sols, p_start = _solve_fiber(
+        problem, sys, method.warm_up_method, start_parameters, run, compile
     )
 
     targets_vec = vec(parameter_values)
+    failed_count = Threads.Atomic{Int}(0)
+    coincident_count = Threads.Atomic{Int}(0)
     sweep_alg = HC.ParameterSweep(
-        HC.solutions(warmup_solution),
-        start_parameters => targets_vec;
-        transform_result=(r, _) -> HC.solutions(r),
+        start_sols,
+        p_start => targets_vec;
+        transform_result=(r, _) -> begin
+            stats = HC.statistics(r)
+            stats.failed > 0 && Threads.atomic_add!(failed_count, stats.failed)
+            stats.coincident_paths > 0 &&
+                Threads.atomic_add!(coincident_count, stats.coincident_paths)
+            return HC.solutions(r)
+        end,
         tracker_options=tracker(method),
         endgame_options=endgame(method),
     )
-    raw_vec = HC.solve(sys, sweep_alg; show_progress, alg_default_options(method)...)
-    raw_solutions = reshape(raw_vec, size(parameter_values)...)
+    raw_vec = HC.solve(
+        sys,
+        sweep_alg;
+        executor=exec,
+        seed=HC.seed(run),
+        show_progress=HC.show_progress(run),
+    )
+    if failed_count[] > 0 || coincident_count[] > 0
+        @warn "ParameterSweep had tracking issues across targets " *
+            "(failed=$(failed_count[]), coincident_paths=$(coincident_count[]), " *
+            "seed=$(HC.seed(run)))."
+    end
 
+    raw_solutions = reshape(raw_vec, size(parameter_values)...)
     if method.check_zero
-        Threads.@threads for i in eachindex(parameter_values)
-            any(is_zero.(raw_solutions[i])) && continue
-            p = parameter_values[i]
-            zero_root = HC.newton(sys, zeros(ComplexF64, length(problem.variables)), p)
-            if HC.is_success(zero_root) &&
-                is_zero(zero_root.x) &&
-                LinearAlgebra.rank(HC.jacobian(sys, zero_root.x, p)) ==
-                length(problem.variables)
-                push!(raw_solutions[i], zero_root.x)
-            end
-        end
+        _check_zero!(raw_solutions, sys, parameter_values, exec)
     end
 
     return raw_solutions
 end
 
-"Uses HomotopyContinuation to solve `problem` at specified `parameter_values`."
-function _get_raw_solution(
-    problem::HomotopyContinuationProblem,
-    method::Union{TotalDegree,Polyhedral},
-    parameter_values;
-    show_progress,
+function _point_system(
+    sys::HC.System, ::HC.TotalDegree, p, ::HC.CompileMode.T, ::HC.AbstractExecutor
 )
-    sys = _hc_system(problem, method)
-    alg = _hc_algorithm(method)
-    run_opts = alg_default_options(method)
+    return HC.FixedParameterSystem(sys, p)
+end
+function _point_system(
+    sys::HC.System,
+    ::HC.AbstractStartSystemAlgorithm,
+    p,
+    compile::HC.CompileMode.T,
+    exec::HC.AbstractExecutor,
+)
+    return _compile_system(HC.fix_parameters(sys, p), compile, exec)
+end
+
+"Uses HomotopyContinuation to solve `problem` pointwise at specified `parameter_values`."
+function _solve_sweep(
+    problem::HomotopyContinuationProblem,
+    alg::HC.AbstractStartSystemAlgorithm,
+    parameter_values,
+    run::HC.RunSettings,
+    compile::HC.CompileMode.T,
+)
+    exec = HC.executor(run)
+    sys = if alg isa HC.TotalDegree
+        _compile_system(problem.system, compile, exec)
+    else
+        problem.system
+    end
     result_full = Vector{Vector{Vector{ComplexF64}}}(undef, length(parameter_values))
-    bar = if show_progress
+    bar = if HC.show_progress(run)
         Progress(
             length(parameter_values);
             dt=1,
-            desc="Solving via $(nameof(typeof(method))) homotopy ...",
+            desc="Solving via $(nameof(typeof(alg))) homotopy ...",
             barlen=50,
         )
     else
         nothing
     end
-    for i in eachindex(parameter_values) # do NOT thread this
+    total_failed = 0
+    total_coincident = 0
+    for i in eachindex(parameter_values)
         p = parameter_values[i]
         isnothing(bar) || ProgressMeter.next!(bar)
-        res = HC.solve(HC.fix_parameters(sys, p), alg; show_progress=false, run_opts...)
+        point_sys = _point_system(sys, alg, p, compile, exec)
+        res = HC.solve(
+            point_sys, alg; executor=exec, seed=HC.seed(run), show_progress=false
+        )
+        stats = HC.statistics(res)
+        total_failed += stats.failed
+        total_coincident += stats.coincident_paths
         result_full[i] = HC.solutions(res)
+    end
+    if total_failed > 0 || total_coincident > 0
+        @warn "Pointwise $(nameof(typeof(alg))) sweep had tracking issues " *
+            "(failed=$total_failed, coincident_paths=$total_coincident, seed=$(HC.seed(run)))."
     end
 
     return reshape(result_full, size(parameter_values)...)

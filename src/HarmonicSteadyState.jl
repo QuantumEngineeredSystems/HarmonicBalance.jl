@@ -29,7 +29,7 @@ end
 using DocStringExtensions: TYPEDSIGNATURES, TYPEDEF, TYPEDFIELDS
 using OrderedCollections: OrderedDict
 using ProgressMeter: ProgressMeter, Progress
-using LinearAlgebra: LinearAlgebra, eigen, eigvals, ldiv!, lu!, opnorm, svdvals
+using LinearAlgebra: LinearAlgebra, BLAS, cond, eigen, eigvals, ldiv!, lu!, opnorm, svdvals
 using Random: Random # for setting seed
 
 using DifferentiationInterface: DifferentiationInterface, Constant

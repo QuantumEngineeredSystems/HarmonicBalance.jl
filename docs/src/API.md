@@ -24,9 +24,9 @@ HarmonicSteadyState.Result
 HarmonicSteadyState.HomotopyContinuationProblem
 HarmonicSteadyState.HomotopyContinuationMethod
 WarmUp
-TotalDegree
-Polyhedral
 ```
+
+`TotalDegree` and `Polyhedral` are re-exported from `HomotopyContinuation`.
 
 ## Analyze solutions
 

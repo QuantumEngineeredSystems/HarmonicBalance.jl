@@ -21,8 +21,7 @@ using Symbolics: Symbolics, Num, expand_derivatives
 using HarmonicSteadyState
 using HarmonicSteadyState:
     WarmUp,
-    SteadyStateMethod,
-    HomotopyContinuationMethod,
+    _SteadyStateSolver,
     HomotopyContinuationProblem,
     Result,
     get_steady_states,

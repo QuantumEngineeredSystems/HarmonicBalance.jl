@@ -101,9 +101,9 @@ end
 
     # a real variable responds at -Ω through the mirror harmonic, as the conjugate
     χ = get_susceptibility(result, x, 1, LabFrame(); Ω_range)
-    @test get_susceptibility(result, x, 1, LabFrame(); Ω_range=-Ω_range) ≈ conj.(χ) nans =
+    @test get_susceptibility(result, x, 1, LabFrame(); Ω_range=(-Ω_range)) ≈ conj.(χ) nans =
         true
-    @test get_noise_spectrum(result, x, 1, LabFrame(); Ω_range=-Ω_range) ≈ psd nans = true
+    @test get_noise_spectrum(result, x, 1, LabFrame(); Ω_range=(-Ω_range)) ≈ psd nans = true
 end
 
 @testset "response in the time domain" begin
