@@ -61,41 +61,36 @@ function get_krylov_equations(
 )
     proper_krylov_system(diff_eom, order)
 
-    slow_time = isnothing(slow_time) ? (@variables T; T) : slow_time
-    fast_time = isnothing(fast_time) ? get_independent_variables(diff_eom)[1] : fast_time
+    st::Num = isnothing(slow_time) ? (@variables T; T) : slow_time
+    ft::Num = isnothing(fast_time) ? get_independent_variables(diff_eom)[1] : fast_time
 
     # check before rearranging: `rearrange_standard!` can hide a variable in a denominator
-    assert_averageable(diff_eom, fast_time)
+    assert_averageable(diff_eom, ft)
 
-    dEOM = deepcopy(diff_eom)
+    dEOM = copy(diff_eom)
     !is_rearranged_standard(dEOM) ? rearrange_standard!(dEOM) : nothing
     # a probe on each natural equation, before dividing by the mass, follows the averaging
     # to give the `probe`
-    probed, probes = add_probes(diff_eom, fast_time)
+    probed, probes = add_probes(diff_eom, ft)
     !is_rearranged_standard(probed) ? rearrange_standard!(probed) : nothing
-    eom, readouts = van_der_Pol(probed, fast_time)
+    eom, readouts = van_der_Pol(probed, ft)
 
-    eom = slow_flow(eom; fast_time=fast_time, slow_time=slow_time, degree=2)
+    slow_flow!(eom; fast_time=ft, slow_time=st, degree=2)
 
-    rearrange!(eom, d(get_variables(eom), slow_time))
+    rearrange!(eom, d(get_variables(eom), st))
     field = Num[eq.lhs for eq in eom.equations]
     # the ansatz u cos(ωt) - v sin(ωt) of `van_der_Pol` turns into u cos(ωt) + v sin(ωt)
-    reflected = [hvar.kind == SineQuadrature for hvar in eom.variables]
+    reflected = Bool[hvar.kind == SineQuadrature for hvar in eom.variables]
     # each natural variable, or the real or imaginary part of a complex one, is the sum of
     # its read-outs in the lab frame
-    outputs = unique(getindex.(readouts, 2))
-    natural = [findfirst(isequal(output), outputs) for (_, output, _) in readouts]
+    outputs = unique(Tuple{Num,Bool}[r[2] for r in readouts])
+    natural = Int[something(findfirst(isequal(r[2]), outputs)) for r in readouts]
+    carriers = FourierComponent[r[3] for r in readouts]
+    sources = Int[r[1] for r in readouts]
     averaged, series, last_order = lie_transform(
-        field,
-        get_variables(eom),
-        fast_time,
-        order,
-        reflected,
-        getindex.(readouts, 3),
-        natural,
-        getindex.(readouts, 1),
+        field, get_variables(eom), ft, order, reflected, carriers, natural, sources
     )
-    eom.equations = averaged .~ getfield.(eom.equations, :rhs)
+    eom.equations = Equation[a ~ eq.rhs for (a, eq) in zip(averaged, eom.equations)]
     eom.last_order = last_order
     # the natural variables follow from the averaged ones by the near-identity transformation
     eom.ansatz = Dict{Num,Vector{FourierComponent}}()
@@ -156,7 +151,7 @@ imaginary part, in the lab frame.
 """
 function van_der_Pol(eom::QuestBase.DifferentialEquation, t::Num)
     orders = QuestBase.derivative_orders(eom)
-    dEOM = deepcopy(eom)
+    dEOM = copy(eom)
     first_order_transform!(dEOM, t)
 
     !is_harmonic(dEOM, t) && error("The differential equation is not harmonic in ", t, " !")

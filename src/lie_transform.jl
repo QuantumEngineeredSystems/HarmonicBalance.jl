@@ -184,17 +184,19 @@ const OVERFLOW_MASK = 0x8000_8000_8000_8000
 "A monomial with the exponents of every atom packed into `W` words."
 const PackedMonomial{W} = NTuple{W,UInt64}
 
-words_for(atoms::AtomTable) = max(1, cld(length(atoms.expressions), 4))
+# Bucket to multiples of 4 words (16 atoms) so typical systems share one compiled `Val{4}` specialization.
+words_for(atoms::AtomTable) = 4 * max(1, cld(length(atoms.expressions), 16))
 
 slot(atom::Int) = (div(atom - 1, 4) + 1, 16 * mod(atom - 1, 4))
 
 function pack(::Val{W}, m::SparseMonomial) where {W}
-    words = fill(BIAS_WORD, W)
+    words = ntuple(_ -> BIAS_WORD, Val(W))
     for (i, e) in m
         word, shift = slot(i)
-        words[word] += reinterpret(UInt64, Int64(e)) << shift
+        delta = reinterpret(UInt64, Int64(e)) << shift
+        words = ntuple(k -> k == word ? words[k] + delta : words[k], Val(W))
     end
-    return PackedMonomial{W}(words)
+    return words
 end
 
 function exponent(m::PackedMonomial, atom::Int)
@@ -303,6 +305,7 @@ end
 of the highest inverse power of every atom and of every inverted denominator in `p`.
 """
 function fraction(p::Polynomial{C}, atoms::AtomTable) where {C}
+    isempty(p) && return Num(0)
     natoms = length(atoms.expressions)
     terms = [(unpack(m, natoms), c) for (m, c) in p.terms]
     shift = Dict{Int,Int}()
@@ -312,6 +315,11 @@ function fraction(p::Polynomial{C}, atoms::AtomTable) where {C}
         elseif e < 0
             shift[i] = max(get(shift, i, 0), -e)
         end
+    end
+    denom_terms = Dict{Int,Vector{Tuple{SparseMonomial,C}}}()
+    for (i, _) in shift
+        haskey(atoms.denominators, i) || continue
+        denom_terms[i] = sparse_terms!(atoms, C, atoms.denominators[i])
     end
     numerator = Dict{SparseMonomial,C}()
     for (m, c) in terms
@@ -323,7 +331,7 @@ function fraction(p::Polynomial{C}, atoms::AtomTable) where {C}
         cleared[sparse_monomial(powers)] = c
         for (i, k) in shift
             haskey(atoms.denominators, i) || continue
-            denominator = sparse_terms!(atoms, C, atoms.denominators[i])
+            denominator = denom_terms[i]
             for _ in 1:(k - sparse_power(m, i))
                 cleared = sparse_product(cleared, denominator)
             end
@@ -332,12 +340,14 @@ function fraction(p::Polynomial{C}, atoms::AtomTable) where {C}
             numerator[mc] = get(numerator, mc, zero(C)) + cc
         end
     end
+    num_expr = Num(sparse_expression(numerator, atoms))
+    isempty(shift) && return num_expr
     denominator = prod(
         (haskey(atoms.denominators, i) ? atoms.denominators[i] : atoms.expressions[i])^k for
         (i, k) in shift;
         init=Num(1),
     )
-    return Num(sparse_expression(numerator, atoms)) / denominator
+    return num_expr / denominator
 end
 
 function sparse_power(m::SparseMonomial, atom::Int)
@@ -737,13 +747,14 @@ function average_packed(
         end
     end
     reflected_atoms = [variable_atoms[j] for j in eachindex(variable_atoms) if reflected[j]]
-    averaged = map(eachindex(input)) do i
-        averaged = P()
-        for n in 1:order
-            add!(averaged, averages[n][i], inv(C(factorial(n))) * (reflected[i] ? -1 : 1))
-        end
-        return fraction(reflect!(averaged, reflected_atoms), atoms)
-    end
+    averaged = Num[
+        let acc = P()
+            for n in 1:order
+                add!(acc, averages[n][i], inv(C(factorial(n))) * (reflected[i] ? -1 : 1))
+            end
+            fraction(reflect!(acc, reflected_atoms), atoms)
+        end for i in eachindex(input)
+    ]
     last_order = if order >= 2
         Num[
             let term = P()

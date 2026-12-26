@@ -133,17 +133,20 @@ function slow_flow!(eom::HarmonicEquation; fast_time::Num, slow_time::Num, degre
     replace = flatten([replace0, replace_degrees])
 
     # the other derivatives are removed
-    drop = [
+    drop = Pair{Num,Int}[
         d(var, fast_time, k) => 0 for (hvar, var) in zip(eom.variables, vars) for
         k in kept(hvar):highest
     ]
 
-    eom.equations = substitute_all(substitute_all(eom.equations, drop), replace)
+    eqs_dropped = isempty(drop) ? eom.equations : substitute_all(eom.equations, drop)
+    eom.equations = substitute_all(eqs_dropped, replace)
     eom.variables = substitute_all(eom.variables, replace)
-    eom.ansatz = Dict(
-        x => FourierComponent[substitute_all(c, replace0) for c in series] for
-        (x, series) in eom.ansatz
-    )
+    ansatz = Dict{Num,Vector{FourierComponent}}()
+    sizehint!(ansatz, length(eom.ansatz))
+    for (x, series) in eom.ansatz
+        ansatz[x] = FourierComponent[substitute_all(c, replace0) for c in series]
+    end
+    eom.ansatz = ansatz
     return nothing
 end
 
@@ -157,7 +160,7 @@ harmonics keeps all its derivatives.
 function slow_flow(
     eom::HarmonicEquation; fast_time::Num, slow_time::Num, degree=2
 )::HarmonicEquation
-    new_eq = deepcopy(eom)
+    new_eq = copy(eom)
     slow_flow!(new_eq; fast_time=fast_time, slow_time=slow_time, degree=degree)
     return new_eq
 end
@@ -333,7 +336,7 @@ For each zero (constant) harmonic, 1 equation is generated
 Underlying assumption: all time-dependences are harmonic.
 """
 function fourier_transform(eom::HarmonicEquation, time::Num)
-    new_eom = deepcopy(eom)
+    new_eom = copy(eom)
     fourier_transform!(new_eom, time)
     return new_eom
 end
@@ -349,7 +352,11 @@ function fourier_transform!(eom::HarmonicEquation, time::Num)
         re, im = complex_variables[hvar.natural_variable]
         R, I = (eom.equations[findfirst(isequal(x), states)] for x in (re, im))
         ω = hvar.ω
-        specs = isequal(ω, 0) ? [(0, cos)] : [(ω, cos), (ω, sin)]
+        specs = if isequal(ω, 0)
+            Tuple{Num,Function}[(Num(0), cos)]
+        else
+            Tuple{Num,Function}[(ω, cos), (ω, sin)]
+        end
         R_terms = QuestBase.fourier_terms(R, time, specs)
         I_terms = QuestBase.fourier_terms(I, time, specs)
         # the projections onto `cos(ωt)` and `sin(ωt)` are twice the averages
@@ -370,20 +377,21 @@ function fourier_transform!(eom::HarmonicEquation, time::Num)
     for (i, hvar) in enumerate(eom.variables)
         hvar.kind in (RealPart, ImaginaryPart) && continue
         eq_idx = findfirst(x -> isequal(x, hvar.natural_variable), states)
-        push!(get!(groups, eq_idx, Int[]), i)
+        push!(get!(Vector{Int}, groups, eq_idx), i)
     end
 
     for (eq_idx, idxs) in groups
-        specs = map(idxs) do i
-            hvar = eom.variables[i]
-            if hvar.kind == CosineQuadrature
-                (hvar.ω, cos)
-            elseif hvar.kind == SineQuadrature
-                (hvar.ω, sin)
-            else
-                (0, cos) # zero-harmonic: pick out the constants
-            end
-        end
+        specs = Tuple{Num,Function}[
+            let hvar = eom.variables[i]
+                if hvar.kind == CosineQuadrature
+                    (hvar.ω, cos)
+                elseif hvar.kind == SineQuadrature
+                    (hvar.ω, sin)
+                else
+                    (Num(0), cos) # zero-harmonic: pick out the constants
+                end
+            end for i in idxs
+        ]
         for (i, eq) in
             zip(idxs, QuestBase.fourier_terms(eom.equations[eq_idx], time, specs))
             avg_eqs[i] = eq
@@ -592,19 +600,27 @@ alike. Then remove the probes from the equations, the ansatz and the parameters,
 set `source` as the system `eom` was derived from.
 """
 function remove_probes!(eom::HarmonicEquation, probes, source::DifferentialEquation)
-    unprobed = Dict(ξ => 0 for ξ in values(probes))
-    symbols = Dict(unwrap(ξ) => ξ for ξ in values(probes))
+    unprobed = Dict{Num,Int}(ξ => 0 for ξ in values(probes))
+    symbols = Dict{QuestBase.SymbolicNode,Num}(unwrap(ξ) => ξ for ξ in values(probes))
     # the derivatives of `y` by the probes at no probe; a term of the sum `y` is only
     # differentiated by the probes it contains
     function derivatives(y)
         z = unwrap(y)
-        issum = SymbolicUtils.iscall(z) && SymbolicUtils.operation(z) === (+)
         out = Dict{Num,Num}()
-        for term in (issum ? SymbolicUtils.arguments(z) : (z,)), v in get_variables(term)
-            haskey(symbols, v) || continue
-            ξ = symbols[v]
-            ∂ = substitute_all(expand_derivatives(Differential(ξ)(Num(term))), unprobed)
-            out[ξ] = get(out, ξ, Num(0)) + ∂
+        if SymbolicUtils.iscall(z) && SymbolicUtils.operation(z) === (+)
+            for term in SymbolicUtils.arguments(z), v in get_variables(term)
+                ξ = get(symbols, v, nothing)
+                isnothing(ξ) && continue
+                ∂ = substitute_all(expand_derivatives(Differential(ξ)(Num(term))), unprobed)
+                out[ξ] = get(out, ξ, Num(0)) + ∂
+            end
+        else
+            for v in get_variables(z)
+                ξ = get(symbols, v, nothing)
+                isnothing(ξ) && continue
+                ∂ = substitute_all(expand_derivatives(Differential(ξ)(Num(z))), unprobed)
+                out[ξ] = get(out, ξ, Num(0)) + ∂
+            end
         end
         return out
     end
@@ -617,25 +633,29 @@ function remove_probes!(eom::HarmonicEquation, probes, source::DifferentialEquat
         return get(∂s, probes[key], Num(0))
     end
     ∂eqs = [derivatives(eq.lhs - eq.rhs) for eq in eom.equations]
-    eom.probe = [-response(∂, hv) for ∂ in ∂eqs, hv in eom.variables]
+    eom.probe = Num[-response(∂, hv) for ∂ in ∂eqs, hv in eom.variables]
     eom.equations = substitute_all(eom.equations, unprobed)
-    eom.last_order = Num[Num(substitute_all(unwrap(f), unprobed)) for f in eom.last_order]
-    eom.ansatz_probe = Dict(
-        x => FourierComponent[
+    if !isempty(eom.last_order)
+        eom.last_order = Num[
+            Num(substitute_all(unwrap(f), unprobed)) for f in eom.last_order
+        ]
+    end
+    ansatz_probe = Dict{Num,Matrix{FourierComponent}}()
+    sizehint!(ansatz_probe, length(eom.ansatz))
+    new_ansatz = Dict{Num,Vector{FourierComponent}}()
+    sizehint!(new_ansatz, length(eom.ansatz))
+    for (x, series) in eom.ansatz
+        ∂cs = [derivatives(c.cosine) for c in series]
+        ∂ss = [derivatives(c.sine) for c in series]
+        ansatz_probe[x] = FourierComponent[
             FourierComponent(c.frequency, response(∂c, hv), response(∂s, hv)) for
-            (c, ∂c, ∂s) in zip(
-                series,
-                derivatives.(getfield.(series, :cosine)),
-                derivatives.(getfield.(series, :sine)),
-            ),
-            hv in eom.variables
-        ] for (x, series) in eom.ansatz
-    )
-    eom.ansatz = Dict(
-        x => FourierComponent[substitute_all(c, unprobed) for c in series] for
-        (x, series) in eom.ansatz
-    )
-    filter!(p -> !any(isequal(p), values(probes)), eom.parameters)
+            (c, ∂c, ∂s) in zip(series, ∂cs, ∂ss), hv in eom.variables
+        ]
+        new_ansatz[x] = FourierComponent[substitute_all(c, unprobed) for c in series]
+    end
+    eom.ansatz_probe = ansatz_probe
+    eom.ansatz = new_ansatz
+    filter!(p -> !haskey(unprobed, p), eom.parameters)
     eom.source_equations = source
     return eom
 end
