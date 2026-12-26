@@ -735,6 +735,28 @@ function _mul_without_factor(
     return Num(SymbolicUtils.Mul{SymReal}(total_c, powers; type=Real))
 end
 
+function _has_probe_symbol(
+    node::BasicSymbolic{SymReal}, symbols::Dict{BasicSymbolic{SymReal},Num}
+)::Bool
+    SymbolicUtils.isconst(node) && return false
+    if SymbolicUtils.issym(node)
+        return haskey(symbols, node)
+    elseif SymbolicUtils.isadd(node) || SymbolicUtils.ismul(node)
+        for k in keys(node.dict)
+            _has_probe_symbol(k, symbols) && return true
+        end
+        return false
+    elseif SymbolicUtils.isdiv(node)
+        return _has_probe_symbol(node.num, symbols) || _has_probe_symbol(node.den, symbols)
+    elseif SymbolicUtils.iscall(node)
+        for arg in SymbolicUtils.arguments(node)
+            arg isa BasicSymbolic{SymReal} && _has_probe_symbol(arg, symbols) && return true
+        end
+        return false
+    end
+    return false
+end
+
 function _inspect_mul_probes(
     m::BasicSymbolic{SymReal}, symbols::Dict{BasicSymbolic{SymReal},Num}
 )
@@ -749,10 +771,8 @@ function _inspect_mul_probes(
             else
                 return :fallback, nothing, nothing
             end
-        elseif !SymbolicUtils.issym(base)
-            for v in get_variables(base)
-                haskey(symbols, v) && return :fallback, nothing, nothing
-            end
+        elseif !SymbolicUtils.issym(base) && _has_probe_symbol(base, symbols)
+            return :fallback, nothing, nothing
         end
     end
     probe_ξ === nothing && return :none, nothing, nothing
@@ -808,18 +828,9 @@ function _split_linear_probes(
                         _mul_without_factor(key, probe_base::BasicSymbolic{SymReal}, coeff)
                     continue
                 end
-            else
-                has_p = false
-                for v in get_variables(key)
-                    if haskey(symbols, v)
-                        has_p = true
-                        break
-                    end
-                end
-                if !has_p
-                    ac[key] = coeff
-                    continue
-                end
+            elseif !_has_probe_symbol(key, symbols)
+                ac[key] = coeff
+                continue
             end
             # Fallback for nonlinear or compound-call probe term
             changed = true
@@ -853,15 +864,8 @@ function _split_linear_probes(
             ∂ = _mul_without_factor(z, probe_base::BasicSymbolic{SymReal}, 1)
             return unwrap(Num(0)), Dict{Num,Num}(probe_ξ::Num => ∂)
         end
-    else
-        has_p = false
-        for v in get_variables(z)
-            if haskey(symbols, v)
-                has_p = true
-                break
-            end
-        end
-        has_p || return z, nothing
+    elseif !_has_probe_symbol(z, symbols)
+        return z, nothing
     end
     out = Dict{Num,Num}()
     _fallback_derivatives!(out, z, symbols, unprobed)

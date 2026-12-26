@@ -51,7 +51,17 @@ end
 
 zero_key(basis::FrequencyBasis) = zeros(Rational{Int}, length(basis.atoms))
 
-frequency(basis::FrequencyBasis, key::FrequencyKey) = sum(key .* basis.atoms; init=Num(0))
+function frequency(basis::FrequencyBasis, key::FrequencyKey)
+    acc = Num(0)
+    has_term = false
+    for (k, a) in zip(key, basis.atoms)
+        iszero(k) && continue
+        term = isone(k) ? a : (k == -1 ? -a : _number_value(k) * a)
+        acc = has_term ? acc + term : term
+        has_term = true
+    end
+    return acc
+end
 
 "`key` with its canonical sign, and whether it was flipped."
 function canonical(key::FrequencyKey)
@@ -60,6 +70,21 @@ function canonical(key::FrequencyKey)
         return value < 0 ? (-key, true) : (key, false)
     end
     return key, false
+end
+
+"Canonicalize `key` in place and return whether its sign was flipped."
+function _canonicalize!(key::FrequencyKey)::Bool
+    @inbounds for value in key
+        iszero(value) && continue
+        if value < 0
+            for i in eachindex(key)
+                key[i] = -key[i]
+            end
+            return true
+        end
+        return false
+    end
+    return false
 end
 
 """
@@ -312,8 +337,21 @@ Base.copy(p::Polynomial) = typeof(p)(copy(p.terms))
 Base.isempty(p::Polynomial) = isempty(p.terms)
 
 function add_term!(p::Polynomial{C,W}, m::PackedMonomial{W}, c::C) where {C,W}
-    total = get(p.terms, m, zero(C)) + c
-    iszero(total) ? delete!(p.terms, m) : (p.terms[m] = total)
+    iszero(c) && return p
+    d = p.terms
+    index = Base.ht_keyindex2!(d, m)
+    if index > 0
+        @inbounds begin
+            total = d.vals[index] + c
+            if iszero(total)
+                delete!(d, m)
+            else
+                d.vals[index] = total
+            end
+        end
+    else
+        @inbounds Base._setindex!(d, c, m, -index)
+    end
     return p
 end
 
@@ -366,17 +404,33 @@ function times_monomial(
     p::Polynomial{C,W}, factor::PackedMonomial{W}, weight::C
 ) where {C,W}
     result = Polynomial{C,W}()
+    (iszero(weight) || isempty(p.terms)) && return result
+    sizehint!(result.terms, length(p.terms))
     for (m, c) in p.terms
-        add_term!(result, monomial_product(m, factor), weight * c)
+        result.terms[monomial_product(m, factor)] = weight * c
     end
     return result
 end
 
 function derivative(p::Polynomial{C,W}, atom::Int) where {C,W}
+    dp = _derivative_nonempty(p, atom)
+    return dp === nothing ? Polynomial{C,W}() : dp
+end
+
+function _derivative_nonempty(
+    p::Polynomial{C,W}, atom::Int
+)::Union{Nothing,Polynomial{C,W}} where {C,W}
+    isempty(p.terms) && return nothing
+    n_nz = 0
+    for m in keys(p.terms)
+        iszero(exponent(m, atom)) || (n_nz += 1)
+    end
+    n_nz == 0 && return nothing
     result = Polynomial{C,W}()
+    sizehint!(result.terms, n_nz)
     for (m, c) in p.terms
         power = exponent(m, atom)
-        iszero(power) || add_term!(result, lowered(m, atom), c * power)
+        iszero(power) || (result.terms[lowered(m, atom)] = c * power)
     end
     return result
 end
@@ -504,19 +558,55 @@ function _fraction_no_compound(p::Polynomial{C,W}, atoms::AtomTable) where {C,W}
         end
     end
     num_node = if all_plain
-        const_val = zero(C)
-        ac = SymbolicUtils.ACDict{SymReal}()
-        sizehint!(ac, length(p.terms))
-        for (m, c) in p.terms
-            iszero(c) && continue
-            key = _monomial_from_shifts(m, shifts, atoms, true)
-            if key === nothing
-                const_val += c
+        if length(p.terms) == 1
+            m, c = first(p.terms)
+            if iszero(c)
+                unwrap(Num(0))
             else
-                ac[key] = _number_value(c)
+                cv = _number_value(c)
+                n_nz = 0
+                first_i = 0
+                first_e = 0
+                @inbounds for i in 1:natoms
+                    e = exponent(m, i) + shifts[i]
+                    if e > 0
+                        n_nz += 1
+                        if n_nz == 1
+                            first_i = i
+                            first_e = e
+                        end
+                    end
+                end
+                if n_nz == 0
+                    SymbolicUtils.Const{SymReal}(cv)
+                elseif n_nz == 1 && isone(cv)
+                    u = @inbounds atoms.unwrapped[first_i]
+                    first_e == 1 ? u : u^first_e
+                else
+                    powers = SymbolicUtils.ACDict{SymReal}()
+                    sizehint!(powers, n_nz)
+                    @inbounds for i in 1:natoms
+                        e = exponent(m, i) + shifts[i]
+                        e > 0 && (powers[atoms.unwrapped[i]] = e)
+                    end
+                    SymbolicUtils.Mul{SymReal}(cv, powers; type=Real)
+                end
             end
+        else
+            const_val = zero(C)
+            ac = SymbolicUtils.ACDict{SymReal}()
+            sizehint!(ac, length(p.terms))
+            for (m, c) in p.terms
+                iszero(c) && continue
+                key = _monomial_from_shifts(m, shifts, atoms, true)
+                if key === nothing
+                    const_val += c
+                else
+                    ac[key] = _number_value(c)
+                end
+            end
+            SymbolicUtils.Add{SymReal}(_number_value(const_val), ac; type=Real)
         end
-        SymbolicUtils.Add{SymReal}(_number_value(const_val), ac; type=Real)
     else
         terms = BasicSymbolic{SymReal}[]
         sizehint!(terms, length(p.terms))
@@ -705,6 +795,15 @@ Base.isempty(s::Spectrum) = isempty(s.cosines) && isempty(s.sines)
 
 coefficient!(d::Dict{FrequencyKey,P}, key::FrequencyKey) where {P} = get!(P, d, key)
 
+function _coefficient_from_buf!(d::Dict{FrequencyKey,P}, buf::FrequencyKey) where {P}
+    p = get(d, buf, nothing)
+    if p === nothing
+        p = P()
+        d[copy(buf)] = p
+    end
+    return p
+end
+
 "Drop the coefficients that cancelled."
 function prune!(s::Spectrum)
     filter!(p -> !isempty(last(p)), s.cosines)
@@ -712,22 +811,35 @@ function prune!(s::Spectrum)
     return s
 end
 
-"Add `weight * a * b * cos(νt)` for the possibly non-canonical frequency `key`."
-function add_cosine_product!(
-    s::Spectrum{P}, key::FrequencyKey, a::P, b::P, weight::C, probe_mask=nothing
+function _set_sum!(buf::FrequencyKey, α::FrequencyKey, β::FrequencyKey)
+    @inbounds for i in eachindex(buf)
+        buf[i] = α[i] + β[i]
+    end
+    return buf
+end
+
+function _set_diff!(buf::FrequencyKey, α::FrequencyKey, β::FrequencyKey)
+    @inbounds for i in eachindex(buf)
+        buf[i] = α[i] - β[i]
+    end
+    return buf
+end
+
+function _add_cosine_buf!(
+    s::Spectrum{P}, buf::FrequencyKey, a::P, b::P, weight::C, probe_mask
 ) where {C,P<:Polynomial{C}}
-    add_product!(coefficient!(s.cosines, first(canonical(key))), a, b, weight, probe_mask)
+    _canonicalize!(buf)
+    add_product!(_coefficient_from_buf!(s.cosines, buf), a, b, weight, probe_mask)
     return s
 end
 
-"Add `weight * a * b * sin(νt)` for the possibly non-canonical frequency `key`."
-function add_sine_product!(
-    s::Spectrum{P}, key::FrequencyKey, a::P, b::P, weight::C, probe_mask=nothing
+function _add_sine_buf!(
+    s::Spectrum{P}, buf::FrequencyKey, a::P, b::P, weight::C, probe_mask
 ) where {C,P<:Polynomial{C}}
-    canonical_key, flipped = canonical(key)
-    all(iszero, canonical_key) && return s
+    flipped = _canonicalize!(buf)
+    all(iszero, buf) && return s
     add_product!(
-        coefficient!(s.sines, canonical_key), a, b, flipped ? -weight : weight, probe_mask
+        _coefficient_from_buf!(s.sines, buf), a, b, flipped ? -weight : weight, probe_mask
     )
     return s
 end
@@ -740,36 +852,82 @@ Add `weight * a * b` to `s`, with the products of harmonics turned into sums:
 function add_product!(
     s::Spectrum{P}, a::Spectrum{P}, b::Spectrum{P}, weight::C, probe_mask=nothing
 ) where {C,P<:Polynomial{C}}
+    (isempty(a) || isempty(b)) && return s
+    nb = length(isempty(a.cosines) ? first(keys(a.sines)) : first(keys(a.cosines)))
+    buf = FrequencyKey(undef, nb)
     half = weight / 2
     for (α, ca) in a.cosines
         for (β, cb) in b.cosines
-            add_cosine_product!(s, α - β, ca, cb, half, probe_mask)
-            add_cosine_product!(s, α + β, ca, cb, half, probe_mask)
+            _set_diff!(buf, α, β)
+            _add_cosine_buf!(s, buf, ca, cb, half, probe_mask)
+            _set_sum!(buf, α, β)
+            _add_cosine_buf!(s, buf, ca, cb, half, probe_mask)
         end
         for (β, sb) in b.sines
-            add_sine_product!(s, α + β, ca, sb, half, probe_mask)
-            add_sine_product!(s, α - β, ca, sb, -half, probe_mask)
+            _set_sum!(buf, α, β)
+            _add_sine_buf!(s, buf, ca, sb, half, probe_mask)
+            _set_diff!(buf, α, β)
+            _add_sine_buf!(s, buf, ca, sb, -half, probe_mask)
         end
     end
     for (α, sa) in a.sines
         for (β, cb) in b.cosines
-            add_sine_product!(s, α + β, sa, cb, half, probe_mask)
-            add_sine_product!(s, α - β, sa, cb, half, probe_mask)
+            _set_sum!(buf, α, β)
+            _add_sine_buf!(s, buf, sa, cb, half, probe_mask)
+            _set_diff!(buf, α, β)
+            _add_sine_buf!(s, buf, sa, cb, half, probe_mask)
         end
         for (β, sb) in b.sines
-            add_cosine_product!(s, α - β, sa, sb, half, probe_mask)
-            add_cosine_product!(s, α + β, sa, sb, -half, probe_mask)
+            _set_diff!(buf, α, β)
+            _add_cosine_buf!(s, buf, sa, sb, half, probe_mask)
+            _set_sum!(buf, α, β)
+            _add_cosine_buf!(s, buf, sa, sb, -half, probe_mask)
         end
     end
     return s
+end
+
+"Add the zero-frequency (mean) part of `weight * a * b` to `p`."
+function add_product_mean!(
+    p::P, a::Spectrum{P}, b::Spectrum{P}, weight::C, zero::FrequencyKey, probe_mask=nothing
+) where {C,P<:Polynomial{C}}
+    (isempty(a) || isempty(b)) && return p
+    half = weight / 2
+    if length(a.cosines) <= length(b.cosines)
+        for (α, ca) in a.cosines
+            cb = get(b.cosines, α, nothing)
+            cb === nothing && continue
+            add_product!(p, ca, cb, α == zero ? weight : half, probe_mask)
+        end
+    else
+        for (β, cb) in b.cosines
+            ca = get(a.cosines, β, nothing)
+            ca === nothing && continue
+            add_product!(p, ca, cb, β == zero ? weight : half, probe_mask)
+        end
+    end
+    if length(a.sines) <= length(b.sines)
+        for (α, sa) in a.sines
+            sb = get(b.sines, α, nothing)
+            sb === nothing && continue
+            add_product!(p, sa, sb, half, probe_mask)
+        end
+    else
+        for (β, sb) in b.sines
+            sa = get(a.sines, β, nothing)
+            sa === nothing && continue
+            add_product!(p, sa, sb, half, probe_mask)
+        end
+    end
+    return p
 end
 
 function derivative(s::Spectrum{P}, atom::Int) where {P}
     result = Spectrum{P}()
     for (target, source) in ((result.cosines, s.cosines), (result.sines, s.sines))
         for (key, p) in source
-            dp = derivative(p, atom)
-            isempty(dp) || (target[key] = dp)
+            dp = _derivative_nonempty(p, atom)
+            dp === nothing || (target[key] = dp)
         end
     end
     return result
@@ -825,6 +983,26 @@ function add_lie_derivative!(
     for i in eachindex(entry), j in eachindex(Z.components)
         add_product!(entry[i], W.jacobian[i, j], Z.components[j], weight, probe_mask)
         add_product!(entry[i], Z.jacobian[i, j], W.components[j], -weight, probe_mask)
+    end
+    return entry
+end
+
+"Add the zero-frequency (mean) part of `weight * L(W) Z` to `entry`."
+function add_lie_derivative_mean!(
+    entry::Vector{P},
+    weight::C,
+    W::SpectralField{P},
+    Z::SpectralField{P},
+    zero::FrequencyKey,
+    probe_mask=nothing,
+) where {C,P<:Polynomial{C}}
+    for i in eachindex(entry), j in eachindex(Z.components)
+        add_product_mean!(
+            entry[i], W.jacobian[i, j], Z.components[j], weight, zero, probe_mask
+        )
+        add_product_mean!(
+            entry[i], Z.jacobian[i, j], W.components[j], -weight, zero, probe_mask
+        )
     end
     return entry
 end
@@ -937,14 +1115,35 @@ function lie_transform(
     )
 end
 
+"""
+Describes how a field component is formed from pre-computed Fourier series in `raw_series`:
+- `kind == 0`: direct (`raw_series[src1]`)
+- `kind == 1`: `-raw_series[src1] * sin(ωt) / ω`
+- `kind == 2`: `-raw_series[src1] * cos(ωt) / ω`
+- `kind == 3`: `raw_series[src1] * cos(ωt) - raw_series[src2] * sin(ωt)`
+- `kind == 4`: `raw_series[src1] * sin(ωt) + raw_series[src2] * cos(ωt)`
+"""
+struct FieldTransform
+    kind::UInt8
+    src1::Int
+    src2::Int
+    ω::Num
+end
+
 function _prepare_lie_inputs(
     series::Vector{Vector{FourierComponent}},
     variables::Vector{Num},
     order::Int,
     carriers::Vector{FourierComponent},
     ::Type{C},
+    transforms::Vector{FieldTransform}=FieldTransform[],
 ) where {C}
-    basis = FrequencyBasis([series; [carriers]])
+    extra_freqs = FourierComponent[
+        FourierComponent(tr.ω, Num(0), Num(0)) for tr in transforms if tr.kind != 0
+    ]
+    basis = FrequencyBasis(
+        isempty(extra_freqs) ? [series; [carriers]] : [series; [carriers]; [extra_freqs]]
+    )
     atoms = AtomTable(variables)
     # every atom is registered before the exponents are packed
     input = [
@@ -965,12 +1164,54 @@ function _prepare_lie_inputs(
             sparse_terms!(atoms, C, c.sine),
         ) for c in carriers
     ]
-    keys = unique(FrequencyKey[key for components in input for (key, _, _) in components])
-    sparse_inverses = Dict{FrequencyKey,Tuple{C,SparseMonomial}}(
-        key => sparse_inverse!(atoms, C, frequency(basis, key)) for
-        key in reachable_frequencies(keys, order) if !all(iszero, key)
-    )
-    return basis, atoms, input, carrier_input, sparse_inverses
+    tr_data = Tuple{FrequencyKey,Bool,C,SparseMonomial}[]
+    keys = FrequencyKey[]
+    if isempty(transforms)
+        for components in input, (key, _, _) in components
+            push!(keys, first(canonical(key)))
+        end
+    else
+        sizehint!(tr_data, length(transforms))
+        inv_cache = Dict{Num,Tuple{C,SparseMonomial}}()
+        for tr in transforms
+            if tr.kind == 0
+                push!(tr_data, (zero_key(basis), false, one(C), SparseMonomial()))
+                for (key, _, _) in input[tr.src1]
+                    push!(keys, first(canonical(key)))
+                end
+            else
+                ckey, flipped = canonical(frequency_key(basis, tr.ω))
+                c_inv, m_inv = if tr.kind == 1 || tr.kind == 2
+                    get!(inv_cache, tr.ω) do
+                        return sparse_inverse!(atoms, C, tr.ω)
+                    end
+                else
+                    (one(C), SparseMonomial())
+                end
+                push!(tr_data, (ckey, flipped, c_inv, m_inv))
+                for (key, _, _) in input[tr.src1]
+                    push!(keys, first(canonical(key + ckey)))
+                    push!(keys, first(canonical(key - ckey)))
+                end
+                if tr.src2 > 0
+                    for (key, _, _) in input[tr.src2]
+                        push!(keys, first(canonical(key + ckey)))
+                        push!(keys, first(canonical(key - ckey)))
+                    end
+                end
+            end
+        end
+    end
+    unique!(keys)
+    sparse_inverses = if order > 1
+        Dict{FrequencyKey,Tuple{C,SparseMonomial}}(
+            key => sparse_inverse!(atoms, C, frequency(basis, key)) for
+            key in reachable_frequencies(keys, order - 1) if !all(iszero, key)
+        )
+    else
+        Dict{FrequencyKey,Tuple{C,SparseMonomial}}()
+    end
+    return basis, atoms, input, carrier_input, sparse_inverses, tr_data
 end
 
 function lie_transform(
@@ -982,9 +1223,10 @@ function lie_transform(
     natural::Vector{Int},
     sources::Vector{Int},
     ::Type{C},
+    transforms::Vector{FieldTransform}=FieldTransform[],
 ) where {C}
-    basis, atoms, input, carrier_input, sparse_inverses = _prepare_lie_inputs(
-        series, variables, order, carriers, C
+    basis, atoms, input, carrier_input, sparse_inverses, tr_data = _prepare_lie_inputs(
+        series, variables, order, carriers, C, transforms
     )
     W = words_for(atoms)
     return if W == 4
@@ -999,6 +1241,8 @@ function lie_transform(
             carrier_input,
             natural,
             sources,
+            transforms,
+            tr_data,
         )
     else
         average_packed(
@@ -1012,6 +1256,8 @@ function lie_transform(
             carrier_input,
             natural,
             sources,
+            transforms,
+            tr_data,
         )
     end
 end
@@ -1060,9 +1306,10 @@ function lie_transform_probed(
     probe_for_var::Vector{Union{Nothing,Num}},
     all_probes::Vector{Num},
     ::Type{C},
+    transforms::Vector{FieldTransform}=FieldTransform[],
 ) where {C}
-    basis, atoms, input, carrier_input, sparse_inverses = _prepare_lie_inputs(
-        series, variables, order, carriers, C
+    basis, atoms, input, carrier_input, sparse_inverses, tr_data = _prepare_lie_inputs(
+        series, variables, order, carriers, C, transforms
     )
     # Check that no probe enters a compound denominator or negative exponent
     for denom in values(atoms.denominators)
@@ -1073,6 +1320,9 @@ function lie_transform_probed(
     all_probe_atoms = Int[atoms.index[ξ] for ξ in all_probes if haskey(atoms.index, ξ)]
     if !isempty(all_probe_atoms)
         for (_, m) in values(sparse_inverses), (i, _) in m
+            i in all_probe_atoms && return nothing
+        end
+        for (_, _, _, m) in tr_data, (i, _) in m
             i in all_probe_atoms && return nothing
         end
         for components in input, (_, cos_t, sin_t) in components
@@ -1102,6 +1352,8 @@ function lie_transform_probed(
             sources,
             probe_atom_for_var,
             all_probe_atoms,
+            transforms,
+            tr_data,
         )
     else
         average_packed_probed(
@@ -1117,8 +1369,31 @@ function lie_transform_probed(
             sources,
             probe_atom_for_var,
             all_probe_atoms,
+            transforms,
+            tr_data,
         )
     end
+end
+
+function _build_trig_carrier(
+    ::Type{P},
+    key::FrequencyKey,
+    flipped::Bool,
+    weight::C,
+    factor::PackedMonomial{W},
+    is_cos::Bool,
+) where {C,W,P<:Polynomial{C,W}}
+    s = Spectrum{P}()
+    if is_cos
+        p = P()
+        p.terms[factor] = weight
+        s.cosines[key] = p
+    elseif !all(iszero, key)
+        p = P()
+        p.terms[factor] = flipped ? -weight : weight
+        s.sines[key] = p
+    end
+    return s
 end
 
 function _deprit_recursion(
@@ -1142,6 +1417,8 @@ function _deprit_recursion(
     sources::Vector{Int},
     probe_mask::M,
     all_probe_atoms::Vector{Int},
+    transforms::Vector{FieldTransform},
+    tr_data::Vector{Tuple{FrequencyKey,Bool,C,SparseMonomial}},
 ) where {C,W,M<:Union{Nothing,NTuple{W,UInt64}}}
     P = Polynomial{C,W}
     variable_atoms = [variable_index(atoms, j) for j in eachindex(atoms.variables)]
@@ -1159,18 +1436,69 @@ function _deprit_recursion(
         end
         return p
     end
-    components = map(input) do harmonics
+    raw_specs = map(input) do harmonics
         spectrum = Spectrum{P}()
         for (key, cosine, sine) in harmonics
+            ckey, flipped = canonical(key)
             isempty(cosine) ||
-                add!(coefficient!(spectrum.cosines, key), make_poly(cosine), one(C))
-            isempty(sine) ||
-                add!(coefficient!(spectrum.sines, key), make_poly(sine), one(C))
+                add!(coefficient!(spectrum.cosines, ckey), make_poly(cosine), one(C))
+            if !isempty(sine) && !all(iszero, ckey)
+                add!(
+                    coefficient!(spectrum.sines, ckey),
+                    make_poly(sine),
+                    flipped ? -one(C) : one(C),
+                )
+            end
         end
         return spectrum
     end
+    components = if isempty(transforms)
+        raw_specs
+    else
+        id_mon = ntuple(_ -> BIAS_WORD, Val(W))
+        out = Vector{Spectrum{P}}(undef, length(transforms))
+        for (i, tr) in enumerate(transforms)
+            if tr.kind == 0
+                out[i] = raw_specs[tr.src1]
+            elseif tr.kind == 1
+                ckey, flipped, c_inv, m_inv = tr_data[i]
+                car = _build_trig_carrier(
+                    P, ckey, flipped, -c_inv, pack(Val(W), m_inv), false
+                )
+                out[i] = add_product!(
+                    Spectrum{P}(), raw_specs[tr.src1], car, one(C), probe_mask
+                )
+            elseif tr.kind == 2
+                ckey, flipped, c_inv, m_inv = tr_data[i]
+                car = _build_trig_carrier(
+                    P, ckey, flipped, -c_inv, pack(Val(W), m_inv), true
+                )
+                out[i] = add_product!(
+                    Spectrum{P}(), raw_specs[tr.src1], car, one(C), probe_mask
+                )
+            elseif tr.kind == 3
+                ckey, flipped, _, _ = tr_data[i]
+                c_car = _build_trig_carrier(P, ckey, flipped, one(C), id_mon, true)
+                s_car = _build_trig_carrier(P, ckey, flipped, -one(C), id_mon, false)
+                s = Spectrum{P}()
+                add_product!(s, raw_specs[tr.src1], c_car, one(C), probe_mask)
+                add_product!(s, raw_specs[tr.src2], s_car, one(C), probe_mask)
+                out[i] = s
+            else
+                ckey, flipped, _, _ = tr_data[i]
+                s_car = _build_trig_carrier(P, ckey, flipped, one(C), id_mon, false)
+                c_car = _build_trig_carrier(P, ckey, flipped, one(C), id_mon, true)
+                s = Spectrum{P}()
+                add_product!(s, raw_specs[tr.src1], s_car, one(C), probe_mask)
+                add_product!(s, raw_specs[tr.src2], c_car, one(C), probe_mask)
+                out[i] = s
+            end
+        end
+        out
+    end
+    ncomp = length(components)
     first_order = SpectralField(components, variable_atoms, order > 1)
-    empty_field = SpectralField([Spectrum{P}() for _ in input], variable_atoms, false)
+    empty_field = SpectralField([Spectrum{P}() for _ in 1:ncomp], variable_atoms, false)
 
     triangle = Dict{Tuple{Int,Int},SpectralField{P}}()
     for j in 1:order
@@ -1180,6 +1508,32 @@ function _deprit_recursion(
     averages = Vector{P}[]
     zero = zero_key(basis)
     for n in 1:order
+        if n == order
+            if order == 1
+                avg_n = P[
+                    mean_value(component, basis) for component in first_order.components
+                ]
+            else
+                avg_n = P[P() for _ in 1:ncomp]
+                for k in 1:order
+                    j = order - k
+                    for m in 0:(j - (k == 1))
+                        lower = triangle[(k - 1, j - m)]
+                        is_zero(lower) && continue
+                        add_lie_derivative_mean!(
+                            avg_n,
+                            C(binomial(j, m)),
+                            generators[m + 1],
+                            lower,
+                            zero,
+                            probe_mask,
+                        )
+                    end
+                end
+            end
+            push!(averages, avg_n)
+            break
+        end
         for k in 1:n
             j = n - k
             entry = map(copy, triangle[(k - 1, j + 1)].components)
@@ -1195,7 +1549,6 @@ function _deprit_recursion(
         known = triangle[(n, 0)]
         avg_n = P[mean_value(component, basis) for component in known.components]
         push!(averages, avg_n)
-        n == order && break
         push!(generators, homological_generator(known, inverses, variable_atoms))
         for k in 1:(n - 1)
             entry = triangle[(k, n - k)].components
@@ -1221,13 +1574,13 @@ function _deprit_recursion(
         return spectrum
     end
     functions = Dict{Tuple{Int,Int},SpectralField{P}}(
-        (0, 0) => SpectralField(identity, variable_atoms, true)
+        (0, 0) => SpectralField(identity, variable_atoms, order > 1)
     )
-    empty_function = SpectralField([Spectrum{P}() for _ in input], variable_atoms, true)
+    empty_function = SpectralField([Spectrum{P}() for _ in 1:ncomp], variable_atoms, true)
     for j in 1:(order - 1)
         functions[(0, j)] = empty_function
     end
-    for n in 1:(order - 1), k in 1:n
+    for n in 1:(order - 2), k in 1:n
         j = n - k
         entry = map(copy, functions[(k - 1, j + 1)].components)
         for m in 0:j
@@ -1245,15 +1598,47 @@ function _deprit_recursion(
         end
         functions[(k, j)] = SpectralField(entry, variable_atoms, true)
     end
-    original = map(eachindex(input)) do i
+    last_func = if order >= 2
+        entry = [Spectrum{P}() for _ in 1:ncomp]
+        for k in 1:(order - 1)
+            j = (order - 1) - k
+            for m in 0:j
+                lower = functions[(k - 1, j - m)]
+                is_zero(lower) && continue
+                w = -C(binomial(j, m))
+                for i in eachindex(entry), l in eachindex(lower.components)
+                    add_product!(
+                        entry[i],
+                        lower.jacobian[i, l],
+                        generators[m + 1].components[l],
+                        w,
+                        probe_mask,
+                    )
+                end
+            end
+        end
+        foreach(prune!, entry)
+        entry
+    else
+        Spectrum{P}[]
+    end
+    original = map(1:ncomp) do i
         spectrum = Spectrum{P}()
         for n in 0:(order - 1)
-            add_oscillations!(
-                spectrum, functions[(n, 0)].components[i], inv(C(factorial(n)))
-            )
-            constant = mean_value(functions[(n, 0)].components[i], basis)
-            add!(coefficient!(spectrum.cosines, zero), constant, inv(C(factorial(n))))
+            comp = if n == order - 1 && order >= 2
+                last_func[i]
+            else
+                functions[(n, 0)].components[i]
+            end
+            w = inv(C(factorial(n)))
+            for (key, p) in comp.cosines
+                add!(coefficient!(spectrum.cosines, key), p, w)
+            end
+            for (key, p) in comp.sines
+                add!(coefficient!(spectrum.sines, key), p, w)
+            end
         end
+        prune!(spectrum)
         foreach(p -> reflect!(p, reflected_atoms), values(spectrum.cosines))
         foreach(p -> reflect!(p, reflected_atoms), values(spectrum.sines))
         return spectrum
@@ -1290,6 +1675,10 @@ function average_packed(
     },
     natural::Vector{Int},
     sources::Vector{Int},
+    transforms::Vector{FieldTransform}=FieldTransform[],
+    tr_data::Vector{Tuple{FrequencyKey,Bool,C,SparseMonomial}}=Tuple{
+        FrequencyKey,Bool,C,SparseMonomial
+    }[],
 )::Tuple{Vector{Num},Vector{Vector{FourierComponent}},Vector{Num}} where {C,W}
     P = Polynomial{C,W}
     averages, reflected_atoms, naturals = _deprit_recursion(
@@ -1305,14 +1694,17 @@ function average_packed(
         sources,
         nothing,
         Int[],
+        transforms,
+        tr_data,
     )
+    nrows = isempty(transforms) ? length(input) : length(transforms)
     averaged = Num[
         let acc = P()
             for n in 1:order
                 add!(acc, averages[n][i], inv(C(factorial(n))) * (reflected[i] ? -1 : 1))
             end
             fraction(reflect!(acc, reflected_atoms), atoms)
-        end for i in eachindex(input)
+        end for i in 1:nrows
     ]
     last_order = if order >= 2
         Num[
@@ -1323,7 +1715,7 @@ function average_packed(
                     inv(C(factorial(order))) * (reflected[i] ? -1 : 1),
                 )
                 fraction(reflect!(term, reflected_atoms), atoms)
-            end for i in eachindex(input)
+            end for i in 1:nrows
         ]
     else
         Num[]
@@ -1360,6 +1752,7 @@ function _split_polynomial_probes(
 ) where {C,W}
     P = Polynomial{C,W}
     p0 = P()
+    sizehint!(p0.terms, length(p.terms))
     cols = Vector{Union{Nothing,P}}(nothing, ncols)
     for (m, c) in p.terms
         if !has_probe(m, probe_mask)
@@ -1405,6 +1798,10 @@ function average_packed_probed(
     sources::Vector{Int},
     probe_atom_for_var::Vector{Int},
     all_probe_atoms::Vector{Int},
+    transforms::Vector{FieldTransform}=FieldTransform[],
+    tr_data::Vector{Tuple{FrequencyKey,Bool,C,SparseMonomial}}=Tuple{
+        FrequencyKey,Bool,C,SparseMonomial
+    }[],
 )::Tuple{
     Vector{Num},
     Vector{Vector{FourierComponent}},
@@ -1427,6 +1824,8 @@ function average_packed_probed(
         sources,
         probe_mask,
         all_probe_atoms,
+        transforms,
+        tr_data,
     )
     ncols = length(probe_atom_for_var)
     atom_to_col = zeros(Int, length(atoms.expressions))
@@ -1434,7 +1833,7 @@ function average_packed_probed(
         atom > 0 && (atom_to_col[atom] = col)
     end
 
-    nrows = length(input)
+    nrows = isempty(transforms) ? length(input) : length(transforms)
     averaged = Vector{Num}(undef, nrows)
     probe_matrix = fill(Num(0), nrows, ncols)
     for i in 1:nrows
@@ -1532,11 +1931,17 @@ end
 The type of the polynomial coefficients: exact rationals, unless `series` carries a
 floating-point constant.
 """
-function coefficient_type(series::Vector{Vector{FourierComponent}})
+function coefficient_type(
+    series::Vector{Vector{FourierComponent}},
+    transforms::Vector{FieldTransform}=FieldTransform[],
+)
     exact = all(series) do components
         all(components) do c
             return constants_are_rational(c.cosine) && constants_are_rational(c.sine)
         end
+    end
+    if exact && !isempty(transforms)
+        exact = all(tr -> tr.kind == 0 || constants_are_rational(tr.ω), transforms)
     end
     return exact ? Rational{Int} : Float64
 end
