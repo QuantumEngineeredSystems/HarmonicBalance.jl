@@ -32,7 +32,10 @@ end
 function my_get_single_solution(res; index, branch)
     sol = get_single_solution(res; index=index, branch=branch)
     return merge(
-        sol, Dict(ua => A[CartesianIndex(index)][1], va => A[CartesianIndex(index)][2])
+        sol,
+        HSS.OrderedDict(
+            ua => A[CartesianIndex(index)][1], va => A[CartesianIndex(index)][2]
+        ),
     )
 end
 
@@ -217,7 +220,7 @@ permutation = first.(
 param_ranges = collect(values(varied))
 input_array = collect(Iterators.product(param_ranges..., values(fixed)...))
 input_array = getindex.(input_array, [permutation])
-input_array = HSS.tuple_to_vector.(input_array)
+input_array = map(t -> Float64[t...], input_array)
 input_array = map(idx -> push!(input_array[idx], A[idx]...), CartesianIndices(input_array));
 
 # Solving for the steady states of the dressed symmetric mode:
@@ -225,9 +228,8 @@ input_array = map(idx -> push!(input_array[idx], A[idx]...), CartesianIndices(in
 function solve_perturbed_system(prob, input)
     result_full = HSS.ProgressMeter.@showprogress map(input_array) do input
         HSS.HomotopyContinuation.solve(
-            prob.system,
+            HSS.HomotopyContinuation.fix_parameters(prob.system, input),
             TotalDegree();
-            target_parameters=input,
             executor=HSS.HomotopyContinuation.SerialExecutor(),
             show_progress=false,
         )
@@ -237,18 +239,24 @@ function solve_perturbed_system(prob, input)
     solutions = HSS.pad_solutions(rounded_solutions)
 
     jacobian = HarmonicBalance.get_Jacobian(harmonic_tmp)
-    J_variables = cat(prob.variables, collect(keys(varied)), [ua, va]; dims=1)
-    compiled_J = HSS.compile_matrix(jacobian, J_variables; rules=fixed)
+    J_variables = cat(
+        prob.variables, collect(keys(varied)), collect(keys(fixed)), [ua, va]; dims=1
+    )
+    compiled_J = HSS.compile_matrix(jacobian, J_variables)
     compiled_J = HSS.JacobianFunction(HSS.solution_type(solutions))(compiled_J)
     result = HSS.Result(
         solutions,
-        varied,
+        HSS.OrderedDict{HSS.Num,Vector{Float64}}(
+            k => collect(Float64, v) for (k, v) in varied
+        ),
         fixed,
         prob,
-        Dict(),
+        Dict{String,Array{BitVector,ndims(solutions)}}(),
         zeros(Int64, size(solutions)...),
         compiled_J,
+        HSS.FirstOrderSpectrum(compiled_J),
         HSS.DEFAULT_SEED,
+        HSS.DEFAULT_IM_TOL,
     )
 
     my_classify_default!(result)
