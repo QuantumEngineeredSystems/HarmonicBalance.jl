@@ -1,6 +1,7 @@
 using HarmonicBalance, HarmonicSteadyState
 using HarmonicSteadyState: HomotopyContinuationProblem, OrderedDict
-using HarmonicSteadyState: sort_solutions, _classify_default!
+using HarmonicSteadyState: sort_solutions
+using HarmonicSteadyState.HomotopyContinuation: SerialExecutor
 
 function benchmark_kpo!(SUITE)
     @variables ω₀ γ λ F η α ω t x(t)
@@ -42,67 +43,67 @@ function benchmark_kpo!(SUITE)
         HomotopyContinuationProblem($harmonic_eq, $varied, $fixed)
     end seconds = 10
 
-    show_progress = false
-    sorting = :none
-    classify_default = false
+    executor = SerialExecutor()
+    sorting = NoSorting()
+    classification = NoClassification()
 
-    method = WarmUp(; thread=false)
-    result = get_steady_states(problem, method; show_progress, sorting, classify_default)
+    method = WarmUp(; executor, show_progress=false)
+    result = get_steady_states(problem, method; sorting, classification)
 
     SUITE["Steady states"]["Homotopy Problem"]["Warm up method"] = @benchmarkable begin
         get_steady_states(
-            $problem, $method; show_progress=false, sorting=:none, classify_default=false
+            $problem, $method; sorting=NoSorting(), classification=NoClassification()
         )
     end seconds = 10
 
-    method = TotalDegree(; thread=false)
-    result = get_steady_states(problem, method; show_progress, sorting, classify_default)
+    method = Pointwise(TotalDegree(); executor, show_progress=false)
+    result = get_steady_states(problem, method; sorting, classification)
 
     SUITE["Steady states"]["Homotopy Problem"]["Total degree homotopy"] = @benchmarkable begin
         get_steady_states(
-            $problem, $method; show_progress=false, sorting=:none, classify_default=false
+            $problem, $method; sorting=NoSorting(), classification=NoClassification()
         )
     end seconds = 10
 
-    method = Polyhedral(; thread=false)
-    result = get_steady_states(problem, method; show_progress, sorting, classify_default)
+    method = Pointwise(Polyhedral(); executor, show_progress=false)
+    result = get_steady_states(problem, method; sorting, classification)
 
     SUITE["Steady states"]["Homotopy Problem"]["Polyhedral homotopy"] = @benchmarkable begin
         get_steady_states(
-            $problem, $method; show_progress=false, sorting=:none, classify_default=false
+            $problem, $method; sorting=NoSorting(), classification=NoClassification()
         )
     end seconds = 10
 
     solutions_not_sorted = result.solutions
-    sort_solutions(solutions_not_sorted; sorting=:nearest, show_progress=false)
-    sort_solutions(solutions_not_sorted; sorting=:hilbert, show_progress=false)
+    sort_solutions(solutions_not_sorted, NearestSorting(); show_progress=false)
+    sort_solutions(solutions_not_sorted, HilbertSorting(); show_progress=false)
 
     SUITE["Sorting"]["One dimensional"]["Nearest-neighbor sorting"] = @benchmarkable begin
-        sort_solutions($solutions_not_sorted; show_progress=false, sorting=:nearest)
+        sort_solutions($solutions_not_sorted, NearestSorting(); show_progress=false)
     end seconds = 10
 
     SUITE["Sorting"]["One dimensional"]["Hilbert sorting"] = @benchmarkable begin
-        sort_solutions($solutions_not_sorted; show_progress=false, sorting=:hilbert)
+        sort_solutions($solutions_not_sorted, HilbertSorting(); show_progress=false)
     end seconds = 10
 
-    _classify_default!(deepcopy(result))
+    classify_solutions!(deepcopy(result), DefaultClassification())
     SUITE["Classification"]["One Dimensional"]["Default classifications"] = @benchmarkable begin
-        _classify_default!(x)
+        classify_solutions!(x, DefaultClassification())
     end setup = (x = deepcopy($result)) evals = 1 seconds = 10
 
-    method = WarmUp(; thread=false)
-    result = get_steady_states(problem, method; show_progress)
+    method = WarmUp(; executor, show_progress=false)
+    result = get_steady_states(problem, method)
 
     Ω_range = range(0.95, 1.05, 100)
     get_noise_spectrum(result, x, 3, LabFrame(); Ω_range)
     get_noise_spectrum(result, x, 3, HarmonicFrame(); Ω_range)
 
     SUITE["Linear response"]["Lab frame"]["Noise spectrum"] = @benchmarkable begin
-        get_noise_spectrum($result, $x, 3, LabFrame(); Ω_range=$(Ω_range))
+        get_noise_spectrum($result, $x, 3, LabFrame(); Ω_range=($(Ω_range)))
     end seconds = 10
 
     SUITE["Linear response"]["Harmonic frame"]["Noise spectrum"] = @benchmarkable begin
-        get_noise_spectrum($result, $x, 3, HarmonicFrame(); Ω_range=$(Ω_range))
+        get_noise_spectrum($result, $x, 3, HarmonicFrame(); Ω_range=($(Ω_range)))
     end seconds = 10
 
     return nothing
