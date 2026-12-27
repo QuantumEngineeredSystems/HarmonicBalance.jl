@@ -28,6 +28,23 @@ using Test
     @test_throws UndefRefError prob.jacobian
     @test isnothing(HarmonicSteadyState.source(prob))
     @test HarmonicSteadyState.source_type(prob) == Nothing
+
+    custom_J = HarmonicSteadyState.JacobianFunction(ComplexF64)(
+        v -> ComplexF64[-1.0 0.0; 0.0 -1.0]
+    )
+    res_undef_prob = HarmonicSteadyState.Result(
+        [Vector{ComplexF64}[[0.0, 0.0]]],
+        OrderedDict{Num,Vector{Float64}}(),
+        OrderedDict{Num,Float64}(),
+        prob,
+        Dict{String,Vector{BitVector}}(),
+        zeros(Int64, 1),
+        custom_J,
+        HarmonicSteadyState.DEFAULT_SEED,
+    )
+    @test HarmonicSteadyState.stability_spectrum(res_undef_prob) isa
+        HarmonicSteadyState.FirstOrderSpectrum
+    @test HarmonicSteadyState.stability_spectrum(res_undef_prob).jacobian === custom_J
 end
 
 @testset "dictionary parameter inputs" begin

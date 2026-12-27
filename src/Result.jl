@@ -56,8 +56,11 @@ function Result(
     seed::UInt32,
     im_tol::Float64=DEFAULT_IM_TOL,
 ) where {D,SolType<:Number,ParType<:Number,F,Prob<:HomotopyContinuationProblem}
-    spectrum =
-        jacobian === problem.jacobian ? problem.spectrum : FirstOrderSpectrum(jacobian)
+    spectrum = if (isdefined(problem, :jacobian) && jacobian === problem.jacobian)
+        problem.spectrum
+    else
+        FirstOrderSpectrum(jacobian)
+    end
 
     return Result{D,SolType,ParType,F,typeof(spectrum),Prob}(
         solutions,
@@ -87,8 +90,11 @@ function Result(
     soltype = solution_type(solutions)
     partype = parameter_type(swept_parameters, fixed_parameters)
     dim = ndims(solutions)
-    spectrum =
-        jacobian === problem.jacobian ? problem.spectrum : FirstOrderSpectrum(jacobian)
+    spectrum = if (isdefined(problem, :jacobian) && jacobian === problem.jacobian)
+        problem.spectrum
+    else
+        FirstOrderSpectrum(jacobian)
+    end
 
     return Result{dim,soltype,partype,typeof(jacobian),typeof(spectrum),typeof(problem)}(
         solutions,

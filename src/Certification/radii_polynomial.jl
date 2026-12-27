@@ -413,6 +413,14 @@ function _tail_inverse_bound_and_cache!(
     return max(bound, asym)
 end
 
+@inline function _pow_int(x::Float64, e::Int)
+    e == 0 && return 1.0
+    e == 1 && return x
+    e == 2 && return x * x
+    e == 3 && return x * x * x
+    return x^e
+end
+
 function _solve_radii_polynomial(
     Y0::Float64,
     Z1::Float64,
@@ -424,35 +432,107 @@ function _solve_radii_polynomial(
     if isempty(deg_coeffs)
         return (true, Y0 / (1.0 - Z1))
     end
+    one_m_Z1 = 1.0 - Z1
+    # Fast exact path when all nonlinear monomials have degree <= 3 (the common cubic/quadratic case):
+    # p(r) = Y0 - (1 - Z1) r + c2 r^2 + c3 r^3, strictly convex on r >= 0.
+    max_p = deg_coeffs[end].first
+    if max_p <= 3
+        c2 = 0.0
+        c3 = 0.0
+        @inbounds for (p, Cp) in deg_coeffs
+            if p == 2
+                c2 += 2.0 * Cp
+            elseif p == 3
+                # 3 * Cp * ((a + r)^2 - a^2) = 6 * Cp * a * r + 3 * Cp * r^2
+                c2 += 6.0 * Cp * a_norm
+                c3 += 3.0 * Cp
+            end
+        end
+        c2 *= A_norm
+        c3 *= A_norm
+        if c3 == 0.0
+            c2 == 0.0 && return (true, Y0 / one_m_Z1)
+            disc = one_m_Z1 * one_m_Z1 - 4.0 * c2 * Y0
+            disc > 0.0 || return (false, Inf)
+            r = (one_m_Z1 - sqrt(disc)) / (2.0 * c2)
+            r_star = one_m_Z1 / (2.0 * c2)
+            # Nudge slightly inside (r, r_star) so p(r_cert) < 0 strictly
+            r_cert = min(r_star, r * (1.0 + 1e-12) + 1e-15)
+            return if muladd(muladd(c2, r_cert, -one_m_Z1), r_cert, Y0) < 0.0
+                (true, r_cert)
+            else
+                (false, Inf)
+            end
+        end
+        # p'(r) = 3 c3 r^2 + 2 c2 r - (1 - Z1) = 0 -> unique positive root r_star
+        r_star = (-c2 + sqrt(muladd(c2, c2, 3.0 * c3 * one_m_Z1))) / (3.0 * c3)
+        p_star = muladd(muladd(muladd(c3, r_star, c2), r_star, -one_m_Z1), r_star, Y0)
+        p_star < 0.0 || return (false, Inf)
+        # Convex Newton from r = Y0 / (1 - Z1) converges monotonically from below to the smaller root
+        r = min(r_star, Y0 / one_m_Z1)
+        for _ in 1:12
+            pr = muladd(muladd(muladd(c3, r, c2), r, -one_m_Z1), r, Y0)
+            pr < 0.0 && return (true, r)
+            dpr = muladd(muladd(3.0 * c3, r, 2.0 * c2), r, -one_m_Z1)
+            dpr >= 0.0 && break
+            step = -pr / dpr
+            r_next = r + step
+            if !(r_next < r_star)
+                r = 0.5 * (r + r_star)
+                break
+            end
+            r = r_next
+            step <= 1e-13 * max(r, 1e-15) && break
+        end
+        # Ensure strict p(r) < 0 (nudge slightly past root toward r_star)
+        r_try = min(r_star, r * (1.0 + 1e-11) + 1e-15)
+        if muladd(muladd(muladd(c3, r_try, c2), r_try, -one_m_Z1), r_try, Y0) < 0.0
+            return (true, r_try)
+        end
+        # Fallback bisection on [r, r_star] (only if near-tangent)
+        lo, hi = r, r_star
+        for _ in 1:40
+            mid = 0.5 * (lo + hi)
+            if muladd(muladd(muladd(c3, mid, c2), mid, -one_m_Z1), mid, Y0) < 0.0
+                hi = mid
+            else
+                lo = mid
+            end
+        end
+        return (true, hi)
+    end
+
     function eval_p(r::Float64)
         Δ = 0.0
+        ar = a_norm + r
         @inbounds for (p, Cp) in deg_coeffs
-            Δ += p * Cp * ((a_norm + r)^(p - 1) - a_norm^(p - 1))
+            Δ += p * Cp * (_pow_int(ar, p - 1) - _pow_int(a_norm, p - 1))
         end
-        return A_norm * r * Δ + (Z1 - 1.0) * r + Y0
+        return A_norm * r * Δ - one_m_Z1 * r + Y0
     end
     function eval_dp(r::Float64)
         dΔ = 0.0
+        ar = a_norm + r
         @inbounds for (p, Cp) in deg_coeffs
             dΔ +=
                 p *
                 Cp *
                 (
-                    ((a_norm + r)^(p - 1) - a_norm^(p - 1)) +
-                    r * (p - 1) * (a_norm + r)^(p - 2)
+                    (_pow_int(ar, p - 1) - _pow_int(a_norm, p - 1)) +
+                    r * (p - 1) * _pow_int(ar, p - 2)
                 )
         end
-        return A_norm * dΔ + (Z1 - 1.0)
+        return A_norm * dΔ - one_m_Z1
     end
 
-    r_hi = max(1e-6, 2.0 * Y0 / (1.0 - Z1))
+    r_hi = max(1e-6, 2.0 * Y0 / one_m_Z1)
     for _ in 1:60
         eval_dp(r_hi) > 0.0 && break
         r_hi *= 2.0
     end
     eval_dp(r_hi) <= 0.0 && return (false, Inf)
     r_lo = 0.0
-    for _ in 1:60
+    for _ in 1:52
         r_mid = 0.5 * (r_lo + r_hi)
         if eval_dp(r_mid) < 0.0
             r_lo = r_mid
@@ -464,7 +544,7 @@ function _solve_radii_polynomial(
     eval_p(r_star) < 0.0 || return (false, Inf)
 
     a_lo, a_hi = 0.0, r_star
-    for _ in 1:60
+    for _ in 1:52
         mid = 0.5 * (a_lo + a_hi)
         if eval_p(mid) < 0.0
             a_hi = mid
@@ -524,7 +604,7 @@ function _prepare_point_context(
     end
     M_active = refine ? M_cert : M0
     Kmax = max(v.max_degree * M_active + 4, M_cert + 4)
-    N_fft = max(64, 2 * Kmax + 2)
+    N_fft = max(16, 2 * Kmax + 2)
     T = 2π / ω
 
     dft_key = (Kmax, N_fft)
@@ -639,5 +719,59 @@ function _prepare_point_context(
 
     return _CertPointContext(
         ω, M_cert, Kmax, N_fft, E_dft_re, E_dft_im, tail_L_inv, deg_coeffs, harm_ks
+    )
+end
+
+function _upgrade_point_context(
+    v::_ODEVerifier,
+    ws::_CertWorkspace,
+    src_ws::_CertWorkspace,
+    base::_CertPointContext,
+    swept_vals::Vector{Float64},
+    M_cert::Int,
+    refine::Bool,
+)
+    if !v.monomial_is_const && any(v.monomial_time_dep)
+        return _prepare_point_context(v, ws, swept_vals, M_cert, refine)
+    end
+    n = v.n
+    ω = base.ω
+    M0 = 0
+    @inbounds for k in base.harm_ks
+        ak = abs(k)
+        ak > M0 && (M0 = ak)
+    end
+    M_use = max(M_cert, M0)
+    M_active = refine ? M_use : M0
+    Kmax = max(v.max_degree * M_active + 4, M_use + 4)
+    N_fft = max(16, 2 * Kmax + 2)
+
+    E_dft_re, E_dft_im = get!(ws.dft_cache, (Kmax, N_fft)) do
+        return _dft_matrices(Kmax, N_fft)
+    end
+    _ensure_cert_buffers!(ws, n, M_use, Kmax, N_fft)
+    copyto!(ws.M_mat, src_ws.M_mat)
+    copyto!(ws.C_avg, src_ws.C_avg)
+    copyto!(ws.K_avg, src_ws.K_avg)
+
+    @inbounds for k in 1:M_use
+        kw = k * ω
+        ws.kw_buf[k] = kw
+        ws.kw2_buf[k] = -(kw * kw)
+    end
+
+    tail_L_inv = _tail_inverse_bound_and_cache!(
+        ws,
+        ws.M_mat,
+        ws.C_avg,
+        ws.K_avg,
+        ω,
+        M_use,
+        Kmax;
+        weight_vel=v.has_velocity_nonlinearity,
+    )
+
+    return _CertPointContext(
+        ω, M_use, Kmax, N_fft, E_dft_re, E_dft_im, tail_L_inv, base.deg_coeffs, base.harm_ks
     )
 end

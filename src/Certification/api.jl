@@ -6,6 +6,7 @@ function _certify_branch!(
     swept_vals::Vector{Float64};
     refine::Bool=true,
     max_shift::Float64=0.5,
+    newton_tol::Float64=1e-10,
 )
     n = v.n
     ω = ctx.ω
@@ -47,7 +48,7 @@ function _certify_branch!(
 
     # 2. Assemble (and optionally refine via algebraic Fourier-Newton)
     if refine
-        conv = _fourier_newton_refine!(v, ws, ctx, swept_vals)
+        conv = _fourier_newton_refine!(v, ws, ctx, swept_vals; tol=newton_tol)
         conv || return (false, Inf, Inf)
         kept_diff_sq = 0.0
         kept_base_sq = 0.0
@@ -490,7 +491,7 @@ function _try_build_ode_verifier(res::Result)
 end
 
 function _record_certified_orbit!(
-    certified_orbits::Vector{Tuple{Int,Matrix{ComplexF64},Float64}},
+    certified_orbits::Vector{Tuple{Int,Matrix{ComplexF64},Float64,Float64}},
     ver_idx::BitVector,
     rad_idx::Union{Nothing,Vector{Float64}},
     b::Int,
@@ -498,22 +499,24 @@ function _record_certified_orbit!(
     r::Float64,
     ref_dist::Float64,
 )
+    ball_r = max(0.0, r - ref_dist)
     dup = 0
     for ci in eachindex(certified_orbits)
-        if _orbit_distance(certified_orbits[ci][2], a_cur) < 1e-4
+        tol = max(1e-4, ball_r + certified_orbits[ci][4])
+        if _orbit_distance(certified_orbits[ci][2], a_cur) < tol
             dup = ci
             break
         end
     end
     if dup == 0
-        push!(certified_orbits, (b, copy(a_cur), ref_dist))
+        push!(certified_orbits, (b, copy(a_cur), ref_dist, ball_r))
         ver_idx[b] = true
         rad_idx === nothing || (rad_idx[b] = r)
-    elseif ref_dist < certified_orbits[dup][3]
+    elseif ref_dist + ball_r < certified_orbits[dup][3] + certified_orbits[dup][4]
         old_b = certified_orbits[dup][1]
         ver_idx[old_b] = false
         rad_idx === nothing || (rad_idx[old_b] = Inf)
-        certified_orbits[dup] = (b, copy(a_cur), ref_dist)
+        certified_orbits[dup] = (b, copy(a_cur), ref_dist, ball_r)
         ver_idx[b] = true
         rad_idx === nothing || (rad_idx[b] = r)
     else
@@ -521,6 +524,18 @@ function _record_certified_orbit!(
         rad_idx === nothing || (rad_idx[b] = Inf)
     end
     return nothing
+end
+
+@inline function _orbit_l1_norm(a::Matrix{ComplexF64})
+    nr, nc = size(a)
+    s = 0.0
+    @inbounds for j in 1:nc
+        s += _fast_abs(a[1, j])
+        for k in 2:nr
+            s += 2.0 * _fast_abs(a[k, j])
+        end
+    end
+    return s
 end
 
 function _filter_hb_physical_chunk!(
@@ -531,17 +546,21 @@ function _filter_hb_physical_chunk!(
     n_vars::Int,
     n_pars::Int,
     n_branches::Int,
-    lo::Int,
-    hi::Int,
+    start_idx::Int,
+    stride::Int,
+    n_pts::Int,
 ) where {D,S,P}
     cart = CartesianIndices(solutions)
-    ws = _CertWorkspace(verifier)
+    ws_fast = _CertWorkspace(verifier)
+    ws_ref = nothing
     swept_vals = Vector{Float64}(undef, n_pars)
     free_vals = Vector{Float64}(undef, n_vars + n_pars)
     point_verified = BitVector(undef, n_branches)
-    certified_orbits = Tuple{Int,Matrix{ComplexF64},Float64}[]
+    certified_orbits = Tuple{Int,Matrix{ComplexF64},Float64,Float64}[]
+    pending = Int[]
+    pending_full = Int[]
 
-    for lin in lo:hi
+    for lin in start_idx:stride:n_pts
         idx = cart[lin]
         phys_idx = phys_class[lin]
         any(phys_idx) || continue
@@ -550,16 +569,29 @@ function _filter_hb_physical_chunk!(
             free_vals[n_vars + i] = swept_vals[i]
         end
 
-        ctx = try
-            _prepare_point_context(verifier, ws, swept_vals, nothing, true)
+        # Tier 0: fast unrefined certification at low truncation order M_fast.
+        # Avoids Newton iterations and large DFT grids for well-resolved branches.
+        ctx_fast = try
+            _prepare_point_context(verifier, ws_fast, swept_vals, 3, false)
         catch e
             e isa ArgumentError && continue
             rethrow()
         end
 
+        M0 = 0
+        @inbounds for k in ctx_fast.harm_ks
+            ak = abs(k)
+            ak > M0 && (M0 = ak)
+        end
+        M_full = min(25, max(3 * M0, ceil(Int, 8.0 / ctx_fast.ω), 11))
+        M_t1 = min(M_full, max(3 * M0, 3))
+        M_t2 = min(M_full, max(5 * M0, 5))
+
         empty!(certified_orbits)
+        empty!(pending)
         fill!(point_verified, false)
         sols_idx = solutions[lin]
+
         for b in 1:n_branches
             phys_idx[b] || continue
             sol_b = sols_idx[b]
@@ -567,14 +599,61 @@ function _filter_hb_physical_chunk!(
                 free_vals[j] = Float64(real(sol_b[j]))
             end
             ok, r, ref_dist = _certify_branch!(
-                verifier, ws, ctx, free_vals, swept_vals; refine=true
+                verifier, ws_fast, ctx_fast, free_vals, swept_vals; refine=false
             )
-            if ok
+            if ok && r < 0.25 * max(_orbit_l1_norm(ws_fast.a_bar), 1e-6)
                 _record_certified_orbit!(
-                    certified_orbits, point_verified, nothing, b, ws.a_cur, r, ref_dist
+                    certified_orbits, point_verified, nothing, b, ws_fast.a_cur, r, ref_dist
                 )
+            else
+                push!(pending, b)
             end
         end
+
+        # Progressive Fourier-Newton refinement tiers: only escalate branches that fail lower M.
+        if !isempty(pending)
+            ws_r = isnothing(ws_ref) ? (ws_ref = _CertWorkspace(verifier)) : ws_ref
+            prev_M = 0
+            for (tier_M, newton_tol) in ((M_t1, 1e-5), (M_t2, 1e-6), (M_full, 1e-10))
+                isempty(pending) && break
+                tier_M == prev_M && continue
+                prev_M = tier_M
+                ctx_tier = _upgrade_point_context(
+                    verifier, ws_r, ws_fast, ctx_fast, swept_vals, tier_M, true
+                )
+                empty!(pending_full)
+                for b in pending
+                    sol_b = sols_idx[b]
+                    @inbounds for j in 1:n_vars
+                        free_vals[j] = Float64(real(sol_b[j]))
+                    end
+                    ok, r, ref_dist = _certify_branch!(
+                        verifier,
+                        ws_r,
+                        ctx_tier,
+                        free_vals,
+                        swept_vals;
+                        refine=true,
+                        newton_tol,
+                    )
+                    if ok
+                        _record_certified_orbit!(
+                            certified_orbits,
+                            point_verified,
+                            nothing,
+                            b,
+                            ws_r.a_cur,
+                            r,
+                            ref_dist,
+                        )
+                    else
+                        push!(pending_full, b)
+                    end
+                end
+                pending, pending_full = pending_full, pending
+            end
+        end
+
         phys_idx .&= point_verified
     end
     return nothing
@@ -591,10 +670,18 @@ function _filter_hb_physical!(res::Result)
     n_branches = branch_count(res)
     sols = res.solutions
 
-    _run_chunks!(length(sols)) do lo, hi
-        return _filter_hb_physical_chunk!(
-            verifier, sols, phys_class, pars, n_vars, n_pars, n_branches, lo, hi
+    n_pts = length(sols)
+    nt = min(Threads.nthreads(), n_pts)
+    if nt <= 1
+        _filter_hb_physical_chunk!(
+            verifier, sols, phys_class, pars, n_vars, n_pars, n_branches, 1, 1, n_pts
         )
+    else
+        Threads.@threads for tid in 1:nt
+            _filter_hb_physical_chunk!(
+                verifier, sols, phys_class, pars, n_vars, n_pars, n_branches, tid, nt, n_pts
+            )
+        end
     end
     return nothing
 end
@@ -618,7 +705,7 @@ function _certify_solutions_chunk!(
     ws = _CertWorkspace(verifier)
     swept_vals = Vector{Float64}(undef, n_pars)
     free_vals = Vector{Float64}(undef, n_vars + n_pars)
-    certified_orbits = Tuple{Int,Matrix{ComplexF64},Float64}[]
+    certified_orbits = Tuple{Int,Matrix{ComplexF64},Float64,Float64}[]
 
     for lin in lo:hi
         idx = cart[lin]

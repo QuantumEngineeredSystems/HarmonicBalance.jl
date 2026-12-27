@@ -412,6 +412,7 @@ function _fourier_newton_refine!(
     ctx::_CertPointContext,
     swept_vals::Vector{Float64};
     maxiter::Int=15,
+    tol::Float64=1e-10,
 )::Bool
     n = v.n
     M_cert = ctx.M_cert
@@ -458,7 +459,7 @@ function _fourier_newton_refine!(
                 tail_sq += v_i * v_i
             end
             tail_norm = sqrt(tail_sq)
-            tail_norm < 1e-10 && break
+            tail_norm < tol && break
             if !tail_lu_ready
                 @inbounds for (cj, idx_j) in enumerate(tail_idx),
                     (ci, idx_i) in enumerate(tail_idx)
@@ -503,14 +504,14 @@ function _fourier_newton_refine!(
     lu_ready = false
     full_iters = 0
     chord_since_lu = 0
-    while res_norm >= 1e-10 && full_iters < maxiter
+    while res_norm >= tol && full_iters < maxiter
         if !lu_ready
             if !have_df
                 _assemble_fourier_system!(v, ws, ws.a_cur, ctx, swept_vals; full_dft=false)
                 df_fresh = true
                 have_df = true
                 res_norm = sqrt(sum(abs2, F_R_vec))
-                res_norm < 1e-10 && break
+                res_norm < tol && break
             end
             copyto!(DF_work, ws.DF_R)
             _, _, info = LAPACK.getrf!(DF_work, ipiv; check=false)
@@ -556,7 +557,7 @@ function _fourier_newton_refine!(
             s > 1e3 && return false
         end
 
-        if new_res < 1e-10
+        if new_res < tol
             res_norm = new_res
             break
         end
@@ -569,7 +570,7 @@ function _fourier_newton_refine!(
         res_norm = new_res
     end
 
-    res_norm < 1e-8 || return false
+    res_norm < max(1e-8, 100.0 * tol) || return false
     # Assemble exact full-bandwidth Fourier system at the converged orbit for rigorous bounds
     if !df_fresh
         _assemble_fourier_system!(v, ws, ws.a_cur, ctx, swept_vals; full_dft=true)
@@ -580,12 +581,20 @@ function _fourier_newton_refine!(
 end
 
 function _orbit_distance(a1::Matrix{ComplexF64}, a2::Matrix{ComplexF64})
-    nr, nc = size(a1)
+    nr1, nc = size(a1)
+    nr2 = size(a2, 1)
+    nr_min = min(nr1, nr2)
     d = 0.0
     @inbounds for j in 1:nc
         d += _fast_abs(a1[1, j] - a2[1, j])
-        for k in 2:nr
+        for k in 2:nr_min
             d += 2.0 * _fast_abs(a1[k, j] - a2[k, j])
+        end
+        for k in (nr_min + 1):nr1
+            d += 2.0 * _fast_abs(a1[k, j])
+        end
+        for k in (nr_min + 1):nr2
+            d += 2.0 * _fast_abs(a2[k, j])
         end
     end
     return d
