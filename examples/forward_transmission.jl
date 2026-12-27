@@ -29,7 +29,7 @@ harmonic_eq = HarmonicEquation(eqs_completed_RWA, param)
 drive_range = range(0, 1.8, 100)
 fixed = (Δ => 0, Vk => 0.0002, γm => 0.1, γk => 0.01)
 varied = (Ωd => drive_range)
-result = get_steady_states(harmonic_eq, TotalDegree(), varied, fixed)
+result = get_steady_states(harmonic_eq, Pointwise(TotalDegree()), varied, fixed)
 
 plot(plot(result; y="sqrt(mᵣ^2 + mᵢ^2)"), plot(result; y="sqrt(cᵣ^2 + cᵢ^2)"))
 

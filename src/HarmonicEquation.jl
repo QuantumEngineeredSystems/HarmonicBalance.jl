@@ -125,12 +125,12 @@ function slow_flow!(eom::HarmonicEquation; fast_time::Num, slow_time::Num, degre
     vars = Num[hvar.symbol for hvar in eom.variables]
     new_vars = Num[substitute_all(var, fast_time => slow_time) for var in vars]
     replace0 = map(Pair, vars, new_vars) # zeroth degree derivative is separate since Differential^0 does not work
-    replace_degrees = [
+    replace_degrees = Pair{Num,Num}[
         d(var, fast_time, deg) => d(new_var, slow_time, deg) for
         (hvar, var, new_var) in zip(eom.variables, vars, new_vars) for
         deg in 1:(kept(hvar) - 1)
     ]
-    replace = flatten([replace0, replace_degrees])
+    replace = vcat(replace0, replace_degrees)
 
     # the other derivatives are removed
     drop = Pair{Num,Int}[
@@ -383,7 +383,7 @@ function _append_harmonic_derivative!(
     is_cosine = hvar.kind == CosineQuadrature
     ω = hvar.ω
     ωu = unwrap(ω)
-    ω_plain = is_plain_atom(ωu)
+    ω_plain = QuestBase.is_plain_atom(ωu)
     for j in 0:min(order, degree - 1)
         m = order - j
         shift = mod(m + (is_cosine ? 0 : 3), 4)
@@ -439,7 +439,7 @@ end
 function fourier_transform!(eom::HarmonicEquation, time::Num)
     avg_eqs = Vector{Equation}(undef, length(eom.variables))
     states = get_variables(QuestBase.source(eom))
-    complex_variables = QuestBase.source(eom).complex_variables
+    complex_variables = QuestBase.complex_variables(eom)
     # the equations of a complex variable `a` project as `R + iI` onto `e^{-iωt}`: the real
     # part `R cos(ωt) - I sin(ωt)` for `u`, the imaginary part `R sin(ωt) + I cos(ωt)` for `v`
     for (i, hvar) in enumerate(eom.variables)
@@ -556,9 +556,10 @@ function get_harmonic_equations(
     diff_eom::DifferentialEquation;
     fast_time=nothing,
     slow_time=nothing,
-    degree=2,
-    explicit_jacobian=false,
+    degree::Integer=2,
+    explicit_jacobian::Bool=false,
 )
+    deg = Int(degree)
     slow_time = isnothing(slow_time) ? (@variables T; T) : slow_time
     fast_time = isnothing(fast_time) ? get_independent_variables(diff_eom)[1] : fast_time
     # the zero harmonic of a variable that is not rotated drops the time dependence of its
@@ -585,10 +586,12 @@ function get_harmonic_equations(
     if isnothing(diff_eom.probe)
         assert_averageable(diff_eom, fast_time)
         probed, probes = add_probes(diff_eom, fast_time)
-        eom = _slow_flow_ansatz(probed; fast_time, slow_time, degree, param_source=diff_eom)
+        eom = _slow_flow_ansatz(
+            probed; fast_time, slow_time, degree=deg, param_source=diff_eom
+        )
     else
         probed, probes = add_probes(diff_eom, fast_time)
-        eom = slow_flow_ansatz(probed; fast_time, slow_time, degree)
+        eom = slow_flow_ansatz(probed; fast_time, slow_time, degree=deg)
     end
     # perform averaging over the frequencies originally specified in dEOM
     fourier_transform!(eom, fast_time)
@@ -600,7 +603,7 @@ function get_harmonic_equations(
     eom = drop_powers(eom, d(rotated, slow_time), 2)
     remove_probes!(eom, probes, diff_eom)
 
-    explicit_jacobian == true ? add_jacobian!(eom) : nothing
+    explicit_jacobian && add_jacobian!(eom)
     return eom
 end
 
@@ -637,10 +640,6 @@ function assert_averageable(diff_eom::DifferentialEquation, time::Num)
     )
     return nothing
 end
-
-"Rearrange `eq` to have zero on the right-hand-side."
-_set_zero_rhs(eq::Equation) = eq.lhs - eq.rhs ~ 0
-_set_zero_rhs(eqs::Vector{Equation}) = [_set_zero_rhs(eq) for eq in eqs]
 
 """
 $(TYPEDSIGNATURES)
@@ -851,14 +850,11 @@ function _split_linear_probes(
         end
         kept === nothing && return z, nothing
         kh, ks, vs = kept
-        if length(kh) > 1 && !issorted(kh)
-            QuestBase._sort_vecdict_arrays!(kh, ks, vs)
-        end
         base_clean = if isempty(kh)
             SymbolicUtils.Const{SymReal}(z.coeff)
         else
             SymbolicUtils.Add{SymReal}(
-                z.coeff, SymbolicUtils.ACDict{SymReal}(kh, ks, vs); type=Real
+                z.coeff, QuestBase.build_sorted_acdict!(kh, ks, vs); type=Real
             )
         end
         if fallback_clean === nothing

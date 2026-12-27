@@ -48,7 +48,7 @@ We can compute the steady states of the system using HomotopyContinuation.jl.
 ωrange = range(0.99, 1.01, 200)
 fixed = Dict(ω₀ => 1.0, γ => 0.005, λ => 0.02, α => 1.0)
 varied = Dict(ω => ωrange)
-result = get_steady_states(harmonic_eq, TotalDegree(), varied, fixed)
+result = get_steady_states(harmonic_eq, Pointwise(TotalDegree()), varied, fixed)
 
 plot(result; y="sqrt(u1^2 + v1^2)")
 ````

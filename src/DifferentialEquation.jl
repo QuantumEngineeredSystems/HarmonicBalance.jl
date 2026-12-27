@@ -3,9 +3,12 @@ $(TYPEDSIGNATURES)
 
 Transforms a higher-order differential equation system into an equivalent first-order system
 by introducing additional variables. Modifies the system in place. The `time` parameter
-specifies the independent variable used for differentiation. The harmonics are unchanged.
+specifies the independent variable used for differentiation (defaulting to the sole
+independent variable of `diff_eom`). The harmonics are unchanged.
 """
-function first_order_transform!(diff_eom::DifferentialEquation, time)
+function first_order_transform!(
+    diff_eom::DifferentialEquation, time=only(get_independent_variables(diff_eom))
+)
     states = unwrap.(get_variables(diff_eom))
     eqs = collect(values(diff_eom.equations))
     orders = _state_orders(eqs, states)

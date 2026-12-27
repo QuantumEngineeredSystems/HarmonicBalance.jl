@@ -43,9 +43,22 @@ get_steady_states
 
 ```@docs
 WarmUp
-TotalDegree
-Polyhedral
+Pointwise
+Monodromy
+AutoCoordinates
+WirtingerCoordinates
+QuadratureCoordinates
+ImplicitJacobian
+ADJacobian
+NearestSorting
+HilbertSorting
+NoSorting
+DefaultClassification
+NoClassification
+RadiiPolynomial
 ```
+
+`TotalDegree` and `Polyhedral` are re-exported from `HomotopyContinuation`.
 
 ### Access solutions
 
@@ -58,10 +71,11 @@ get_single_solution
 transform_solutions
 ```
 
-### Classify
+### Classify and certify
 
 ```@docs
 classify_solutions!
+certify_solutions!
 get_class
 filter_result!
 ```

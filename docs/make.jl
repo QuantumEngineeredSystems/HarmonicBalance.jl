@@ -24,6 +24,7 @@ bib = CitationBibliography(
 
 using Plots, Latexify
 PlotsExt = Base.get_extension(HarmonicSteadyState, :PlotsExt)
+PlotsTimeEvolutionExt = Base.get_extension(HarmonicSteadyState, :PlotsTimeEvolutionExt)
 default(; fmt=:png)
 # Gotta set this environment variable when using the GR run-time on CI machines.
 # This happens as examples will use Plots.jl to make plots and movies.
@@ -58,6 +59,7 @@ makedocs(;
             SteadyStateDiffEqExt,
             HarmonicSteadyState.LinearResponse,
             PlotsExt,
+            PlotsTimeEvolutionExt,
         ] if !isnothing(m)
     ],
     format=DocumenterVitepress.MarkdownVitepress(;

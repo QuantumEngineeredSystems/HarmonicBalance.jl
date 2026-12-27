@@ -2,13 +2,12 @@ module HarmonicBalance
 
 using DocStringExtensions: TYPEDSIGNATURES, SIGNATURES
 
-using QuestBase.OrderedCollections: OrderedDict, OrderedSet
+using OrderedCollections: OrderedDict, OrderedSet
 
 using QuestBase:
     DifferentialEquation,
     HarmonicEquation,
     HarmonicVariable,
-    flatten,
     create_harmonic_variable,
     CosineQuadrature,
     SineQuadrature,
@@ -52,7 +51,10 @@ using SymbolicUtils: SymbolicUtils, BasicSymbolic, SymReal, add_worker, mul_work
 include("DifferentialEquation.jl")
 include("Jacobian.jl")
 include("HarmonicEquation.jl")
-include("lie_transform.jl")
+include("lie/monomials.jl")
+include("lie/reconstruction.jl")
+include("lie/spectrum.jl")
+include("lie/averaging.jl")
 include("krylov-bogoliubov.jl")
 
 # Precompilation setup
@@ -77,5 +79,16 @@ export add_harmonic!
 
 export get_independent_variables
 export get_variables
+
+public add_jacobian!,
+    get_Jacobian,
+    harmonic_ansatz,
+    slow_flow,
+    slow_flow!,
+    slow_flow_ansatz,
+    fourier_transform,
+    fourier_transform!,
+    lie_transform,
+    lie_transform_average
 
 end # module

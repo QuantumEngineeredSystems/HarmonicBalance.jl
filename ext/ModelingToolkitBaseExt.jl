@@ -2,8 +2,6 @@ module ModelingToolkitBaseExt
 
 using DocStringExtensions: TYPEDSIGNATURES
 
-export System, ODEProblem
-
 using QuestBase: is_rearranged, rearrange_standard
 
 using HarmonicBalance:
@@ -48,7 +46,7 @@ end
 @doc """
 $(TYPEDSIGNATURES)
 
-Creates and ModelingToolkitBase.System from a HarmonicEquation.
+Creates a `ModelingToolkitBase.System` from a `HarmonicEquation`.
 
 ### Example
 ```julia
@@ -75,9 +73,11 @@ function ModelingToolkitBase.System(eom::HarmonicEquation)
 
     vars = get_variables(eom)
     slow_times = arguments.(unwrap.(vars))
-    @assert all(isone.(length.(slow_times))) "Only one argument for the variables are allowed."
+    all(isone.(length.(slow_times))) ||
+        throw(ArgumentError("Only one argument for each variable is allowed."))
     slow_time = unique(first.(slow_times))
-    @assert isone(length(slow_time)) "The argument of the variables are not the same."
+    isone(length(slow_time)) ||
+        throw(ArgumentError("All variables must depend on the same independent variable."))
     time_name = Symbol(first(slow_time))
     slow_time_ivp = only(@independent_variables $time_name)
 
@@ -97,7 +97,7 @@ end
 @doc """
 $(TYPEDSIGNATURES)
 
-Creates and ModelingToolkitBase.System from a DifferentialEquation.
+Creates a `ModelingToolkitBase.System` from a `DifferentialEquation`.
 
 ### Example
 ```julia
@@ -117,7 +117,7 @@ ODEProblem(sys, merge(u0, param), (0, 100))
 function ModelingToolkitBase.System(diff_eq::DifferentialEquation)
     diff_eq = deepcopy(diff_eq)
     times = get_independent_variables(diff_eq)
-    @assert isone(length(times)) "Only one independent variable allowed."
+    isone(length(times)) || throw(ArgumentError("Only one independent variable allowed."))
     first_order_transform!(diff_eq, only(times))
     time_name = Symbol(only(times))
     iv = only(@independent_variables $time_name)
@@ -139,7 +139,7 @@ end
 @doc """
 $(TYPEDSIGNATURES)
 
-Creates and ModelingToolkitBase.ODEProblem from a DifferentialEquation. For a
+Creates a `ModelingToolkitBase.ODEProblem` from a `DifferentialEquation`. For a
 `HarmonicEquation`, `ODEProblem` is defined by HarmonicSteadyState; to use ModelingToolkit,
 build the problem from its `System(eom)`.
 
@@ -175,10 +175,11 @@ ODEProblem{false}(diff_eq, [1.0, 0.0], (0, 100), param)
 
 """
 function ModelingToolkitBase.ODEProblem(
-    eom::DifferentialEquation, u0, tspan::Tuple, p; in_place=true, kwargs...
+    eom::DifferentialEquation, u0, tspan::Tuple, p; in_place::Bool=true, kwargs...
 )
     sys = System(eom)
-    dict = merge(isempty(u0) ? Dict() : Dict(unknowns(sys) .=> u0), varmap_to_dict(p))
+    u0_map = isempty(u0) ? Dict{Any,Any}() : Dict{Any,Any}(unknowns(sys) .=> u0)
+    dict = merge(u0_map, varmap_to_dict(p))
     if !in_place # out-of-place
         prob = ODEProblem{false}(sys, dict, tspan; jac=true, kwargs...)
     else # in-place
@@ -188,8 +189,11 @@ function ModelingToolkitBase.ODEProblem(
 end
 
 function ModelingToolkitBase.ODEProblem{iip}(
-    eom::DifferentialEquation, u0, tspan::Tuple, p; kwargs...
+    eom::DifferentialEquation, u0, tspan::Tuple, p; in_place::Bool=iip, kwargs...
 ) where {iip}
+    in_place == iip || throw(
+        ArgumentError("Conflicting `in_place=$in_place` keyword for `ODEProblem{$iip}`."),
+    )
     return ODEProblem(eom, u0, tspan, p; in_place=iip, kwargs...)
 end
 

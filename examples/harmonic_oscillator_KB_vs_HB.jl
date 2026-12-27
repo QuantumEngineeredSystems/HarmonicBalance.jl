@@ -23,13 +23,13 @@ harmonic_eq = rearrange_standard(harmonic_eq)
 
 varied = (ω => range(0.1, 1.9, 200)) # range of parameter values
 fixed = (ω0 => 1.0, γ => 0.05, F => 0.1) # fixed parameters
-show_progress = false # show progress bar
-result_krylov1 = get_steady_states(krylov_eq1, varied, fixed; show_progress)
-result_krylov2 = get_steady_states(krylov_eq2, varied, fixed; show_progress)
-result_harmonic = get_steady_states(harmonic_eq, varied, fixed; show_progress)
+method = WarmUp(; show_progress=false) # disable progress bar
+result_krylov1 = get_steady_states(krylov_eq1, method, varied, fixed)
+result_krylov2 = get_steady_states(krylov_eq2, method, varied, fixed)
+result_harmonic = get_steady_states(harmonic_eq, method, varied, fixed)
 # keeping the second slow-time derivatives gives the exact response of the linear oscillator
 harmonic_eq3 = get_harmonic_equations(diff_eq; degree=3)
-result_exact = get_steady_states(harmonic_eq3, varied, fixed; show_progress);
+result_exact = get_steady_states(harmonic_eq3, method, varied, fixed);
 
 #
 

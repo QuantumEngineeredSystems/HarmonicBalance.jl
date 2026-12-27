@@ -23,7 +23,9 @@ harmonic_eq = get_harmonic_equations(diff_eq)
 
 krylov_eq = get_krylov_equations(diff_eq; order=2)
 fixed = (ω0 => 1.0, κ => 0.1, K => 0.05, F => 0.1)
-result = get_steady_states(krylov_eq, ω => range(0.9, 1.2, 100), fixed; show_progress=false)
+result = get_steady_states(
+    krylov_eq, WarmUp(; show_progress=false), ω => range(0.9, 1.2, 100), fixed
+)
 plot(result; y="u1^2 + v1^2")
 
 # The lab-frame trajectory of a complex variable is complex.
@@ -50,7 +52,7 @@ harmonic_eq = get_harmonic_equations(diff_eq)
 
 fixed = (ω0 => 1.0, κ => 0.1, F => 0.05, g => 0.1, Ωm => 0.3, γ => 0.01)
 result = get_steady_states(
-    harmonic_eq, ω => range(0.8, 1.5, 200), fixed; show_progress=false
+    harmonic_eq, WarmUp(; show_progress=false), ω => range(0.8, 1.5, 200), fixed
 )
 plot(result; y="u1^2 + v1^2")
 

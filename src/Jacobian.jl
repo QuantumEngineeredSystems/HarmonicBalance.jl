@@ -1,9 +1,4 @@
 """
-The Jacobian is stored in the Problem object as a
-function that takes a solution dictionary to give the numerical Jacobian.
-"""
-
-"""
 $(SIGNATURES)
 
 Obtain the symbolic Jacobian matrix of `eom`, the linearised right-hand side of its
