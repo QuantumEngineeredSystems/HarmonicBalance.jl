@@ -28,6 +28,9 @@ function _classify_limit_cycles!(res::Result, ω_lc::Num)
 
     classify_unique!(res, ω_lc)
 
+    # PhysicalPointSolutions stores variable-length columns per point; skip uniform-width reordering.
+    res.solutions isa Array{HarmonicSteadyState.PhysicalPointSolutions} && return res
+
     unique_stable = find_branch_order(
         map(.*, res.classes["stable"], res.classes["unique_cycle"])
     )

@@ -12,12 +12,13 @@ using Test
     @test @inferred(TotalDegree()) isa HC.TotalDegree
     @test @inferred(Polyhedral()) isa HC.Polyhedral
     @test @inferred(Polyhedral(; only_torus=true)) isa HC.Polyhedral
-    @test @inferred(WarmUp()) isa WarmUp{HC.Polyhedral,AutoCoordinates}
+    @test @inferred(WarmUp()) isa WarmUp{AutoStart,AutoCoordinates}
+    @test @inferred(WarmUp(Polyhedral())) isa WarmUp{HC.Polyhedral,AutoCoordinates}
     @test @inferred(WarmUp(TotalDegree())) isa WarmUp{HC.TotalDegree,AutoCoordinates}
     @test @inferred(WarmUp(; start_method=TotalDegree())) isa
         WarmUp{HC.TotalDegree,AutoCoordinates}
     @test @inferred(WarmUp(; start_parameters=[1, 2, 3])) isa
-        WarmUp{HC.Polyhedral,AutoCoordinates}
+        WarmUp{AutoStart,AutoCoordinates}
     @test @inferred(Pointwise()) isa Pointwise{HC.TotalDegree,AutoCoordinates}
     @test @inferred(Pointwise(Polyhedral())) isa Pointwise{HC.Polyhedral,AutoCoordinates}
     @test_throws ArgumentError WarmUp(:invalid)

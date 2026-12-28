@@ -307,7 +307,9 @@ function selected_points(res::Result, branch, class::String)
         error("The branches have size $(size(branch)), but the sweep has size \
             $(size(res.solutions)).")
     points = filter(CartesianIndices(res.solutions)) do i
-        return res.classes[class][i][branch isa Integer ? branch : branch[i]]
+        b = branch isa Integer ? branch : branch[i]
+        slot = HarmonicSteadyState._branch_slot(res.solutions[i], b)
+        return slot != 0 && res.classes[class][i][slot]
     end
     isempty(points) && error("No point of the branch is in the class \"$class\".")
     return points

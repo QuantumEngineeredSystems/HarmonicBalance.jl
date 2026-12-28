@@ -54,11 +54,21 @@ function HarmonicSteadyState.follow_branch(
 
             # create a synthetic starting point out of an unphysical solution: quench and time evolve
             # the actual solution is complex there, i.e. non physical. Take real part for the quench.
+            # Under PhysicalOnly(), the vanished branch returns NaN, so seed from the previous finite point.
             sol_dict = get_single_solution(
                 res; branch=followed_branch[i - 1], index=next_index
             )
-
             var = res.problem.variables
+            if any(v -> isnan(sol_dict[v]), var)
+                prev_index = sweep == "right" ? i - 1 : length(Ys) - i + 2
+                prev_dict = get_single_solution(
+                    res; branch=followed_branch[i - 1], index=prev_index
+                )
+                for v in var
+                    sol_dict[v] = prev_dict[v]
+                end
+            end
+
             var_values_noise =
                 real.(getindex.(Ref(sol_dict), var)) .+ 0.0im .+ ϵ * rand(length(var))
             for (i, v) in enumerate(var)

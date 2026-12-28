@@ -24,8 +24,17 @@ HarmonicSteadyState.Result
 HarmonicSteadyState.HomotopyContinuationProblem
 HarmonicSteadyState.HomotopyContinuationMethod
 WarmUp
+AutoStart
 Pointwise
 Monodromy
+HarmonicSteadyState.AbstractStoragePolicy
+AllSolutions
+PhysicalOnly
+HarmonicSteadyState.PhysicalPointSolutions
+HarmonicSteadyState.CompletenessLevel
+HarmonicSteadyState.CompletenessCertificate
+HarmonicSteadyState.certificate
+is_complete
 HarmonicSteadyState.AbstractCoordinates
 AutoCoordinates
 WirtingerCoordinates

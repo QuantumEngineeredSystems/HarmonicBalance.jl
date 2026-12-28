@@ -32,6 +32,7 @@
             CompiledImplicitJacobian,
             FirstOrderSpectrum{CompiledImplicitJacobian},
             _Prob1,
+            Vector{Vector{Vector{ComplexF64}}},
         }
 
         steady_state_pipeline =

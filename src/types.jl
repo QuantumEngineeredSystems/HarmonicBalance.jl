@@ -2,7 +2,8 @@ const StateDict = OrderedDict;
 const Solutions(T) = VecOrMat{Vector{Vector{T}}};
 const SteadyState(T) = Vector{T};
 
-solution_type(sol::Solutions(T)) where {T} = T
+solution_type(::Type{<:AbstractArray{Vector{Vector{T}}}}) where {T} = T
+solution_type(sol::AbstractArray) = solution_type(typeof(sol))
 
 const JacobianFunction(T) = FunctionWrapper{Matrix{T},Tuple{Vector{T}}}
 

@@ -55,6 +55,7 @@ include("extension_functions.jl")
 
 include("slp_eval.jl")
 include("types.jl")
+include("storage.jl")
 include("utils.jl")
 include("methods.jl")
 include("Problem.jl")
@@ -63,6 +64,7 @@ include("Result.jl")
 include("spectrum.jl")
 
 include("homotopy/wirtinger.jl")
+include("homotopy/structure.jl")
 include("homotopy/monodromy.jl")
 include("homotopy/sweep.jl")
 include("homotopy/solve.jl")
@@ -87,6 +89,8 @@ export HarmonicEquation # for Meanfield equations
 # methods and strategies
 export WarmUp
 export Pointwise
+export AutoStart
+export AllSolutions, PhysicalOnly
 export TotalDegree
 export Polyhedral
 export Monodromy
@@ -98,6 +102,7 @@ export RadiiPolynomial
 
 # handle solutions
 export get_steady_states
+export is_complete
 export classify_solutions!
 export certify_solutions!
 export get_class
@@ -125,6 +130,11 @@ export get_susceptibility, get_noise_spectrum
 # Public unexported core types and utilities
 public SteadyStateMethod,
     HomotopyContinuationMethod,
+    AbstractStoragePolicy,
+    CompletenessLevel,
+    CompletenessCertificate,
+    PhysicalPointSolutions,
+    certificate,
     AbstractCoordinates,
     AbstractJacobianMethod,
     AbstractSorting,

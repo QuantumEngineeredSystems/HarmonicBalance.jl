@@ -293,6 +293,41 @@ function (s::CompiledScalar)(vals::AbstractVector{T}) where {T<:Number}
     end
 end
 
+struct _RealScalarSLP{ET,I}
+    interp::I
+    out::Vector{ET}
+    eval_buf::Vector{ET}
+    nvars::Int
+end
+
+function (w::_RealScalarSLP{ET})(vals::Vector{Float64})::Float64 where {ET}
+    if w.nvars > 0
+        @inbounds for j in 1:w.nvars
+            w.eval_buf[j] = ET(vals[j])
+        end
+    end
+    SLP.execute!(w.out, w.interp, w.eval_buf)
+    return Float64(real(w.out[1]))
+end
+
+function _real_scalar_evaluator(f::CompiledScalar)
+    if f.is_complex
+        interp = SLP.Interpreter(Vector{ComplexF64}, f.seq)
+        return _RealScalarSLP(
+            interp,
+            Vector{ComplexF64}(undef, 1),
+            Vector{ComplexF64}(undef, f.nvars),
+            f.nvars,
+        )
+    else
+        interp = SLP.Interpreter(Vector{Float64}, f.seq)
+        return _RealScalarSLP(
+            interp, Vector{Float64}(undef, 1), Vector{Float64}(undef, f.nvars), f.nvars
+        )
+    end
+end
+_real_scalar_evaluator(f) = f
+
 struct CompiledComparison
     seq::SLP.InstructionSequence
     nvars::Int

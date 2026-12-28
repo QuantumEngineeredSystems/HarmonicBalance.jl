@@ -17,8 +17,22 @@ using Latexify: Latexify
             HarmonicSteadyState.Polyhedral,
             HarmonicSteadyState.AutoCoordinates,
             HarmonicSteadyState.HomotopyContinuation.ThreadedExecutor,
+            HarmonicSteadyState.AllSolutions,
         },
     )
+    @test all_concrete(
+        HarmonicSteadyState.WarmUp{
+            HarmonicSteadyState.AutoStart,
+            HarmonicSteadyState.AutoCoordinates,
+            HarmonicSteadyState.HomotopyContinuation.ThreadedExecutor,
+            HarmonicSteadyState.PhysicalOnly,
+        },
+    )
+    @test all_concrete(HarmonicSteadyState.AutoStart)
+    @test all_concrete(HarmonicSteadyState.AllSolutions)
+    @test all_concrete(HarmonicSteadyState.PhysicalOnly)
+    @test all_concrete(HarmonicSteadyState.CompletenessCertificate)
+    @test all_concrete(HarmonicSteadyState.PhysicalPointSolutions)
     @test all_concrete(
         HarmonicSteadyState.Pointwise{
             HarmonicSteadyState.TotalDegree,

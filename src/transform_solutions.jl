@@ -17,8 +17,14 @@ function get_single_solution(
     res::Result{D,S,P}; branch::Int, index
 )::OrderedDict{Num,S} where {D,S,P}
     position = solution_position(res.solutions, index)
-
-    vars = OrderedDict(zip(res.problem.variables, res.solutions[position][branch]))
+    sol_pt = res.solutions[position]
+    sol_vec = if sol_pt isa PhysicalPointSolutions
+        slot = _branch_slot(sol_pt, branch)
+        slot == 0 ? fill(S(NaN), length(res.problem.variables)) : sol_pt[slot]
+    else
+        sol_pt[branch]
+    end
+    vars = OrderedDict(zip(res.problem.variables, sol_vec))
 
     # collect the swept parameters required for this call
     swept_params = OrderedDict(
@@ -31,6 +37,14 @@ function get_single_solution(
 end
 
 function get_single_solution(res::Result, index)
+    if res.solutions isa Array{PhysicalPointSolutions}
+        position = solution_position(res.solutions, index)
+        ps = res.solutions[position]
+        return [
+            get_single_solution(res; index=index, branch=_branch_id_at_slot(ps, s)) for
+            s in 1:length(ps)
+        ]
+    end
     return [
         get_single_solution(res; index=index, branch=b) for b in 1:length(res.solutions[1])
     ]
@@ -40,8 +54,17 @@ function get_variable_solutions(
     res::Result{D,S,P}; branch::Int, index
 )::Vector{S} where {D,S,P}
     position = solution_position(res.solutions, index)
-
-    sol = res.solutions[position][branch]
+    sol_pt = res.solutions[position]
+    sol = if sol_pt isa PhysicalPointSolutions
+        slot = _branch_slot(sol_pt, branch)
+        if slot == 0
+            fill(S(NaN), length(res.problem.variables))
+        else
+            Vector{S}(sol_pt[slot])
+        end
+    else
+        sol_pt[branch]
+    end
 
     # collect the swept parameters required for this call
     swept_params = [
@@ -54,7 +77,7 @@ end
 function _transform_slp_chunk!(
     ::Type{ET},
     transformed::Array{VT,D},
-    solutions::Array{Vector{Vector{S}},D},
+    solutions::Store,
     func::CompiledScalar,
     pars::Vector{Vector{P}},
     n_vars::Int,
@@ -63,11 +86,12 @@ function _transform_slp_chunk!(
     realify::Bool,
     lo::Int,
     hi::Int,
-) where {ET,VT,D,S,P}
+) where {ET,VT,D,Store<:AbstractArray,P}
     cart = CartesianIndices(solutions)
     interp = SLP.Interpreter(Vector{ET}, func.seq)
     out_buf = Vector{ET}(undef, 1)
     eval_buf = Vector{ET}(undef, func.nvars)
+    is_phys = Store <: Array{PhysicalPointSolutions}
     for lin in lo:hi
         idx = cart[lin]
         if func.nvars > 0
@@ -79,7 +103,16 @@ function _transform_slp_chunk!(
         sols_idx = solutions[lin]
         tr_idx = transformed[lin]
         for (k, branch) in enumerate(branches)
-            sol_b = sols_idx[branch]
+            if is_phys
+                slot = _branch_slot(sols_idx, branch)
+                if slot == 0
+                    tr_idx[k] = eltype(VT)(NaN)
+                    continue
+                end
+                sol_b = sols_idx[slot]
+            else
+                sol_b = sols_idx[branch]
+            end
             if func.nvars > 0
                 if realify
                     @inbounds for j in 1:n_vars
@@ -101,7 +134,7 @@ end
 function _transform_slp_cmp_chunk!(
     ::Type{ET},
     transformed::Array{BitVector,D},
-    solutions::Array{Vector{Vector{S}},D},
+    solutions::Store,
     func::CompiledComparison,
     pars::Vector{Vector{P}},
     n_vars::Int,
@@ -111,12 +144,13 @@ function _transform_slp_cmp_chunk!(
     phys_mask::Union{Nothing,Array{BitVector,D}},
     lo::Int,
     hi::Int,
-) where {ET,D,S,P}
+) where {ET,D,Store<:AbstractArray,P}
     cart = CartesianIndices(solutions)
     interp = SLP.Interpreter(Vector{ET}, func.seq)
     out_buf = Vector{ET}(undef, 2)
     eval_buf = Vector{ET}(undef, func.nvars)
     op = func.op
+    is_phys = Store <: Array{PhysicalPointSolutions}
     for lin in lo:hi
         idx = cart[lin]
         if func.nvars > 0
@@ -128,12 +162,20 @@ function _transform_slp_cmp_chunk!(
         sols_idx = solutions[lin]
         tr_idx = transformed[lin]
         pm_idx = phys_mask === nothing ? nothing : phys_mask[lin]
-        for (k, branch) in enumerate(branches)
-            if pm_idx !== nothing && !@inbounds(pm_idx[branch])
+        n_iter = branches === nothing ? length(sols_idx) : length(branches)
+        for k in 1:n_iter
+            slot = if branches === nothing
+                k
+            elseif is_phys
+                _branch_slot(sols_idx, branches[k])
+            else
+                branches[k]
+            end
+            if slot == 0 || (pm_idx !== nothing && !@inbounds(pm_idx[slot]))
                 tr_idx[k] = false
                 continue
             end
-            sol_b = sols_idx[branch]
+            sol_b = sols_idx[slot]
             if func.nvars > 0
                 if realify
                     @inbounds for j in 1:n_vars
@@ -199,7 +241,7 @@ end
 
 function _transform_solutions_chunk!(
     transformed::Array{VT,D},
-    solutions::Array{Vector{Vector{S}},D},
+    solutions::Store,
     func::F,
     pars::Vector{Vector{P}},
     n_vars::Int,
@@ -208,7 +250,8 @@ function _transform_solutions_chunk!(
     realify::Bool,
     lo::Int,
     hi::Int,
-) where {VT,D,S,F,P}
+) where {VT,D,Store<:AbstractArray,F,P}
+    S = solution_type(solutions)
     if func isa CompiledScalar
         if func.is_complex || (!realify && S <: Complex)
             return _transform_slp_chunk!(
@@ -273,6 +316,7 @@ function _transform_solutions_chunk!(
         end
     end
     cart = CartesianIndices(solutions)
+    is_phys = Store <: Array{PhysicalPointSolutions}
     _vals = Vector{S}(undef, n_vars + n_pars)
     _rvals = realify ? Vector{real(S)}(undef, n_vars + n_pars) : nothing
     for lin in lo:hi
@@ -283,7 +327,16 @@ function _transform_solutions_chunk!(
         sols_idx = solutions[lin]
         tr_idx = transformed[lin]
         for (k, branch) in enumerate(branches)
-            sol_b = sols_idx[branch]
+            if is_phys
+                slot = _branch_slot(sols_idx, branch)
+                if slot == 0
+                    tr_idx[k] = VT === BitVector ? false : eltype(VT)(NaN)
+                    continue
+                end
+                sol_b = sols_idx[slot]
+            else
+                sol_b = sols_idx[branch]
+            end
             @inbounds for j in 1:n_vars
                 _vals[j] = sol_b[j]
             end
@@ -302,14 +355,14 @@ end
 
 function _transform_solutions_kernel!(
     transformed::Array{VT,D},
-    solutions::Array{Vector{Vector{S}},D},
+    solutions::Store,
     func::F,
     pars::Vector{Vector{P}},
     n_vars::Int,
     n_pars::Int,
     branches,
     realify::Bool,
-) where {VT,D,S,F,P}
+) where {VT,D,Store<:AbstractArray,F,P}
     _run_chunks!(length(solutions)) do lo, hi
         return _transform_solutions_chunk!(
             transformed, solutions, func, pars, n_vars, n_pars, branches, realify, lo, hi
@@ -331,7 +384,8 @@ function transform_solutions(
     pars = collect(values(res.swept_parameters))
     n_vars = length(get_variables(res))
     n_pars = length(pars)
-    transformed = _similar(Vector{S}, res; branches)
+    T_out = (func.is_complex || (!realify && S <: Complex)) ? ComplexF64 : S
+    transformed = _similar(Vector{T_out}, res; branches)
     return _transform_solutions_kernel!(
         transformed, res.solutions, func, pars, n_vars, n_pars, branches, realify
     )
@@ -580,7 +634,11 @@ function _build_substituted(expr, res::Result; rules=Dict())
 end
 
 function _similar(type, res::Result; branches=1:branch_count(res))
-    return [type(undef, length(branches)) for k in res.solutions]
+    return [type(undef, length(branches)) for _ in res.solutions]
+end
+
+function _similar_slots(type, res::Result)
+    return [type(undef, length(pt)) for pt in res.solutions]
 end
 
 """
@@ -595,9 +653,31 @@ function _get_mask(res, classes, not_classes=[]; branches=1:branch_count(res))
         [res.classes[c] for c in _str_to_vec(classes)],
         [map(.!, res.classes[c]) for c in _str_to_vec(not_classes)],
     )
-    #m = map( x -> [getindex(x, b) for b in [branches...]], map(.*, bools...))
+    return map(x -> x[[branches...]], map(.*, bools...))
+end
 
-    return m = map(x -> x[[branches...]], map(.*, bools...))
+function _get_mask(
+    res::Result{D,Float64,P,F,Sp,Pr,Array{PhysicalPointSolutions,D}},
+    classes,
+    not_classes=[];
+    branches=1:branch_count(res),
+) where {D,P,F,Sp,Pr}
+    br_vec = collect(branches)
+    n_br = length(br_vec)
+    sols = res.solutions
+    out = Array{BitVector,D}(undef, size(sols))
+    pos_cls, neg_cls = _resolve_class_masks(res, classes, not_classes)
+    @inbounds for i in eachindex(sols)
+        ps = sols[i]
+        bv = falses(n_br)
+        for (k, b) in enumerate(br_vec)
+            slot = _branch_slot(ps, b)
+            slot == 0 && continue
+            bv[k] = _slot_in_classes(pos_cls, neg_cls, i, slot)
+        end
+        out[i] = bv
+    end
+    return out
 end
 
 """
@@ -618,6 +698,32 @@ function _apply_mask(solns::Vector{Vector{Vector{T}}}, booleans) where {T}
         for i in eachindex(solns)
     ]
     return new_solns
+end
+
+function _apply_mask_phys(
+    solns::Array{PhysicalPointSolutions,D},
+    booleans::Array{BitVector,D},
+    branches,
+    nvars::Int,
+) where {D}
+    br_vec = collect(branches)
+    nan_vec = fill(NaN, nvars)
+    out = Array{Vector{Vector{Float64}},D}(undef, size(solns))
+    @inbounds for i in eachindex(solns)
+        ps = solns[i]
+        mask = booleans[i]
+        row = Vector{Vector{Float64}}(undef, length(br_vec))
+        for (k, b) in enumerate(br_vec)
+            if mask[k]
+                slot = _branch_slot(ps, b)
+                row[k] = slot == 0 ? nan_vec : Vector{Float64}(ps[slot])
+            else
+                row[k] = nan_vec
+            end
+        end
+        out[i] = row
+    end
+    return out
 end
 
 """
@@ -656,8 +762,13 @@ end
 function get_solutions(
     res::Result; branches=1:branch_count(res), class=["physical", "stable"], not_class=[]
 )
-    Y = _apply_mask(res.solutions, _get_mask(res, class, not_class; branches))
-    return Y
+    mask = _get_mask(res, class, not_class; branches)
+    if res.solutions isa Array{PhysicalPointSolutions}
+        return _apply_mask_phys(
+            res.solutions, mask, branches, length(res.problem.variables)
+        )
+    end
+    return _apply_mask(res.solutions, mask)
 end
 
 """
@@ -723,7 +834,7 @@ function to_lab_frame(soln::OrderedDict, res::Result, nat_var::Num, times)
     return real.(ansatz_trace(soln, res, var, QuestBase.count_derivatives(nat_var), times))
 end
 function to_lab_frame(res::Result, nat_var::Num, times; index::Int, branch::Int)
-    return to_lab_frame(res[index][branch], res, nat_var, times)
+    return to_lab_frame(get_single_solution(res; branch, index), res, nat_var, times)
 end
 
 """
@@ -739,7 +850,7 @@ function to_lab_frame(soln::OrderedDict, res::Result, a::Complex{Num}, times)
     return ansatz_trace(soln, res, Num(only(Symbolics.arguments(part))), k, times)
 end
 function to_lab_frame(res::Result, a::Complex{Num}, times; index::Int, branch::Int)
-    return to_lab_frame(res[index][branch], res, a, times)
+    return to_lab_frame(get_single_solution(res; branch, index), res, a, times)
 end
 
 """

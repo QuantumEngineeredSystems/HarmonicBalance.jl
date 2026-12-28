@@ -1,7 +1,7 @@
 """
     get_steady_states(
         prob::HomotopyContinuationProblem,
-        method::HomotopyContinuationMethod=WarmUp();
+        method::SteadyStateMethod=WarmUp();
         sorting::AbstractSorting=NearestSorting(),
         classification::AbstractClassification=DefaultClassification(),
     )
@@ -18,8 +18,8 @@ Solve `prob` (or `eom` over `swept` with `fixed` parameters held constant) using
 ([`WarmUp`](@ref) or [`Pointwise`](@ref)).
 
 Solver execution and coordinate options (`coordinates`, `executor`, `seed`, `show_progress`,
-`compile`, `verbose`) live on `method`; Jacobian evaluation strategy (`ImplicitJacobian()`
-or `ADJacobian(backend)`) lives on [`HomotopyContinuationProblem`](@ref).
+`compile`, `verbose`, `storage`) live on `method`; Jacobian evaluation strategy
+(`ImplicitJacobian()` or `ADJacobian(backend)`) lives on [`HomotopyContinuationProblem`](@ref).
 
 ### Keyword arguments
 - `sorting`: branch-sorting strategy ([`NearestSorting()`](@ref), [`HilbertSorting()`](@ref),
@@ -54,8 +54,9 @@ function _get_steady_states(
     unique_fixed, input_array = _prepare_input_params(
         prob, swept_parameters, fixed_parameters
     )
+    im_tol = _result_im_tol(classification)
     method.verbose && @info "Find solutions"
-    solutions = _solve_solutions(prob, method, input_array)
+    solutions, cert = _solve_solutions(prob, method, input_array, im_tol)
 
     result = Result(
         solutions,
@@ -66,7 +67,8 @@ function _get_steady_states(
         zeros(Int64, size(solutions)...),
         prob.jacobian,
         HC.seed(method.run),
-        _result_im_tol(classification),
+        im_tol,
+        cert,
     )
 
     method.verbose && @info "Sort solutions"
@@ -153,14 +155,14 @@ function get_steady_states(
 end
 
 function _solve_solutions(
-    prob::HomotopyContinuationProblem, method::HomotopyContinuationMethod, input_array
+    prob::HomotopyContinuationProblem,
+    method::HomotopyContinuationMethod,
+    input_array,
+    im_tol::Float64=DEFAULT_IM_TOL,
 )
-    raw = _solve_sweep(prob, method, input_array)
-    if !any(isempty, raw)
-        return pad_solutions(raw)
-    elseif all(isempty, raw)
-        return raw
-    else
-        return pad_solutions(raw)
+    raw, cert = _solve_sweep(prob, method, input_array, im_tol)
+    if raw isa Array{PhysicalPointSolutions} || all(isempty, raw)
+        return raw, cert
     end
+    return pad_solutions(raw), cert
 end
