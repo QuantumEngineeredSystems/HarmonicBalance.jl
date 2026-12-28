@@ -54,29 +54,29 @@ Harmonic equations:
 
 """
 function get_krylov_equations(
-    diff_eom::DifferentialEquation; order::Integer, fast_time=nothing, slow_time=nothing
+    diff_eom::DifferentialEquation;
+    order::Integer,
+    fast_time::Num=first(get_independent_variables(diff_eom)),
+    slow_time::Num=default_slow_time(),
 )
     ord = Int(order)
     proper_krylov_system(diff_eom, ord)
 
-    st::Num = isnothing(slow_time) ? (@variables T; T) : slow_time
-    ft::Num = isnothing(fast_time) ? get_independent_variables(diff_eom)[1] : fast_time
-
     # check before rearranging: `rearrange_standard!` can hide a variable in a denominator
-    assert_averageable(diff_eom, ft)
+    assert_averageable(diff_eom, fast_time)
 
     # a probe on each natural equation, before dividing by the mass, follows the averaging
     # to give the `probe`
     was_standard = is_rearranged_standard(diff_eom)
-    probed, probes = add_probes(diff_eom, ft)
+    probed, probes = add_probes(diff_eom, fast_time)
     !was_standard && !is_rearranged_standard(probed) && rearrange_standard!(probed)
     dEOM = if was_standard
         copy(diff_eom)
     else
-        _unprobed_copy(probed, probes)
+        unprobed_copy(probed, probes)
     end
-    raw_exprs, transforms, vars, readouts, parameters = _van_der_Pol_field(
-        probed, ft, st; check_harmonic=_has_time_denominator(probed, ft)
+    raw_exprs, transforms, vars, readouts, parameters = van_der_pol_field(
+        probed, fast_time, slow_time; check_harmonic=has_time_denominator(probed, fast_time)
     )
     var_syms = Num[hv.symbol for hv in vars]
     # the ansatz u cos(ωt) - v sin(ωt) of `van_der_Pol` turns into u cos(ωt) + v sin(ωt)
@@ -87,37 +87,16 @@ function get_krylov_equations(
     natural = Int[something(findfirst(isequal(r[2]), outputs)) for r in readouts]
     carriers = FourierComponent[r[3] for r in readouts]
     sources = Int[r[1] for r in readouts]
-    probe_for_var = Union{Nothing,Num}[
-        get(probes, (hv.natural_variable, hv.ω, hv.kind), nothing) for hv in vars
-    ]
     all_probes = collect(values(probes))
-    raw_series = [fourier_series(component, ft) for component in raw_exprs]
+    raw_series = [fourier_series(component, fast_time) for component in raw_exprs]
     coeff_type = coefficient_type(raw_series, transforms)
-    probed_result = lie_transform_probed(
-        raw_series,
-        var_syms,
-        ord,
-        reflected,
-        carriers,
-        natural,
-        sources,
-        probe_for_var,
-        all_probes,
-        coeff_type,
-        transforms,
+    prepared = prepare_lie_inputs(
+        raw_series, var_syms, ord, carriers, coeff_type, transforms
     )
-    rhs_derivs = Equation[Num(0) ~ d(sym, st) for sym in var_syms]
-    if probed_result === nothing
-        averaged, series, last_order = lie_transform(
-            raw_series,
-            var_syms,
-            ord,
-            reflected,
-            carriers,
-            natural,
-            sources,
-            coeff_type,
-            transforms,
+    rhs_derivs = Equation[Num(0) ~ d(sym, slow_time) for sym in var_syms]
+    if !probes_admit_packed_tracking(prepared, all_probes)
+        averaged, series, last_order = dispatch_average_packed(
+            prepared, ord, reflected, natural, sources
         )
         eqs_out = Equation[a ~ eq.rhs for (a, eq) in zip(averaged, rhs_derivs)]
         ansatz = Dict{Num,Vector{FourierComponent}}()
@@ -131,7 +110,16 @@ function get_krylov_equations(
         eom = HarmonicEquation(eqs_out, vars; source=dEOM, parameters, ansatz, last_order)
         return remove_probes!(eom, probes, dEOM)
     end
-    averaged, series, last_order, probe_matrix, series_probes = probed_result
+    atom_index = prepared.atoms.index
+    probe_atom_for_var = Int[
+        let key = (hv.natural_variable, hv.ω, hv.kind)
+            haskey(probes, key) ? get(atom_index, probes[key], 0) : 0
+        end for hv in vars
+    ]
+    all_probe_atoms = Int[atom_index[ξ] for ξ in all_probes if haskey(atom_index, ξ)]
+    averaged, series, last_order, probe_matrix, series_probes = dispatch_average_packed_probed(
+        prepared, ord, reflected, natural, sources, probe_atom_for_var, all_probe_atoms
+    )
     eqs_out = Equation[a ~ eq.rhs for (a, eq) in zip(averaged, rhs_derivs)]
     ansatz = Dict{Num,Vector{FourierComponent}}()
     ansatz_probe = Dict{Num,Matrix{FourierComponent}}()
@@ -163,46 +151,42 @@ function get_krylov_equations(
     )
 end
 
-function _unprobed_copy(probed::DifferentialEquation, probes)
+function unprobed_copy(probed::DifferentialEquation, probes)
     unprobed = copy(probed)
     symbols = Dict{BasicSymbolic{SymReal},Num}(unwrap(ξ) => ξ for ξ in values(probes))
     fallback_rules = Dict{Num,Int}(ξ => 0 for ξ in values(probes))
     for (p, eq) in probed.equations
-        lhs_clean, _ = _split_linear_probes(
-            unwrap(eq.lhs), symbols, fallback_rules; need_derivs=false
-        )
-        rhs_clean, _ = _split_linear_probes(
-            unwrap(eq.rhs), symbols, fallback_rules; need_derivs=false
-        )
+        lhs_clean = strip_probes(unwrap(eq.lhs), symbols, fallback_rules)
+        rhs_clean = strip_probes(unwrap(eq.rhs), symbols, fallback_rules)
         unprobed.equations[p] = Num(lhs_clean) ~ Num(rhs_clean)
     end
     return unprobed
 end
 
-function _has_time_denominator(eom::DifferentialEquation, t::Num)
+function has_time_denominator(eom::DifferentialEquation, t::Num)
     tu = unwrap(t)
     for eq in values(eom.equations)
-        _node_has_time_denominator(unwrap(eq.lhs), tu) && return true
-        _node_has_time_denominator(unwrap(eq.rhs), tu) && return true
+        expression_has_time_denominator(unwrap(eq.lhs), tu) && return true
+        expression_has_time_denominator(unwrap(eq.rhs), tu) && return true
     end
     return false
 end
 
-function _node_has_time_denominator(
+function expression_has_time_denominator(
     node::BasicSymbolic{SymReal}, tu::BasicSymbolic{SymReal}
 )::Bool
     if SymbolicUtils.isdiv(node)
         num, den = QuestBase.numerator_denominator(node)
         QuestBase.occurs_in(tu, den) && return true
-        return _node_has_time_denominator(num, tu)
+        return expression_has_time_denominator(num, tu)
     elseif SymbolicUtils.isadd(node)
         for k in keys(node.dict)
-            _node_has_time_denominator(k, tu) && return true
+            expression_has_time_denominator(k, tu) && return true
         end
     elseif SymbolicUtils.ismul(node)
         for (k, v) in node.dict
             QuestBase.is_negative_real(v) && QuestBase.occurs_in(tu, k) && return true
-            _node_has_time_denominator(k, tu) && return true
+            expression_has_time_denominator(k, tu) && return true
         end
     elseif SymbolicUtils.iscall(node)
         op = SymbolicUtils.operation(node)
@@ -216,7 +200,7 @@ function _node_has_time_denominator(
         end
         for arg in args
             arg isa BasicSymbolic{SymReal} &&
-                _node_has_time_denominator(arg, tu) &&
+                expression_has_time_denominator(arg, tu) &&
                 return true
         end
     end
@@ -250,7 +234,7 @@ function proper_krylov_system(diff_eom::DifferentialEquation, order::Int)
     return nothing
 end
 
-function _vdp_trig_deriv(
+function trig_carrier_derivative(
     ω::Num,
     t::Num,
     k::Int,
@@ -272,7 +256,7 @@ function _vdp_trig_deriv(
     return trig_sign == 1 ? factor : -factor
 end
 
-function _vdp_linear_combo(
+function ansatz_derivative_combination(
     terms::Vector{Tuple{Num,Int,Num,Bool}},
     t::Num,
     k::Int,
@@ -281,7 +265,7 @@ function _vdp_linear_combo(
     acc = Num(0)
     has_term = false
     for (amp, sgn, ω, is_cos) in terms
-        c = _vdp_trig_deriv(ω, t, k, is_cos, trig_cache)
+        c = trig_carrier_derivative(ω, t, k, is_cos, trig_cache)
         isequal(c, 0) && continue
         term = sgn == 1 ? amp * c : -amp * c
         acc = has_term ? acc + term : term
@@ -290,14 +274,14 @@ function _vdp_linear_combo(
     return acc
 end
 
-function _vdp_sub_rhs(rhs, rules::Dict{Num,Num})::Num
+function substitute_van_der_pol_rhs(rhs, rules::Dict{Num,Num})::Num
     u = unwrap(rhs)
     has_d = any(Symbolics.is_derivative, get_variables(u))
     sub = substitute_all(Num(u), rules)
     return has_d ? expand_derivatives(sub) : sub
 end
 
-function _vdp_extract_parameters(
+function extract_van_der_pol_parameters(
     exprs::Vector{Num}, vars::Vector{HarmonicVariable}, ft::Num, st::Num
 )::Vector{Num}
     excluded = Set{BasicSymbolic{SymReal}}()
@@ -309,16 +293,23 @@ function _vdp_extract_parameters(
     params = Num[]
     seen = Set{BasicSymbolic{SymReal}}()
     for expr in exprs
-        _collect_parameters!(params, seen, excluded, unwrap(expr))
+        collect_parameters!(params, seen, excluded, unwrap(expr))
     end
     for hv in vars
-        _collect_parameters!(params, seen, excluded, unwrap(hv.ω); skip_derivatives=false)
+        collect_parameters!(params, seen, excluded, unwrap(hv.ω); skip_derivatives=false)
     end
     return params
 end
 
-struct _VdpBlock
-    kind::UInt8 # 0=unrotated, 1=real2, 2=complex1, 3=general
+@enum VanDerPolBlockKind::UInt8 begin
+    UnrotatedBlock = 0
+    RealSecondOrderBlock = 1
+    ComplexFirstOrderBlock = 2
+    GeneralRotatedBlock = 3
+end
+
+struct VanDerPolBlock
+    kind::VanDerPolBlockKind
     start_idx::Int
     end_idx::Int
     order::Int
@@ -348,7 +339,7 @@ Each read-out `(j, output, carrier)` adds the variable `j` times `carrier` to `o
 `(x, false)` for a real variable or the real part of a complex one, `(x, true)` for its
 imaginary part, in the lab frame.
 """
-function _van_der_Pol_field(
+function van_der_pol_field(
     eom::DifferentialEquation, ft::Num, st::Num; check_harmonic::Bool=true
 )
     orders = QuestBase.derivative_orders(eom)
@@ -368,7 +359,7 @@ function _van_der_Pol_field(
 
     # Block descriptors so we can substitute all states first, then solve each natural
     # variable's derivative block independently (in closed form for standard orders).
-    blocks = _VdpBlock[]
+    blocks = VanDerPolBlock[]
     empty_terms = Vector{Tuple{Num,Int,Num,Bool}}[]
     uv_idx = 1
     a_idx = 1
@@ -396,8 +387,8 @@ function _van_der_Pol_field(
             end
             push!(
                 blocks,
-                _VdpBlock(
-                    0x00,
+                VanDerPolBlock(
+                    UnrotatedBlock,
                     start_idx,
                     length(vars),
                     n,
@@ -421,8 +412,8 @@ function _van_der_Pol_field(
                 nvar, ω, st, SineQuadrature; new_symbol="v" * string(uv_idx)
             )
             u, v = hvar_u.symbol, hvar_v.symbol
-            c = _vdp_trig_deriv(ω, ft, 0, true, trig_cache)
-            s = _vdp_trig_deriv(ω, ft, 0, false, trig_cache)
+            c = trig_carrier_derivative(ω, ft, 0, true, trig_cache)
+            s = trig_carrier_derivative(ω, ft, 0, false, trig_cache)
             x0 = u * c - v * s
             x1 = -ω * u * s - ω * v * c
             x2_frozen = -(ω^2) * x0
@@ -435,8 +426,8 @@ function _van_der_Pol_field(
             uv_idx += 1
             push!(
                 blocks,
-                _VdpBlock(
-                    0x01,
+                VanDerPolBlock(
+                    RealSecondOrderBlock,
                     start_idx,
                     length(vars),
                     2,
@@ -461,8 +452,8 @@ function _van_der_Pol_field(
                 rules[state(im_part, 0)] = v
                 dr_frozen, di_frozen = Num(0), Num(0)
             else
-                c = _vdp_trig_deriv(ω, ft, 0, true, trig_cache)
-                s = _vdp_trig_deriv(ω, ft, 0, false, trig_cache)
+                c = trig_carrier_derivative(ω, ft, 0, true, trig_cache)
+                s = trig_carrier_derivative(ω, ft, 0, false, trig_cache)
                 rules[state(re_part, 0)] = u * c + v * s
                 rules[state(im_part, 0)] = v * c - u * s
                 dr_frozen = -ω * u * s + ω * v * c
@@ -477,8 +468,8 @@ function _van_der_Pol_field(
             uv_idx += 1
             push!(
                 blocks,
-                _VdpBlock(
-                    0x02,
+                VanDerPolBlock(
+                    ComplexFirstOrderBlock,
                     start_idx,
                     length(vars),
                     1,
@@ -546,13 +537,15 @@ function _van_der_Pol_field(
         top_states = Num[state(part, n - 1) for part in parts]
         for (p, part) in enumerate(parts)
             for k in 0:(n - 1)
-                rules[state(part, k)] = _vdp_linear_combo(part_terms[p], ft, k, trig_cache)
+                rules[state(part, k)] = ansatz_derivative_combination(
+                    part_terms[p], ft, k, trig_cache
+                )
             end
         end
         push!(
             blocks,
-            _VdpBlock(
-                0x03,
+            VanDerPolBlock(
+                GeneralRotatedBlock,
                 start_idx,
                 length(vars),
                 n,
@@ -569,44 +562,54 @@ function _van_der_Pol_field(
     raw_exprs = Num[]
     transforms = Vector{FieldTransform}(undef, length(vars))
     for blk in blocks
-        if blk.kind == 0x00
+        if blk.kind == UnrotatedBlock
             idx = blk.start_idx
             n = blk.order
             for top_st in blk.states
                 for _ in 0:(n - 2)
                     push!(raw_exprs, vars[idx + 1].symbol)
-                    transforms[idx] = FieldTransform(0x00, length(raw_exprs), 0, Num(0))
+                    transforms[idx] = FieldTransform(
+                        DirectField, length(raw_exprs), 0, Num(0)
+                    )
                     idx += 1
                 end
-                push!(raw_exprs, _vdp_sub_rhs(dEOM.equations[top_st].rhs, rules))
-                transforms[idx] = FieldTransform(0x00, length(raw_exprs), 0, Num(0))
+                push!(
+                    raw_exprs, substitute_van_der_pol_rhs(dEOM.equations[top_st].rhs, rules)
+                )
+                transforms[idx] = FieldTransform(DirectField, length(raw_exprs), 0, Num(0))
                 idx += 1
             end
-        elseif blk.kind == 0x01
-            rhs_sub = _vdp_sub_rhs(dEOM.equations[blk.states[1]].rhs, rules)
+        elseif blk.kind == RealSecondOrderBlock
+            rhs_sub = substitute_van_der_pol_rhs(dEOM.equations[blk.states[1]].rhs, rules)
             push!(raw_exprs, rhs_sub - blk.frozen1)
             src = length(raw_exprs)
-            transforms[blk.start_idx] = FieldTransform(0x01, src, 0, blk.ω)
-            transforms[blk.start_idx + 1] = FieldTransform(0x02, src, 0, blk.ω)
-        elseif blk.kind == 0x02
-            rhs_r = _vdp_sub_rhs(dEOM.equations[blk.states[1]].rhs, rules)
-            rhs_i = _vdp_sub_rhs(dEOM.equations[blk.states[2]].rhs, rules)
+            transforms[blk.start_idx] = FieldTransform(RealVanDerPolSine, src, 0, blk.ω)
+            transforms[blk.start_idx + 1] = FieldTransform(
+                RealVanDerPolCosine, src, 0, blk.ω
+            )
+        elseif blk.kind == ComplexFirstOrderBlock
+            rhs_r = substitute_van_der_pol_rhs(dEOM.equations[blk.states[1]].rhs, rules)
+            rhs_i = substitute_van_der_pol_rhs(dEOM.equations[blk.states[2]].rhs, rules)
             if iszero(blk.ω)
                 push!(raw_exprs, rhs_r)
                 transforms[blk.start_idx] = FieldTransform(
-                    0x00, length(raw_exprs), 0, Num(0)
+                    DirectField, length(raw_exprs), 0, Num(0)
                 )
                 push!(raw_exprs, rhs_i)
                 transforms[blk.start_idx + 1] = FieldTransform(
-                    0x00, length(raw_exprs), 0, Num(0)
+                    DirectField, length(raw_exprs), 0, Num(0)
                 )
             else
                 push!(raw_exprs, rhs_r - blk.frozen1)
                 src_r = length(raw_exprs)
                 push!(raw_exprs, rhs_i - blk.frozen2)
                 src_i = length(raw_exprs)
-                transforms[blk.start_idx] = FieldTransform(0x03, src_r, src_i, blk.ω)
-                transforms[blk.start_idx + 1] = FieldTransform(0x04, src_r, src_i, blk.ω)
+                transforms[blk.start_idx] = FieldTransform(
+                    ComplexVanDerPolReal, src_r, src_i, blk.ω
+                )
+                transforms[blk.start_idx + 1] = FieldTransform(
+                    ComplexVanDerPolImag, src_r, src_i, blk.ω
+                )
             end
         else
             n = blk.order
@@ -614,15 +617,20 @@ function _van_der_Pol_field(
             block_eqs = Equation[]
             sizehint!(block_eqs, length(block_vars))
             for p in eachindex(blk.states)
-                rhs_top = _vdp_sub_rhs(dEOM.equations[blk.states[p]].rhs, rules)
+                rhs_top = substitute_van_der_pol_rhs(
+                    dEOM.equations[blk.states[p]].rhs, rules
+                )
                 lhs_top =
-                    _vdp_linear_combo(blk.part_dterms[p], ft, n - 1, trig_cache) +
-                    _vdp_linear_combo(blk.part_terms[p], ft, n, trig_cache)
+                    ansatz_derivative_combination(
+                        blk.part_dterms[p], ft, n - 1, trig_cache
+                    ) + ansatz_derivative_combination(blk.part_terms[p], ft, n, trig_cache)
                 push!(block_eqs, lhs_top ~ rhs_top)
                 for k in (n - 2):-1:0
                     push!(
                         block_eqs,
-                        _vdp_linear_combo(blk.part_dterms[p], ft, k, trig_cache) ~ Num(0),
+                        ansatz_derivative_combination(
+                            blk.part_dterms[p], ft, k, trig_cache
+                        ) ~ Num(0),
                     )
                 end
             end
@@ -632,36 +640,49 @@ function _van_der_Pol_field(
             for (offset, eq) in enumerate(block_eom.equations)
                 push!(raw_exprs, eq.lhs)
                 transforms[blk.start_idx + offset - 1] = FieldTransform(
-                    0x00, length(raw_exprs), 0, Num(0)
+                    DirectField, length(raw_exprs), 0, Num(0)
                 )
             end
         end
     end
-    parameters = _vdp_extract_parameters(raw_exprs, vars, ft, st)
+    parameters = extract_van_der_pol_parameters(raw_exprs, vars, ft, st)
     return raw_exprs, transforms, vars, readouts, parameters
 end
 
-_same_frequency(a::Num, b::Num) = isequal(Symbolics.expand(a - b), 0)
-function _simp_amplitude(x::Num)
+same_frequency(a::Num, b::Num) = isequal(Symbolics.expand(a - b), 0)
+function simplify_amplitude(x::Num)
     return iszero(x) ? Num(0) : Symbolics.simplify_fractions(Symbolics.expand(x))
 end
 
-function _unique_frequencies(
+function unique_frequencies(
     real::Vector{FourierComponent}, imaginary::Vector{FourierComponent}
 )
     frequencies = Num[]
     for series in (real, imaginary), c in series
-        any(ν -> _same_frequency(ν, c.frequency), frequencies) ||
+        any(ν -> same_frequency(ν, c.frequency), frequencies) ||
             push!(frequencies, c.frequency)
     end
     return frequencies
 end
 
-function _complex_sidebands(ν::Num, ω::Num, cᵣ::Num, sᵣ::Num, cᵢ::Num, sᵢ::Num)
+function complex_sidebands(ν::Num, ω::Num, cᵣ::Num, sᵣ::Num, cᵢ::Num, sᵢ::Num)
     if isequal(ν, 0)
         return ((ω, cᵣ, cᵢ),)
     end
     return ((ω + ν, (cᵣ - sᵢ) / 2, (cᵢ + sᵣ) / 2), (ω - ν, (cᵣ + sᵢ) / 2, (cᵢ - sᵣ) / 2))
+end
+
+function sum_frequency_quadratures(
+    real::AbstractVector{FourierComponent},
+    imaginary::AbstractVector{FourierComponent},
+    r_idxs::Vector{Int},
+    i_idxs::Vector{Int},
+)
+    cᵣ = sum((real[idx].cosine for idx in r_idxs); init=Num(0))
+    sᵣ = sum((real[idx].sine for idx in r_idxs); init=Num(0))
+    cᵢ = sum((imaginary[idx].cosine for idx in i_idxs); init=Num(0))
+    sᵢ = sum((imaginary[idx].sine for idx in i_idxs); init=Num(0))
+    return cᵣ, sᵣ, cᵢ, sᵢ
 end
 
 """
@@ -676,17 +697,14 @@ function complex_amplitude(
     real::Vector{FourierComponent}, imaginary::Vector{FourierComponent}, ω::Num
 )
     terms = FourierComponent[]
-    for ν in _unique_frequencies(real, imaginary)
-        r_idxs = findall(c -> _same_frequency(c.frequency, ν), real)
-        i_idxs = findall(c -> _same_frequency(c.frequency, ν), imaginary)
-        cᵣ = sum((real[idx].cosine for idx in r_idxs); init=Num(0))
-        sᵣ = sum((real[idx].sine for idx in r_idxs); init=Num(0))
-        cᵢ = sum((imaginary[idx].cosine for idx in i_idxs); init=Num(0))
-        sᵢ = sum((imaginary[idx].sine for idx in i_idxs); init=Num(0))
-        for (frequency, cosine, sine) in _complex_sidebands(ν, ω, cᵣ, sᵣ, cᵢ, sᵢ)
+    for ν in unique_frequencies(real, imaginary)
+        r_idxs = findall(c -> same_frequency(c.frequency, ν), real)
+        i_idxs = findall(c -> same_frequency(c.frequency, ν), imaginary)
+        cᵣ, sᵣ, cᵢ, sᵢ = sum_frequency_quadratures(real, imaginary, r_idxs, i_idxs)
+        for (frequency, cosine, sine) in complex_sidebands(ν, ω, cᵣ, sᵣ, cᵢ, sᵢ)
             # the halves of the lab-frame parts combine into one fraction
-            cosine = _simp_amplitude(cosine)
-            sine = _simp_amplitude(sine)
+            cosine = simplify_amplitude(cosine)
+            sine = simplify_amplitude(sine)
             iszero(cosine) && iszero(sine) && continue
             push!(terms, FourierComponent(frequency, cosine, sine))
         end
@@ -704,48 +722,25 @@ function complex_amplitude_with_probes(
     ncols = size(real_probes, 2)
     terms = FourierComponent[]
     probe_rows = Vector{Vector{FourierComponent}}()
-    for ν in _unique_frequencies(real, imaginary)
-        r_idxs = findall(c -> _same_frequency(c.frequency, ν), real)
-        i_idxs = findall(c -> _same_frequency(c.frequency, ν), imaginary)
-        cᵣ = sum((real[idx].cosine for idx in r_idxs); init=Num(0))
-        sᵣ = sum((real[idx].sine for idx in r_idxs); init=Num(0))
-        cᵢ = sum((imaginary[idx].cosine for idx in i_idxs); init=Num(0))
-        sᵢ = sum((imaginary[idx].sine for idx in i_idxs); init=Num(0))
-
-        pcᵣ = Num[
-            sum((real_probes[idx, j].cosine for idx in r_idxs); init=Num(0)) for
-            j in 1:ncols
+    for ν in unique_frequencies(real, imaginary)
+        r_idxs = findall(c -> same_frequency(c.frequency, ν), real)
+        i_idxs = findall(c -> same_frequency(c.frequency, ν), imaginary)
+        cᵣ, sᵣ, cᵢ, sᵢ = sum_frequency_quadratures(real, imaginary, r_idxs, i_idxs)
+        main_bands = complex_sidebands(ν, ω, cᵣ, sᵣ, cᵢ, sᵢ)
+        probe_bands = [
+            complex_sidebands(
+                ν,
+                ω,
+                sum_frequency_quadratures(
+                    view(real_probes, :, j), view(imaginary_probes, :, j), r_idxs, i_idxs
+                )...,
+            ) for j in 1:ncols
         ]
-        psᵣ = Num[
-            sum((real_probes[idx, j].sine for idx in r_idxs); init=Num(0)) for j in 1:ncols
-        ]
-        pcᵢ = Num[
-            sum((imaginary_probes[idx, j].cosine for idx in i_idxs); init=Num(0)) for
-            j in 1:ncols
-        ]
-        psᵢ = Num[
-            sum((imaginary_probes[idx, j].sine for idx in i_idxs); init=Num(0)) for
-            j in 1:ncols
-        ]
-
-        main_bands = _complex_sidebands(ν, ω, cᵣ, sᵣ, cᵢ, sᵢ)
         for (bi, (frequency, cosine, sine)) in enumerate(main_bands)
-            cosine = _simp_amplitude(cosine)
-            sine = _simp_amplitude(sine)
-            pcos_s = Vector{Num}(undef, ncols)
-            psin_s = Vector{Num}(undef, ncols)
-            for j in 1:ncols
-                if isequal(ν, 0)
-                    pcos_s[j] = _simp_amplitude(pcᵣ[j])
-                    psin_s[j] = _simp_amplitude(pcᵢ[j])
-                elseif bi == 1
-                    pcos_s[j] = _simp_amplitude((pcᵣ[j] - psᵢ[j]) / 2)
-                    psin_s[j] = _simp_amplitude((pcᵢ[j] + psᵣ[j]) / 2)
-                else
-                    pcos_s[j] = _simp_amplitude((pcᵣ[j] + psᵢ[j]) / 2)
-                    psin_s[j] = _simp_amplitude((pcᵢ[j] - psᵣ[j]) / 2)
-                end
-            end
+            cosine = simplify_amplitude(cosine)
+            sine = simplify_amplitude(sine)
+            pcos_s = Num[simplify_amplitude(probe_bands[j][bi][2]) for j in 1:ncols]
+            psin_s = Num[simplify_amplitude(probe_bands[j][bi][3]) for j in 1:ncols]
             if iszero(cosine) && iszero(sine) && all(iszero, pcos_s) && all(iszero, psin_s)
                 continue
             end

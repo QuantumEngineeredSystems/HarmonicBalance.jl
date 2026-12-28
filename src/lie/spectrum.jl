@@ -20,12 +20,11 @@ Base.isempty(s::Spectrum) = isempty(s.cosines) && isempty(s.sines)
 
 coefficient!(d::Dict{FrequencyKey,P}, key::FrequencyKey) where {P} = get!(P, d, key)
 
-function _coefficient_from_buf!(d::Dict{FrequencyKey,P}, buf::FrequencyKey) where {P}
-    p = get(d, buf, nothing)
-    if p === nothing
-        p = P()
-        d[copy(buf)] = p
-    end
+function coefficient_from_buffer!(d::Dict{FrequencyKey,P}, buf::FrequencyKey) where {P}
+    idx = Base.ht_keyindex(d, buf)
+    idx > 0 && return @inbounds d.vals[idx]
+    p = P()
+    d[copy(buf)] = p
     return p
 end
 
@@ -36,35 +35,39 @@ function prune!(s::Spectrum)
     return s
 end
 
-function _set_sum!(buf::FrequencyKey, α::FrequencyKey, β::FrequencyKey)
+function set_frequency_sum!(buf::FrequencyKey, α::FrequencyKey, β::FrequencyKey)
     @inbounds for i in eachindex(buf)
         buf[i] = α[i] + β[i]
     end
     return buf
 end
 
-function _set_diff!(buf::FrequencyKey, α::FrequencyKey, β::FrequencyKey)
+function set_frequency_difference!(buf::FrequencyKey, α::FrequencyKey, β::FrequencyKey)
     @inbounds for i in eachindex(buf)
         buf[i] = α[i] - β[i]
     end
     return buf
 end
 
-function _add_cosine_buf!(
-    s::Spectrum{P}, buf::FrequencyKey, a::P, b::P, weight::C, probe_mask
+function add_cosine_product!(
+    s::Spectrum{P}, buf::FrequencyKey, a::P, b::P, weight::C, probe_filter::ProbeFilter
 ) where {C,P<:Polynomial{C}}
-    _canonicalize!(buf)
-    add_product!(_coefficient_from_buf!(s.cosines, buf), a, b, weight, probe_mask)
+    canonicalize!(buf)
+    add_product!(coefficient_from_buffer!(s.cosines, buf), a, b, weight, probe_filter)
     return s
 end
 
-function _add_sine_buf!(
-    s::Spectrum{P}, buf::FrequencyKey, a::P, b::P, weight::C, probe_mask
+function add_sine_product!(
+    s::Spectrum{P}, buf::FrequencyKey, a::P, b::P, weight::C, probe_filter::ProbeFilter
 ) where {C,P<:Polynomial{C}}
-    flipped = _canonicalize!(buf)
+    flipped = canonicalize!(buf)
     all(iszero, buf) && return s
     add_product!(
-        _coefficient_from_buf!(s.sines, buf), a, b, flipped ? -weight : weight, probe_mask
+        coefficient_from_buffer!(s.sines, buf),
+        a,
+        b,
+        flipped ? -weight : weight,
+        probe_filter,
     )
     return s
 end
@@ -75,7 +78,11 @@ Add `weight * a * b` to `s`, with the products of harmonics turned into sums:
 `cos α sin β = (sin(α+β) - sin(α-β))/2`.
 """
 function add_product!(
-    s::Spectrum{P}, a::Spectrum{P}, b::Spectrum{P}, weight::C, probe_mask=nothing
+    s::Spectrum{P},
+    a::Spectrum{P},
+    b::Spectrum{P},
+    weight::C,
+    probe_filter::ProbeFilter=NoProbeFilter(),
 ) where {C,P<:Polynomial{C}}
     (isempty(a) || isempty(b)) && return s
     nb = length(isempty(a.cosines) ? first(keys(a.sines)) : first(keys(a.cosines)))
@@ -83,30 +90,30 @@ function add_product!(
     half = weight / 2
     for (α, ca) in a.cosines
         for (β, cb) in b.cosines
-            _set_diff!(buf, α, β)
-            _add_cosine_buf!(s, buf, ca, cb, half, probe_mask)
-            _set_sum!(buf, α, β)
-            _add_cosine_buf!(s, buf, ca, cb, half, probe_mask)
+            set_frequency_difference!(buf, α, β)
+            add_cosine_product!(s, buf, ca, cb, half, probe_filter)
+            set_frequency_sum!(buf, α, β)
+            add_cosine_product!(s, buf, ca, cb, half, probe_filter)
         end
         for (β, sb) in b.sines
-            _set_sum!(buf, α, β)
-            _add_sine_buf!(s, buf, ca, sb, half, probe_mask)
-            _set_diff!(buf, α, β)
-            _add_sine_buf!(s, buf, ca, sb, -half, probe_mask)
+            set_frequency_sum!(buf, α, β)
+            add_sine_product!(s, buf, ca, sb, half, probe_filter)
+            set_frequency_difference!(buf, α, β)
+            add_sine_product!(s, buf, ca, sb, -half, probe_filter)
         end
     end
     for (α, sa) in a.sines
         for (β, cb) in b.cosines
-            _set_sum!(buf, α, β)
-            _add_sine_buf!(s, buf, sa, cb, half, probe_mask)
-            _set_diff!(buf, α, β)
-            _add_sine_buf!(s, buf, sa, cb, half, probe_mask)
+            set_frequency_sum!(buf, α, β)
+            add_sine_product!(s, buf, sa, cb, half, probe_filter)
+            set_frequency_difference!(buf, α, β)
+            add_sine_product!(s, buf, sa, cb, half, probe_filter)
         end
         for (β, sb) in b.sines
-            _set_diff!(buf, α, β)
-            _add_cosine_buf!(s, buf, sa, sb, half, probe_mask)
-            _set_sum!(buf, α, β)
-            _add_cosine_buf!(s, buf, sa, sb, -half, probe_mask)
+            set_frequency_difference!(buf, α, β)
+            add_cosine_product!(s, buf, sa, sb, half, probe_filter)
+            set_frequency_sum!(buf, α, β)
+            add_cosine_product!(s, buf, sa, sb, -half, probe_filter)
         end
     end
     return s
@@ -114,35 +121,33 @@ end
 
 "Add the zero-frequency (mean) part of `weight * a * b` to `p`."
 function add_product_mean!(
-    p::P, a::Spectrum{P}, b::Spectrum{P}, weight::C, zero::FrequencyKey, probe_mask=nothing
+    p::P,
+    a::Spectrum{P},
+    b::Spectrum{P},
+    weight::C,
+    zero::FrequencyKey,
+    probe_filter::ProbeFilter=NoProbeFilter(),
 ) where {C,P<:Polynomial{C}}
     (isempty(a) || isempty(b)) && return p
     half = weight / 2
-    if length(a.cosines) <= length(b.cosines)
-        for (α, ca) in a.cosines
-            cb = get(b.cosines, α, nothing)
-            cb === nothing && continue
-            add_product!(p, ca, cb, α == zero ? weight : half, probe_mask)
-        end
+    c_small, c_large = if length(a.cosines) <= length(b.cosines)
+        (a.cosines, b.cosines)
     else
-        for (β, cb) in b.cosines
-            ca = get(a.cosines, β, nothing)
-            ca === nothing && continue
-            add_product!(p, ca, cb, β == zero ? weight : half, probe_mask)
-        end
+        (b.cosines, a.cosines)
     end
-    if length(a.sines) <= length(b.sines)
-        for (α, sa) in a.sines
-            sb = get(b.sines, α, nothing)
-            sb === nothing && continue
-            add_product!(p, sa, sb, half, probe_mask)
-        end
-    else
-        for (β, sb) in b.sines
-            sa = get(a.sines, β, nothing)
-            sa === nothing && continue
-            add_product!(p, sa, sb, half, probe_mask)
-        end
+    for (k, c1) in c_small
+        idx = Base.ht_keyindex(c_large, k)
+        idx > 0 || continue
+        add_product!(
+            p, c1, @inbounds(c_large.vals[idx]), k == zero ? weight : half, probe_filter
+        )
+    end
+    s_small, s_large =
+        length(a.sines) <= length(b.sines) ? (a.sines, b.sines) : (b.sines, a.sines)
+    for (k, s1) in s_small
+        idx = Base.ht_keyindex(s_large, k)
+        idx > 0 || continue
+        add_product!(p, s1, @inbounds(s_large.vals[idx]), half, probe_filter)
     end
     return p
 end
@@ -151,8 +156,7 @@ function derivative(s::Spectrum{P}, atom::Int) where {P}
     result = Spectrum{P}()
     for (target, source) in ((result.cosines, s.cosines), (result.sines, s.sines))
         for (key, p) in source
-            dp = _derivative_nonempty(p, atom)
-            dp === nothing || (target[key] = dp)
+            add_derivative_entry!(target, key, p, atom)
         end
     end
     return result
@@ -203,11 +207,11 @@ function add_lie_derivative!(
     weight::C,
     W::SpectralField{P},
     Z::SpectralField{P},
-    probe_mask=nothing,
+    probe_filter::ProbeFilter=NoProbeFilter(),
 ) where {C,P<:Polynomial{C}}
     for i in eachindex(entry), j in eachindex(Z.components)
-        add_product!(entry[i], W.jacobian[i, j], Z.components[j], weight, probe_mask)
-        add_product!(entry[i], Z.jacobian[i, j], W.components[j], -weight, probe_mask)
+        add_product!(entry[i], W.jacobian[i, j], Z.components[j], weight, probe_filter)
+        add_product!(entry[i], Z.jacobian[i, j], W.components[j], -weight, probe_filter)
     end
     return entry
 end
@@ -219,14 +223,14 @@ function add_lie_derivative_mean!(
     W::SpectralField{P},
     Z::SpectralField{P},
     zero::FrequencyKey,
-    probe_mask=nothing,
+    probe_filter::ProbeFilter=NoProbeFilter(),
 ) where {C,P<:Polynomial{C}}
     for i in eachindex(entry), j in eachindex(Z.components)
         add_product_mean!(
-            entry[i], W.jacobian[i, j], Z.components[j], weight, zero, probe_mask
+            entry[i], W.jacobian[i, j], Z.components[j], weight, zero, probe_filter
         )
         add_product_mean!(
-            entry[i], Z.jacobian[i, j], W.components[j], -weight, zero, probe_mask
+            entry[i], Z.jacobian[i, j], W.components[j], -weight, zero, probe_filter
         )
     end
     return entry

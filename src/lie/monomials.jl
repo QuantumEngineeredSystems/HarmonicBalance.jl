@@ -73,7 +73,7 @@ function canonical(key::FrequencyKey)
 end
 
 "Canonicalize `key` in place and return whether its sign was flipped."
-function _canonicalize!(key::FrequencyKey)::Bool
+function canonicalize!(key::FrequencyKey)::Bool
     @inbounds for value in key
         iszero(value) && continue
         if value < 0
@@ -177,7 +177,7 @@ function sparse_monomial(powers::Dict{Int,Int})
     return sort!([i => e for (i, e) in powers if !iszero(e)]; by=first)
 end
 
-function _add_sparse_power!(m::SparseMonomial, atom::Int, delta::Int)
+function add_sparse_power!(m::SparseMonomial, atom::Int, delta::Int)
     iszero(delta) && return m
     for k in eachindex(m)
         i, e = @inbounds m[k]
@@ -210,7 +210,7 @@ function sparse_terms!(atoms::AtomTable, ::Type{C}, x::Num) where {C}
                 coefficient *= QuestBase.with_const(C, factor)
             else
                 i = atom_index!(atoms, Num(factor))
-                _add_sparse_power!(powers, i, 1)
+                add_sparse_power!(powers, i, 1)
             end
         end
         if SymbolicUtils.isconst(term.denominator)
@@ -219,7 +219,7 @@ function sparse_terms!(atoms::AtomTable, ::Type{C}, x::Num) where {C}
             inverse, inverted = sparse_inverse!(atoms, C, Num(term.denominator))
             coefficient *= inverse
             for (i, e) in inverted
-                _add_sparse_power!(powers, i, e)
+                add_sparse_power!(powers, i, e)
             end
         end
         @inbounds terms[ti] = (powers, coefficient)
@@ -251,12 +251,12 @@ const PackedMonomial{W} = NTuple{W,UInt64}
 # Bucket to multiples of 4 words (16 atoms) so typical systems share one compiled `Val{4}` specialization.
 words_for(atoms::AtomTable) = 4 * max(1, cld(length(atoms.expressions), 16))
 
-slot(atom::Int) = (div(atom - 1, 4) + 1, 16 * mod(atom - 1, 4))
+packed_slot(atom::Int) = (div(atom - 1, 4) + 1, 16 * mod(atom - 1, 4))
 
 function pack(::Val{W}, m::SparseMonomial) where {W}
     words = ntuple(_ -> BIAS_WORD, Val(W))
     for (i, e) in m
-        word, shift = slot(i)
+        word, shift = packed_slot(i)
         delta = reinterpret(UInt64, Int64(e)) << shift
         words = Base.setindex(words, words[word] + delta, word)
     end
@@ -264,7 +264,7 @@ function pack(::Val{W}, m::SparseMonomial) where {W}
 end
 
 function exponent(m::PackedMonomial, atom::Int)
-    word, shift = slot(atom)
+    word, shift = packed_slot(atom)
     return Int((m[word] >> shift) & 0xffff) - Int(SLOT_BIAS)
 end
 
@@ -283,14 +283,14 @@ end
 
 "`m` with the power of `atom` lowered by one."
 function lowered(m::PackedMonomial{W}, atom::Int) where {W}
-    word, shift = slot(atom)
+    word, shift = packed_slot(atom)
     return Base.setindex(m, m[word] - (UInt64(1) << shift), word)
 end
 
 function make_probe_mask(::Val{W}, probe_atoms::Vector{Int}) where {W}
     mask = ntuple(_ -> UInt64(0), Val(W))
     for atom in probe_atoms
-        word, shift = slot(atom)
+        word, shift = packed_slot(atom)
         mask = Base.setindex(mask, mask[word] | (UInt64(0xffff) << shift), word)
     end
     return mask
@@ -312,6 +312,24 @@ function probe_degree(m::PackedMonomial{W}, probe_atoms::Vector{Int}) where {W}
         deg += e
     end
     return deg
+end
+
+abstract type ProbeFilter end
+
+struct NoProbeFilter <: ProbeFilter end
+
+struct LinearProbeFilter{W} <: ProbeFilter
+    mask::NTuple{W,UInt64}
+    atoms::Vector{Int}
+end
+
+function LinearProbeFilter(::Val{W}, probe_atoms::Vector{Int}) where {W}
+    return LinearProbeFilter{W}(make_probe_mask(Val(W), probe_atoms), probe_atoms)
+end
+
+exceeds_probe_order(::PackedMonomial, ::NoProbeFilter) = false
+function exceeds_probe_order(m::PackedMonomial{W}, filter::LinearProbeFilter{W}) where {W}
+    return probe_degree(m, filter.atoms) >= 2
 end
 
 ### Polynomials ###
@@ -355,7 +373,11 @@ end
 
 "`p += weight * a * b`"
 function add_product!(
-    p::Polynomial{C,W}, a::Polynomial{C,W}, b::Polynomial{C,W}, weight::C, ::Nothing=nothing
+    p::Polynomial{C,W},
+    a::Polynomial{C,W},
+    b::Polynomial{C,W},
+    weight::C,
+    ::NoProbeFilter=NoProbeFilter(),
 ) where {C,W}
     for (ma, ca) in a.terms
         wa = weight * ca
@@ -371,8 +393,9 @@ function add_product!(
     a::Polynomial{C,W},
     b::Polynomial{C,W},
     weight::C,
-    probe_mask::NTuple{W,UInt64},
+    probe_filter::LinearProbeFilter{W},
 ) where {C,W}
+    probe_mask = probe_filter.mask
     for (ma, ca) in a.terms
         wa = weight * ca
         if has_probe(ma, probe_mask)
@@ -402,22 +425,26 @@ function times_monomial(
     return result
 end
 
-function _derivative_nonempty(
-    p::Polynomial{C,W}, atom::Int
-)::Union{Nothing,Polynomial{C,W}} where {C,W}
-    isempty(p.terms) && return nothing
+function add_derivative_entry!(
+    target::Dict{FrequencyKey,Polynomial{C,W}},
+    key::FrequencyKey,
+    p::Polynomial{C,W},
+    atom::Int,
+) where {C,W}
+    isempty(p.terms) && return target
     n_nz = 0
     for m in keys(p.terms)
         iszero(exponent(m, atom)) || (n_nz += 1)
     end
-    n_nz == 0 && return nothing
+    n_nz == 0 && return target
     result = Polynomial{C,W}()
     sizehint!(result.terms, n_nz)
     for (m, c) in p.terms
         power = exponent(m, atom)
         iszero(power) || (result.terms[lowered(m, atom)] = c * power)
     end
-    return result
+    target[key] = result
+    return target
 end
 
 function Polynomial{C,W}(terms::Vector{Tuple{SparseMonomial,C}}) where {C,W}
