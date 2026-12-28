@@ -21,7 +21,8 @@ using QuestBase:
     substitute_all,
     remove_brackets,
     declare_variables,
-    dummy_symbolic_Jacobian,
+    placeholder_jacobian,
+    has_probe,
     get_all_terms
 
 # Setup common variables
@@ -31,6 +32,7 @@ using QuestBase:
     # Single equation constructor
     diff_eq1 = DifferentialEquation(d(x, t, 2) + ω0^2 * x ~ F * cos(ω * t), x)
     @test length(diff_eq1.equations) == 1
+    @test !has_probe(diff_eq1)
     @eqtest first(keys(diff_eq1.equations)) == x
 
     # Multiple equations constructor

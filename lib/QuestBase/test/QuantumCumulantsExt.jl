@@ -14,6 +14,7 @@ using Test
     de = QuestBase.DifferentialEquation(eqs_lab)
     @test de isa QuestBase.DifferentialEquation
     @test length(de.equations) == 2
+    @test QuestBase.has_probe(de)
 
     QuestBase.add_harmonic!(de, a, ω)
     @test all(h -> ω in h, values(de.harmonics))
@@ -25,5 +26,5 @@ using Test
     @test length(eom.variables) == 2
     @test length(eom.equations) == 2
     @test size(eom.jacobian) == (2, 2)
-    @test !QuestBase.hasnan(eom.jacobian)
+    @test !QuestBase.has_nan(eom.jacobian)
 end

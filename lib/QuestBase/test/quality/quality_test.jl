@@ -7,10 +7,12 @@ using ModelingToolkitBase: ModelingToolkitBase
 using QuantumCumulants: QuantumCumulants
 
 @testset "Concretely typed" begin
+    @test all_concrete(QuestBase.DifferentialEquation)
     @test all_concrete(QuestBase.HarmonicVariable)
     @test all_concrete(QuestBase.HarmonicEquation{QuestBase.DifferentialEquation})
-    @test all_concrete(QuestBase.SparsePoly{Int128})
-    @test all_concrete(QuestBase.RingAtoms)
+    @test all_concrete(QuestBase.SparsePolynomial{Int128})
+    @test all_concrete(QuestBase.AtomTable)
+    @test all_concrete(QuestBase.DenominatorGroups{Rational{Int}})
 end
 
 @testset "Load-time method invalidations" begin

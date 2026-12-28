@@ -19,8 +19,7 @@ using QuestBase:
     show_ansatz,
     coordinate_transform,
     @eqtest,
-    create_harmonic_variable,
-    get_variables_nums
+    create_harmonic_variable
 
 # Setup
 @variables t T

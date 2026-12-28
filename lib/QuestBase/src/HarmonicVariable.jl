@@ -118,6 +118,36 @@ function show_ansatz(var::HarmonicVariable)
     return string(var.symbol) * "*" * trig * "(" * string(var.ω) * t * ")"
 end
 
+"The conjugate or quadrature partner kind of `kind`, or `Unassigned` if unpaired."
+function partner_kind(kind::HarmonicKind)
+    kind == CosineQuadrature && return SineQuadrature
+    kind == SineQuadrature && return CosineQuadrature
+    kind == RealPart && return ImaginaryPart
+    kind == ImaginaryPart && return RealPart
+    return Unassigned
+end
+
+"""
+$(TYPEDSIGNATURES)
+
+The index in `variables` of the quadrature or complex-amplitude partner of `hv`
+(`CosineQuadrature` <-> `SineQuadrature`, `RealPart` <-> `ImaginaryPart`) sharing the same
+natural variable and frequency, or `0` if `hv` has no partner in `variables`.
+"""
+function harmonic_partner(variables::Vector{HarmonicVariable}, hv::HarmonicVariable)::Int
+    target = partner_kind(hv.kind)
+    target == Unassigned && return 0
+    for i in eachindex(variables)
+        candidate = @inbounds variables[i]
+        if candidate.kind == target &&
+            isequal(candidate.natural_variable, hv.natural_variable) &&
+            isequal(candidate.ω, hv.ω)
+            return i
+        end
+    end
+    return 0
+end
+
 """
 $(TYPEDSIGNATURES)
 
@@ -125,13 +155,8 @@ The index in `variables` of the imaginary part of the complex amplitude whose re
 `real`: the `ImaginaryPart` of the same natural variable and frequency.
 """
 function imaginary_partner(variables::Vector{HarmonicVariable}, real::HarmonicVariable)
-    i = findfirst(variables) do hv
-        return hv.kind == ImaginaryPart &&
-               isequal(hv.natural_variable, real.natural_variable) &&
-               isequal(hv.ω, real.ω)
-    end
-    isnothing(i) &&
-        throw(ArgumentError("The real part $(real.name) has no imaginary part."))
+    i = real.kind == RealPart ? harmonic_partner(variables, real) : 0
+    iszero(i) && throw(ArgumentError("The real part $(real.name) has no imaginary part."))
     return i
 end
 

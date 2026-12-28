@@ -48,15 +48,15 @@ function expanded_terms(x::SymbolicNode)
     return @match x begin
         BSImpl.AddMul(; coeff, dict, variant) => if variant === AddMulVariant.ADD
             terms = ExpandedTerm[]
-            _iszero_val(coeff) || push!(terms, ExpandedTerm(_constant_node(coeff)))
+            is_zero_value(coeff) || push!(terms, ExpandedTerm(constant_node(coeff)))
             for (summand, weight) in dict
                 append_weighted!(terms, expanded_terms(summand), weight)
             end
             terms
         else
             terms = [ExpandedTerm(SymbolicNode[], SYMBOLIC_ONE)]
-            _isone_val(coeff) ||
-                (terms = distribute(terms, [ExpandedTerm(_constant_node(coeff))]))
+            is_one_value(coeff) ||
+                (terms = distribute(terms, [ExpandedTerm(constant_node(coeff))]))
             for (base, exponent) in dict
                 terms = distribute(terms, power_terms(base, exponent))
             end
@@ -80,10 +80,10 @@ end
 function append_weighted!(
     destination::Vector{ExpandedTerm}, terms::Vector{ExpandedTerm}, @nospecialize(weight)
 )
-    if _isone_val(weight)
+    if is_one_value(weight)
         append!(destination, terms)
     else
-        factor = _constant_node(weight)
+        factor = constant_node(weight)
         for term in terms
             push!(
                 destination,
@@ -96,19 +96,19 @@ end
 
 "The expanded terms of `base^exponent` for a numeric `exponent`."
 function power_terms(base::SymbolicNode, @nospecialize(exponent))
-    _isone_val(exponent) && return expanded_terms(base)
-    if _is_inverse_power(exponent)
-        n = _repetitions(exponent)
+    is_one_value(exponent) && return expanded_terms(base)
+    if is_inverse_power(exponent)
+        n = exponent_repetitions(exponent)
         denominator = expanded_expression(power_terms(base, n))
         return [ExpandedTerm(SymbolicNode[], denominator)]
     end
-    _is_distributed_power(exponent) || return [ExpandedTerm(base^_constant_node(exponent))]
-    n = _repetitions(exponent)
+    is_distributed_power(exponent) || return [ExpandedTerm(base^constant_node(exponent))]
+    n = exponent_repetitions(exponent)
     terms = expanded_terms(base)
     if length(terms) == 1
         term = only(terms)
         isequal(term.denominator, SYMBOLIC_ONE) ||
-            return [ExpandedTerm(base^_constant_node(exponent))]
+            return [ExpandedTerm(base^constant_node(exponent))]
         return [ExpandedTerm(repeat(term.factors, n), SYMBOLIC_ONE)]
     end
     powers = terms
@@ -118,7 +118,7 @@ function power_terms(base::SymbolicNode, @nospecialize(exponent))
     return powers
 end
 
-function _expanded_const_rational(x::SymbolicNode)::Tuple{Bool,Rational{Int}}
+function try_exact_rational(x::SymbolicNode)::Tuple{Bool,Rational{Int}}
     v = unwrap_const(x)
     v isa Int && return (true, Rational{Int}(v))
     v isa Rational{Int} && return (true, v)
@@ -126,12 +126,7 @@ function _expanded_const_rational(x::SymbolicNode)::Tuple{Bool,Rational{Int}}
     return (false, 0//1)
 end
 
-@inline function _as_rational_int(@nospecialize(v))::Rational{Int}
-    v isa Int && return Rational{Int}(v)
-    return v::Rational{Int}
-end
-
-function _plain_factors_monomial(factors::Vector{SymbolicNode}, n_plain::Int)::SymbolicNode
+function plain_factors_monomial(factors::Vector{SymbolicNode}, n_plain::Int)::SymbolicNode
     n_plain == 0 && return SYMBOLIC_ONE
     if n_plain == 1
         @inbounds for f in factors
@@ -142,13 +137,12 @@ function _plain_factors_monomial(factors::Vector{SymbolicNode}, n_plain::Int)::S
     sizehint!(powers, n_plain)
     @inbounds for f in factors
         isconst(f) && continue
-        prev = get(powers, f, nothing)
-        powers[f] = prev === nothing ? 1 : (prev::Int + 1)
+        powers[f] = (get(powers, f, 0)::Int) + 1
     end
     return SymbolicUtils.Mul{NUM_VARTYPE}(1, powers; type=Real)
 end
 
-@noinline function _expanded_expression_fallback(terms::Vector{ExpandedTerm})
+@noinline function expanded_expression_fallback(terms::Vector{ExpandedTerm})
     return polynomial(SymbolicNode[term_expression(term) for term in terms])
 end
 
@@ -171,109 +165,34 @@ function expanded_expression(terms::Vector{ExpandedTerm})
     try
         @inbounds for term in terms
             isequal(term.denominator, SYMBOLIC_ONE) ||
-                return _expanded_expression_fallback(terms)
+                return expanded_expression_fallback(terms)
             coeff = 1//1
             n_plain = 0
             for f in term.factors
                 if isconst(f)
-                    ok, r = _expanded_const_rational(f)
-                    ok || return _expanded_expression_fallback(terms)
+                    ok, r = try_exact_rational(f)
+                    ok || return expanded_expression_fallback(terms)
                     coeff *= r
                 elseif is_plain_atom(f)
                     n_plain += 1
                 else
-                    return _expanded_expression_fallback(terms)
+                    return expanded_expression_fallback(terms)
                 end
             end
             iszero(coeff) && continue
             if n_plain == 0
                 constant += coeff
             else
-                mon = _plain_factors_monomial(term.factors, n_plain)
+                mon = plain_factors_monomial(term.factors, n_plain)
                 n += 1
                 ks[n] = mon
                 kh[n] = hash(mon)::UInt
                 vs[n] = number_value(coeff)
             end
         end
-        n == 0 && return _constant_node(number_value(constant))
-        if n < nt
-            resize!(kh, n)
-            resize!(ks, n)
-            resize!(vs, n)
-        end
-        if n > 1
-            _sort_vecdict_arrays!(kh, ks, vs)
-            has_hash_tie = false
-            @inbounds for i in 2:n
-                if kh[i] == kh[i - 1]
-                    has_hash_tie = true
-                    break
-                end
-            end
-            if has_hash_tie
-                out = 0
-                i = 1
-                @inbounds while i <= n
-                    h = kh[i]
-                    j = i + 1
-                    while j <= n && kh[j] == h
-                        j += 1
-                    end
-                    if j - i == 1
-                        out += 1
-                        if out != i
-                            kh[out] = h
-                            ks[out] = ks[i]
-                            vs[out] = vs[i]
-                        end
-                    else
-                        run_start = out + 1
-                        for ii in i:(j - 1)
-                            ki = ks[ii]
-                            vi = _as_rational_int(vs[ii])
-                            merged = false
-                            for jj in run_start:out
-                                if isequal(ks[jj], ki)
-                                    vs[jj] = number_value(_as_rational_int(vs[jj]) + vi)
-                                    merged = true
-                                    break
-                                end
-                            end
-                            if !merged
-                                out += 1
-                                kh[out] = h
-                                ks[out] = ki
-                                vs[out] = vs[ii]
-                            end
-                        end
-                    end
-                    i = j
-                end
-                kept = 0
-                @inbounds for idx in 1:out
-                    if !_iszero_val(vs[idx])
-                        kept += 1
-                        if kept != idx
-                            kh[kept] = kh[idx]
-                            ks[kept] = ks[idx]
-                            vs[kept] = vs[idx]
-                        end
-                    end
-                end
-                kept == 0 && return _constant_node(number_value(constant))
-                if kept != n
-                    resize!(kh, kept)
-                    resize!(ks, kept)
-                    resize!(vs, kept)
-                end
-            end
-        end
+        return build_merged_add!(Rational{Int}, constant, kh, ks, vs, n)
     catch e
         e isa OverflowError || rethrow()
-        return _expanded_expression_fallback(terms)
+        return expanded_expression_fallback(terms)
     end
-    return SymbolicUtils.Add{NUM_VARTYPE}(
-        number_value(constant), SymbolicUtils.ACDict{NUM_VARTYPE}(kh, ks, vs); type=Real
-    )
 end

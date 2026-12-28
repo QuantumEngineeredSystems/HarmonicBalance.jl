@@ -39,13 +39,75 @@ result that is much smaller.
 """
 const BAREISS_PRODUCT_BUDGET = 4_000_000
 
+function solve_linear_blocks(
+    coefficients::AbstractMatrix{SymbolicNode},
+    right_hand_sides::AbstractMatrix{SymbolicNode},
+)::Matrix{Num}
+    rows, columns = size(coefficients)
+    nrhs = size(right_hand_sides, 2)
+    rows == columns == size(right_hand_sides, 1) ||
+        throw(DimensionMismatch("fraction-free linear solve requires a square system"))
+
+    solution = Matrix{Num}(undef, rows, nrhs)
+    for (block_rows, block_columns) in system_blocks(coefficients)
+        active_cols = Int[]
+        for col in 1:nrhs
+            if col == 1 || any(
+                r -> !is_structural_zero(@inbounds(right_hand_sides[r, col])), block_rows
+            )
+                push!(active_cols, col)
+            else
+                for c in block_columns
+                    @inbounds solution[c, col] = Num(SYMBOLIC_ZERO)
+                end
+            end
+        end
+        if length(block_rows) == 1
+            r = @inbounds block_rows[1]
+            c = @inbounds block_columns[1]
+            a = @inbounds coefficients[r, c]
+            if isequal(a, SYMBOLIC_ONE)
+                for col in active_cols
+                    @inbounds solution[c, col] = Num(right_hand_sides[r, col])
+                end
+                continue
+            elseif isequal(a, SYMBOLIC_NEG_ONE)
+                for col in active_cols
+                    @inbounds solution[c, col] = Num(negate_node(right_hand_sides[r, col]))
+                end
+                continue
+            elseif issym(a) || (isconst(a) && !is_structural_zero(a))
+                remaining = Int[]
+                for col in active_cols
+                    rhs = @inbounds right_hand_sides[r, col]
+                    if isequal(rhs, SYMBOLIC_ZERO)
+                        @inbounds solution[c, col] = Num(SYMBOLIC_ZERO)
+                    else
+                        push!(remaining, col)
+                    end
+                end
+                isempty(remaining) && continue
+                active_cols = remaining
+            end
+        end
+        block_sol = bareiss_solve_matrix(
+            coefficients[block_rows, block_columns],
+            right_hand_sides[block_rows, active_cols],
+        )
+        for (j, col) in enumerate(active_cols), (i, c) in enumerate(block_columns)
+            @inbounds solution[c, col] = block_sol[i, j]
+        end
+    end
+    return solution
+end
+
 """
     fraction_free_linear_solve(equations, variables)
 
-Solve a square symbolic linear system using pivoted Bareiss–Jordan elimination.
+Solve a square symbolic linear system using pivoted Bareiss-Jordan elimination.
 
 The coefficients are read into a sparse multivariate polynomial ring over ``ℤ`` after
-clearing row denominators (see [`RingAtoms`](@ref)). Bareiss elimination then performs only
+clearing row denominators (see [`AtomTable`](@ref)). Bareiss elimination then performs only
 exact polynomial divisions and produces one determinant denominator per solution, instead of
 the nested fractions produced by symbolic LU. Every division is exact, since the ring is an
 integral domain, so the solve succeeds on any nonsingular system and only gives up on size
@@ -56,7 +118,7 @@ is eliminated on its own: for a harmonic ansatz that is `n` separate `2 × 2` so
 of one `2n × 2n`.
 """
 function fraction_free_linear_solve(equations, variables)
-    coefficients, right_hand_side = _extract_linear_system(equations, variables)
+    coefficients, right_hand_side = extract_linear_system(equations, variables)
     rows, columns = size(coefficients)
     rows == columns == length(right_hand_side) ||
         throw(DimensionMismatch("fraction-free linear solve requires a square system"))
@@ -72,7 +134,7 @@ function fraction_free_linear_solve(equations, variables)
                 @inbounds solution[c] = Num(rhs)
                 continue
             elseif isequal(a, SYMBOLIC_NEG_ONE)
-                @inbounds solution[c] = Num(_negate_node(rhs))
+                @inbounds solution[c] = Num(negate_node(rhs))
                 continue
             elseif isequal(rhs, SYMBOLIC_ZERO) &&
                 (issym(a) || (isconst(a) && !is_structural_zero(a)))
@@ -89,7 +151,7 @@ end
 
 const SYMBOLIC_NEG_ONE = Const{NUM_VARTYPE}(-1)
 
-@noinline function _fallback_linear_expansion(equations, variables)
+@noinline function fallback_linear_expansion(equations, variables)
     coefficients, offsets, islinear = Symbolics.linear_expansion(equations, variables)
     islinear || throw(ArgumentError("the equation system is not linear in the variables"))
     rows, columns = size(coefficients)
@@ -104,29 +166,31 @@ const SYMBOLIC_NEG_ONE = Const{NUM_VARTYPE}(-1)
     return A, b
 end
 
-@inline function _mul_nodes(a::SymbolicNode, b::SymbolicNode)::SymbolicNode
+@inline function multiply_nodes(a::SymbolicNode, b::SymbolicNode)::SymbolicNode
     isequal(a, SYMBOLIC_ONE) && return b
     isequal(b, SYMBOLIC_ONE) && return a
     (isequal(a, SYMBOLIC_ZERO) || isequal(b, SYMBOLIC_ZERO)) && return SYMBOLIC_ZERO
     return a * b
 end
 
-@inline function _scale_by_number(scale::SymbolicNode, @nospecialize(weight))::SymbolicNode
-    _isone_val(weight) && return scale
-    _iszero_val(weight) && return SYMBOLIC_ZERO
-    isequal(scale, SYMBOLIC_ONE) && return _constant_node(weight)
-    isequal(scale, SYMBOLIC_NEG_ONE) && return _neg_constant_node_val(weight)
-    return scale * _constant_node(weight)
+@inline function scale_node_by_number(
+    scale::SymbolicNode, @nospecialize(weight)
+)::SymbolicNode
+    is_one_value(weight) && return scale
+    is_zero_value(weight) && return SYMBOLIC_ZERO
+    isequal(scale, SYMBOLIC_ONE) && return constant_node(weight)
+    isequal(scale, SYMBOLIC_NEG_ONE) && return negated_constant_node(weight)
+    return scale * constant_node(weight)
 end
 
-@inline function _negate_node(x::SymbolicNode)::SymbolicNode
+@inline function negate_node(x::SymbolicNode)::SymbolicNode
     isequal(x, SYMBOLIC_ZERO) && return SYMBOLIC_ZERO
     isequal(x, SYMBOLIC_ONE) && return SYMBOLIC_NEG_ONE
     isequal(x, SYMBOLIC_NEG_ONE) && return SYMBOLIC_ONE
     return -x
 end
 
-@inline function _push_row_term!(
+@inline function push_row_term!(
     row_single::Vector{SymbolicNode},
     row_multi::Vector{Vector{SymbolicNode}},
     row_counts::Vector{Int},
@@ -150,7 +214,7 @@ end
     return nothing
 end
 
-function _extract_linear!(
+function extract_linear_terms!(
     row_single::Vector{SymbolicNode},
     row_multi::Vector{Vector{SymbolicNode}},
     row_counts::Vector{Int},
@@ -161,33 +225,33 @@ function _extract_linear!(
 )::Bool
     col = get(var_index, node, 0)
     if col != 0
-        _push_row_term!(row_single, row_multi, row_counts, col, scale)
+        push_row_term!(row_single, row_multi, row_counts, col, scale)
         return true
     end
     return @match node begin
         BSImpl.Const(;) || BSImpl.Sym(;) => begin
-            _push_row_term!(
+            push_row_term!(
                 row_single,
                 row_multi,
                 row_counts,
                 rhs_col,
-                _mul_nodes(_negate_node(scale), node),
+                multiply_nodes(negate_node(scale), node),
             )
             true
         end
         BSImpl.AddMul(; coeff, dict, variant) => if variant === AddMulVariant.ADD
-            if !_iszero_val(coeff)
-                _push_row_term!(
+            if !is_zero_value(coeff)
+                push_row_term!(
                     row_single,
                     row_multi,
                     row_counts,
                     rhs_col,
-                    _scale_by_number(_negate_node(scale), coeff),
+                    scale_node_by_number(negate_node(scale), coeff),
                 )
             end
             for (summand, weight) in dict
-                sub_scale = _scale_by_number(scale, weight)
-                _extract_linear!(
+                sub_scale = scale_node_by_number(scale, weight)
+                extract_linear_terms!(
                     row_single,
                     row_multi,
                     row_counts,
@@ -207,31 +271,31 @@ function _extract_linear!(
                 has_var && return false
                 has_var = true
                 var_base = base
-                var_exp_is_one = _isone_val(exponent)
+                var_exp_is_one = is_one_value(exponent)
             end
             if !has_var
-                _push_row_term!(
+                push_row_term!(
                     row_single,
                     row_multi,
                     row_counts,
                     rhs_col,
-                    _mul_nodes(_negate_node(scale), node),
+                    multiply_nodes(negate_node(scale), node),
                 )
                 return true
             end
             var_exp_is_one || return false
             n_other = length(dict) - 1
-            scaled = _scale_by_number(scale, coeff)
+            scaled = scale_node_by_number(scale, coeff)
             other_scale = if n_other == 0
                 scaled
             elseif n_other == 1
                 ofac = SYMBOLIC_ONE
                 for (base, exponent) in dict
                     base === var_base && continue
-                    ofac = _isone_val(exponent) ? base : base^_constant_node(exponent)
+                    ofac = is_one_value(exponent) ? base : base^constant_node(exponent)
                     break
                 end
-                _mul_nodes(scaled, ofac)
+                multiply_nodes(scaled, ofac)
             else
                 factors = SymbolicNode[]
                 sizehint!(factors, n_other + 1)
@@ -240,12 +304,16 @@ function _extract_linear!(
                     base === var_base && continue
                     push!(
                         factors,
-                        _isone_val(exponent) ? base : base^_constant_node(exponent),
+                        if is_one_value(exponent)
+                            base
+                        else
+                            base^constant_node(exponent)
+                        end,
                     )
                 end
                 length(factors) == 1 ? factors[1] : mul_worker(NUM_VARTYPE, factors)
             end
-            _extract_linear!(
+            extract_linear_terms!(
                 row_single,
                 row_multi,
                 row_counts,
@@ -258,27 +326,27 @@ function _extract_linear!(
         BSImpl.Div(; num, den) => begin
             contains_variable(den, var_index) && return false
             if !contains_variable(num, var_index)
-                _push_row_term!(
+                push_row_term!(
                     row_single,
                     row_multi,
                     row_counts,
                     rhs_col,
-                    _mul_nodes(_negate_node(scale), node),
+                    multiply_nodes(negate_node(scale), node),
                 )
                 return true
             end
-            _extract_linear!(
+            extract_linear_terms!(
                 row_single, row_multi, row_counts, num, scale / den, var_index, rhs_col
             )
         end
         BSImpl.Term(;) => begin
             contains_variable(node, var_index) && return false
-            _push_row_term!(
+            push_row_term!(
                 row_single,
                 row_multi,
                 row_counts,
                 rhs_col,
-                _mul_nodes(_negate_node(scale), node),
+                multiply_nodes(negate_node(scale), node),
             )
             true
         end
@@ -286,17 +354,17 @@ function _extract_linear!(
     end
 end
 
-function _extract_linear_system(equations, variables)
+function extract_linear_system(equations, variables)
     rows = length(equations)
     columns = length(variables)
     var_index = Dict{SymbolicNode,Int}()
     sizehint!(var_index, columns)
     for (col, v) in enumerate(variables)
         u = unwrap(v)
-        u isa SymbolicNode || return _fallback_linear_expansion(equations, variables)
+        u isa SymbolicNode || return fallback_linear_expansion(equations, variables)
         var_index[u] = col
     end
-    length(var_index) == columns || return _fallback_linear_expansion(equations, variables)
+    length(var_index) == columns || return fallback_linear_expansion(equations, variables)
 
     rhs_col = columns + 1
     A = Matrix{SymbolicNode}(undef, rows, columns)
@@ -313,7 +381,7 @@ function _extract_linear_system(equations, variables)
             rhs = unwrap(eq.rhs)
             lhs isa SymbolicNode &&
                 rhs isa SymbolicNode &&
-                _extract_linear!(
+                extract_linear_terms!(
                     row_single,
                     row_multi,
                     row_counts,
@@ -322,7 +390,7 @@ function _extract_linear_system(equations, variables)
                     var_index,
                     rhs_col,
                 ) &&
-                _extract_linear!(
+                extract_linear_terms!(
                     row_single,
                     row_multi,
                     row_counts,
@@ -333,7 +401,7 @@ function _extract_linear_system(equations, variables)
                 )
         else
             u = unwrap(eq)
-            u isa SymbolicNode && _extract_linear!(
+            u isa SymbolicNode && extract_linear_terms!(
                 row_single,
                 row_multi,
                 row_counts,
@@ -343,7 +411,7 @@ function _extract_linear_system(equations, variables)
                 rhs_col,
             )
         end
-        ok || return _fallback_linear_expansion(equations, variables)
+        ok || return fallback_linear_expansion(equations, variables)
         for col in 1:columns
             c = row_counts[col]
             A[row, col] = if c == 0
@@ -366,30 +434,17 @@ function _extract_linear_system(equations, variables)
     return A, b
 end
 
-"""
-    solve_linear_system(equations, variables)
-
-Solve the linear system `equations` for `variables`, the kernel behind every `rearrange!`.
-
-The solve is [`fraction_free_linear_solve`](@ref). SymbolicUtils 4 leaves
-`cos(x)^2 + sin(x)^2` standing, and these solutions carry the coefficient determinant in
-their denominator, so the Pythagorean identity is collapsed in both numerator and
-denominator. Without it the expressions grow every time a system is rearranged.
-"""
-function solve_linear_system(equations, variables)
-    solution = fraction_free_linear_solve(equations, variables)
-    den_cache = nothing
+function simplify_linear_solution!(
+    solution::AbstractArray{Num}, denominator_cache::Dict{SymbolicNode,SymbolicNode}
+)
     @inbounds for i in eachindex(solution)
-        s = unwrap(solution[i])
+        s = unwrap(solution[i])::SymbolicNode
         solution[i] = @match s begin
             BSImpl.Div(; num, den) => begin
                 num2 = collapse_pythagorean(num)
-                if den_cache === nothing
-                    den_cache = Dict{SymbolicNode,SymbolicNode}()
-                end
-                den2 = get!(den_cache, den) do
+                den2 = get!(denominator_cache, den) do
                     d1 = collapse_pythagorean(den)
-                    return _trig_complexity(d1) >= 2 ? unwrap(trig_reduce(Num(d1))) : d1
+                    return trig_complexity(d1) >= 2 ? unwrap(trig_reduce(Num(d1))) : d1
                 end
                 if isequal(den2, SYMBOLIC_ONE)
                     Num(num2)
@@ -403,6 +458,43 @@ function solve_linear_system(equations, variables)
         end
     end
     return solution
+end
+
+"""
+    solve_linear_system(equations, variables)
+
+Solve the linear system `equations` for `variables`, the kernel behind every `rearrange!`.
+
+The solve is [`fraction_free_linear_solve`](@ref). SymbolicUtils 4 leaves
+`cos(x)^2 + sin(x)^2` standing, and these solutions carry the coefficient determinant in
+their denominator, so the Pythagorean identity is collapsed in both numerator and
+denominator. Without it the expressions grow every time a system is rearranged.
+"""
+function solve_linear_system(equations, variables)
+    solution = fraction_free_linear_solve(equations, variables)
+    return simplify_linear_solution!(solution, Dict{SymbolicNode,SymbolicNode}())
+end
+
+"""
+Solve `A * x = b` together with `A * X = extra_rhs` using a single linear extraction,
+block decomposition, Bareiss elimination, and shared denominator simplification cache.
+"""
+function solve_linear_system(equations, variables, extra_rhs::AbstractMatrix{Num})
+    coefficients, right_hand_side = extract_linear_system(equations, variables)
+    rows = length(right_hand_side)
+    size(extra_rhs, 1) == rows ||
+        throw(DimensionMismatch("extra_rhs has $(size(extra_rhs, 1)) rows, expected $rows"))
+    extra_cols = size(extra_rhs, 2)
+    rhs_matrix = Matrix{SymbolicNode}(undef, rows, 1 + extra_cols)
+    @inbounds for r in 1:rows
+        rhs_matrix[r, 1] = right_hand_side[r]
+    end
+    @inbounds for col in 1:extra_cols, r in 1:rows
+        rhs_matrix[r, 1 + col] = unwrap(extra_rhs[r, col])
+    end
+    combined = solve_linear_blocks(coefficients, rhs_matrix)
+    simplify_linear_solution!(combined, Dict{SymbolicNode,SymbolicNode}())
+    return combined[:, 1], combined[:, 2:(1 + extra_cols)]
 end
 
 "Is `entry` zero on its face, so the row and column it joins are unrelated?"
@@ -470,98 +562,139 @@ function union_find_root!(parent::Vector{Int}, index::Int)
     return root
 end
 
-@noinline function _bareiss_solve_bigint(
-    atoms::RingAtoms, coefficients::AbstractMatrix, right_hand_side::AbstractVector
+@noinline function bareiss_solve_bigint(
+    atoms::AtomTable, coefficients::AbstractMatrix, right_hand_side::AbstractVector
 )::Vector{Num}
     return Base.invokelatest(
         bareiss_solve_typed, BigInt, atoms, coefficients, right_hand_side
     )::Vector{Num}
 end
 
-"Solve one block `coefficients * x = right_hand_side` by Bareiss–Jordan elimination."
+@noinline function bareiss_solve_matrix_bigint(
+    atoms::AtomTable, coefficients::AbstractMatrix, right_hand_sides::AbstractMatrix
+)::Matrix{Num}
+    return Base.invokelatest(
+        bareiss_solve_matrix_typed, BigInt, atoms, coefficients, right_hand_sides
+    )::Matrix{Num}
+end
+
+"Solve one block `coefficients * x = right_hand_side` by Bareiss-Jordan elimination."
 function bareiss_solve(coefficients::AbstractMatrix, right_hand_side::AbstractVector)
-    atoms = RingAtoms()
+    atoms = AtomTable()
     foreach(entry -> collect_atoms!(atoms, entry), coefficients)
     foreach(entry -> collect_atoms!(atoms, entry), right_hand_side)
     try
         return bareiss_solve_typed(Int128, atoms, coefficients, right_hand_side)
     catch e
         e isa OverflowError || rethrow()
-        return _bareiss_solve_bigint(atoms, coefficients, right_hand_side)
+        return bareiss_solve_bigint(atoms, coefficients, right_hand_side)
+    end
+end
+
+"Solve one block `coefficients * X = right_hand_sides` by Bareiss-Jordan elimination."
+function bareiss_solve_matrix(
+    coefficients::AbstractMatrix, right_hand_sides::AbstractMatrix
+)
+    atoms = AtomTable()
+    foreach(entry -> collect_atoms!(atoms, entry), coefficients)
+    foreach(entry -> collect_atoms!(atoms, entry), right_hand_sides)
+    try
+        return bareiss_solve_matrix_typed(Int128, atoms, coefficients, right_hand_sides)
+    catch e
+        e isa OverflowError || rethrow()
+        return bareiss_solve_matrix_bigint(atoms, coefficients, right_hand_sides)
     end
 end
 
 function bareiss_solve_typed(
     ::Type{C},
-    atoms::RingAtoms,
+    atoms::AtomTable,
     coefficients::AbstractMatrix,
     right_hand_side::AbstractVector,
 ) where {C<:Integer}
+    sol = bareiss_solve_matrix_typed(C, atoms, coefficients, reshape(right_hand_side, :, 1))
+    return vec(sol)
+end
+
+function bareiss_solve_matrix_typed(
+    ::Type{C},
+    atoms::AtomTable,
+    coefficients::AbstractMatrix,
+    right_hand_sides::AbstractMatrix,
+) where {C<:Integer}
     n = size(coefficients, 1)
-    ws = PolyWorkspace{C}(length(atoms.atoms))
-    augmented = Matrix{SparsePoly{C}}(undef, n, n + 1)
-    row_dens = Vector{C}(undef, n + 1)
+    nrhs = size(right_hand_sides, 2)
+    ncols = n + nrhs
+    ws = PolynomialWorkspace{C}(length(atoms.atoms))
+    augmented = Matrix{SparsePolynomial{C}}(undef, n, ncols)
+    row_dens = Vector{C}(undef, ncols)
     for row in 1:n
         L = one(C)
         for column in 1:n
-            p, d = to_ring_frac(C, atoms, coefficients[row, column], ws)
+            p, d = to_ring_fraction(C, atoms, coefficients[row, column], ws)
             augmented[row, column] = p
             row_dens[column] = d
-            L = _ilcm(L, d)
+            L = checked_ring_lcm(L, d)
         end
-        p, d = to_ring_frac(C, atoms, right_hand_side[row], ws)
-        augmented[row, n + 1] = p
-        row_dens[n + 1] = d
-        L = _ilcm(L, d)
+        for col in 1:nrhs
+            p, d = to_ring_fraction(C, atoms, right_hand_sides[row, col], ws)
+            augmented[row, n + col] = p
+            row_dens[n + col] = d
+            L = checked_ring_lcm(L, d)
+        end
         if !isone(L)
-            for column in 1:(n + 1)
+            for column in 1:ncols
                 s = div(L, row_dens[column])
                 isone(s) || (augmented[row, column] = poly_scale(augmented[row, column], s))
             end
         end
     end
 
-    solution = Vector{Num}(undef, n)
+    solution = Matrix{Num}(undef, n, nrhs)
     if n == 1
         den = augmented[1, 1]
         iszero(den) && throw(LinearAlgebra.SingularException(1))
-        return _readout_block!(solution, SparsePoly{C}[augmented[1, 2]], den, atoms)
+        return readout_block!(solution, @view(augmented[:, 2:ncols]), den, atoms)
     elseif n == 2
-        a11, a12, b1 = augmented[1, 1], augmented[1, 2], augmented[1, 3]
-        a21, a22, b2 = augmented[2, 1], augmented[2, 2], augmented[2, 3]
+        a11, a12 = augmented[1, 1], augmented[1, 2]
+        a21, a22 = augmented[2, 1], augmented[2, 2]
         det = poly_sub(
             bareiss_product(a11, a22, 1, 2, ws), bareiss_product(a12, a21, 1, 2, ws)
         )
         iszero(det) && throw(LinearAlgebra.SingularException(2))
-        num1 = poly_sub(
-            bareiss_product(b1, a22, 1, 2, ws), bareiss_product(a12, b2, 1, 2, ws)
-        )
-        num2 = poly_sub(
-            bareiss_product(a11, b2, 1, 2, ws), bareiss_product(b1, a21, 1, 2, ws)
-        )
-        return _readout_block!(solution, SparsePoly{C}[num1, num2], det, atoms)
+        numerators = Matrix{SparsePolynomial{C}}(undef, 2, nrhs)
+        for col in 1:nrhs
+            b1, b2 = augmented[1, 2 + col], augmented[2, 2 + col]
+            numerators[1, col] = poly_sub(
+                bareiss_product(b1, a22, 1, 2, ws), bareiss_product(a12, b2, 1, 2, ws)
+            )
+            numerators[2, col] = poly_sub(
+                bareiss_product(a11, b2, 1, 2, ws), bareiss_product(b1, a21, 1, 2, ws)
+            )
+        end
+        return readout_block!(solution, numerators, det, atoms)
     end
 
     det = bareiss_jordan!(augmented, ws)
-    return _readout_block!(solution, @view(augmented[:, n + 1]), det, atoms)
+    return readout_block!(solution, @view(augmented[:, (n + 1):ncols]), det, atoms)
 end
 
 """
-Bring the augmented matrix `[A | b]` to diagonal form in place by fraction-free
-Gauss–Jordan elimination, returning the common determinant `det(A)`.
+Bring the augmented matrix `[A | B]` to diagonal form in place by fraction-free
+Gauss-Jordan elimination, returning the common determinant `det(A)`.
 
 Columns `1:pivot_index` are never read after step `pivot_index`, so only columns
-`(pivot_index + 1):(n + 1)` are updated. At completion the last column holds `det(A) * x`
-and the final pivot is `det(A)`. Each step divides by the previous pivot, which Sylvester's
-identity guarantees to be exact, so the entries stay polynomials.
+`(pivot_index + 1):ncols` are updated. At completion columns `(n + 1):ncols` hold
+`det(A) * X` and the final pivot is `det(A)`. Each step divides by the previous pivot,
+which Sylvester's identity guarantees to be exact, so the entries stay polynomials.
 """
 function bareiss_jordan!(
-    augmented::Matrix{SparsePoly{C}},
-    ws::PolyWorkspace{C}=PolyWorkspace{C}(augmented[1, 1].nvars),
+    augmented::Matrix{SparsePolynomial{C}},
+    ws::PolynomialWorkspace{C}=PolynomialWorkspace{C}(augmented[1, 1].num_variables),
 ) where {C<:Integer}
     n = size(augmented, 1)
     ncols = size(augmented, 2)
-    m = augmented[1, 1].nvars
+    m = augmented[1, 1].num_variables
     previous_pivot = poly_const(C, m, one(C))
     for pivot_index in 1:n
         pivot_row = bareiss_pivot_row(augmented, pivot_index)
@@ -593,7 +726,7 @@ function bareiss_jordan!(
                         ),
                     )
                 end
-                entry = poly_divexact(numerator, previous_pivot, ws)
+                entry = poly_div_exact(numerator, previous_pivot, ws)
                 length(entry) > BAREISS_TERM_BUDGET && throw(
                     BareissTooLarge(
                         "Bareiss entry reached $(length(entry)) terms at pivot " *
@@ -614,7 +747,7 @@ products that follow stay small. Every candidate is zero when the matrix is sing
 the row returned then holds a zero.
 """
 function bareiss_pivot_row(
-    augmented::Matrix{SparsePoly{C}}, pivot_index::Int
+    augmented::Matrix{SparsePolynomial{C}}, pivot_index::Int
 ) where {C<:Integer}
     best_row = pivot_index
     best_size = typemax(Int)
@@ -631,11 +764,11 @@ end
 
 "Multiply two Bareiss entries, refusing products predicted to be unmanageably wide."
 function bareiss_product(
-    left::SparsePoly{C},
-    right::SparsePoly{C},
+    left::SparsePolynomial{C},
+    right::SparsePolynomial{C},
     pivot_index::Int,
     n::Int,
-    ws::PolyWorkspace{C}=PolyWorkspace{C}(left.nvars),
+    ws::PolynomialWorkspace{C}=PolynomialWorkspace{C}(left.num_variables),
 ) where {C<:Integer}
     predicted = length(left) * length(right)
     predicted > BAREISS_PRODUCT_BUDGET && throw(

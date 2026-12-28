@@ -28,12 +28,12 @@ function drop_powers(expr::SymbolicNode, vars::AbstractVector, deg::Int)
     mdb = min_degree_bound(expr, raw_vars)
     mdb >= deg && return SYMBOLIC_ZERO
     dropped = Ref(false)
-    kept = _expanded_terms_below_checked(expr, raw_vars, deg, dropped, mdb)
+    kept = expanded_terms_below_degree_checked(expr, raw_vars, deg, dropped, mdb)
     dropped[] || return expr
     return expanded_expression(kept)
 end
 
-function _distribute_below(
+function distribute_below_degree(
     a::Vector{Tuple{ExpandedTerm,Int}},
     b::Vector{Tuple{ExpandedTerm,Int}},
     deg::Int,
@@ -52,16 +52,17 @@ function _distribute_below(
     return products
 end
 
-function _power_terms_below(
+function power_terms_below_degree(
     base::SymbolicNode,
     @nospecialize(exponent),
     vars::Set{SymbolicNode},
     deg::Int,
     dropped::Base.RefValue{Bool},
 )
-    _isone_val(exponent) && return _expanded_monotone_below(base, vars, deg, dropped)
-    _is_distributed_power(exponent) || begin
-        t = ExpandedTerm(base^_constant_node(exponent))
+    is_one_value(exponent) &&
+        return expanded_monotone_below_degree(base, vars, deg, dropped)
+    is_distributed_power(exponent) || begin
+        t = ExpandedTerm(base^constant_node(exponent))
         d_rat, _ = monomial_degree(t.factors, vars)
         d = Int(d_rat)
         if d >= deg
@@ -70,8 +71,8 @@ function _power_terms_below(
         end
         return Tuple{ExpandedTerm,Int}[(t, d)]
     end
-    n = _repetitions(exponent)
-    terms = _expanded_monotone_below(base, vars, deg, dropped)
+    n = exponent_repetitions(exponent)
+    terms = expanded_monotone_below_degree(base, vars, deg, dropped)
     isempty(terms) && return terms
     if length(terms) == 1
         term, d1 = only(terms)
@@ -80,9 +81,8 @@ function _power_terms_below(
             dropped[] = true
             return Tuple{ExpandedTerm,Int}[]
         end
-        isequal(term.denominator, SYMBOLIC_ONE) || return Tuple{ExpandedTerm,Int}[(
-            ExpandedTerm(base^_constant_node(exponent)), dn
-        )]
+        isequal(term.denominator, SYMBOLIC_ONE) ||
+            return Tuple{ExpandedTerm,Int}[(ExpandedTerm(base^constant_node(exponent)), dn)]
         return Tuple{ExpandedTerm,Int}[(
             ExpandedTerm(repeat(term.factors, n), SYMBOLIC_ONE), dn
         )]
@@ -94,25 +94,26 @@ function _power_terms_below(
     end
     powers = terms
     for _ in 2:n
-        powers = _distribute_below(powers, terms, deg, dropped)
+        powers = distribute_below_degree(powers, terms, deg, dropped)
         isempty(powers) && return powers
     end
     return powers
 end
 
-function _expanded_monotone_below(
+function expanded_monotone_below_degree(
     x::SymbolicNode, vars::Set{SymbolicNode}, deg::Int, dropped::Base.RefValue{Bool}
 )::Vector{Tuple{ExpandedTerm,Int}}
     return @match x begin
         BSImpl.AddMul(; coeff, dict, variant) => if variant === AddMulVariant.ADD
             terms = Tuple{ExpandedTerm,Int}[]
-            _iszero_val(coeff) || push!(terms, (ExpandedTerm(_constant_node(coeff)), 0))
+            is_zero_value(coeff) ||
+                push!(terms, (ExpandedTerm(constant_node(coeff)), 0))
             for (summand, weight) in dict
-                sub = _expanded_monotone_below(summand, vars, deg, dropped)
-                if _isone_val(weight)
+                sub = expanded_monotone_below_degree(summand, vars, deg, dropped)
+                if is_one_value(weight)
                     append!(terms, sub)
                 else
-                    factor = _constant_node(weight)
+                    factor = constant_node(weight)
                     for (t, d) in sub
                         push!(
                             terms,
@@ -127,14 +128,14 @@ function _expanded_monotone_below(
             terms
         else
             terms = Tuple{ExpandedTerm,Int}[(ExpandedTerm(SymbolicNode[], SYMBOLIC_ONE), 0)]
-            if !_isone_val(coeff)
-                c_term = Tuple{ExpandedTerm,Int}[(ExpandedTerm(_constant_node(coeff)), 0)]
-                terms = _distribute_below(terms, c_term, deg, dropped)
+            if !is_one_value(coeff)
+                c_term = Tuple{ExpandedTerm,Int}[(ExpandedTerm(constant_node(coeff)), 0)]
+                terms = distribute_below_degree(terms, c_term, deg, dropped)
             end
             for (base, exponent) in dict
-                terms = _distribute_below(
+                terms = distribute_below_degree(
                     terms,
-                    _power_terms_below(base, exponent, vars, deg, dropped),
+                    power_terms_below_degree(base, exponent, vars, deg, dropped),
                     deg,
                     dropped,
                 )
@@ -150,11 +151,11 @@ function _expanded_monotone_below(
                         t.factors, denominator_product(t.denominator, denominator)
                     ),
                     d,
-                ) for (t, d) in _expanded_monotone_below(num, vars, deg, dropped)
+                ) for (t, d) in expanded_monotone_below_degree(num, vars, deg, dropped)
             ]
         end
         BSImpl.Term(; f, args) && if f === (^) && isconst(args[2])
-        end => _power_terms_below(args[1], unwrap_const(args[2]), vars, deg, dropped)
+        end => power_terms_below_degree(args[1], unwrap_const(args[2]), vars, deg, dropped)
         _ => begin
             d = x in vars ? 1 : 0
             if d >= deg
@@ -167,7 +168,7 @@ function _expanded_monotone_below(
     end
 end
 
-function _expanded_terms_below(
+function expanded_terms_below_degree(
     expr::SymbolicNode, vars::Set{SymbolicNode}, deg::Int, dropped::Base.RefValue{Bool}
 )::Vector{ExpandedTerm}
     degree_bound(expr, vars) < deg && return expanded_terms(expr)
@@ -176,10 +177,10 @@ function _expanded_terms_below(
         dropped[] = true
         return ExpandedTerm[]
     end
-    return _expanded_terms_below_checked(expr, vars, deg, dropped, mdb)
+    return expanded_terms_below_degree_checked(expr, vars, deg, dropped, mdb)
 end
 
-function _expanded_terms_below_checked(
+function expanded_terms_below_degree_checked(
     expr::SymbolicNode,
     vars::Set{SymbolicNode},
     deg::Int,
@@ -190,9 +191,9 @@ function _expanded_terms_below_checked(
         BSImpl.AddMul(; coeff, dict, variant) && if variant === AddMulVariant.ADD
         end => begin
             terms = ExpandedTerm[]
-            _iszero_val(coeff) || push!(terms, ExpandedTerm(_constant_node(coeff)))
+            is_zero_value(coeff) || push!(terms, ExpandedTerm(constant_node(coeff)))
             for (summand, weight) in dict
-                sub = _expanded_terms_below(summand, vars, deg, dropped)
+                sub = expanded_terms_below_degree(summand, vars, deg, dropped)
                 append_weighted!(terms, sub, weight)
             end
             return terms
@@ -200,7 +201,7 @@ function _expanded_terms_below_checked(
         _ => nothing
     end
     if mdb >= 0
-        pairs = _expanded_monotone_below(expr, vars, deg, dropped)
+        pairs = expanded_monotone_below_degree(expr, vars, deg, dropped)
         return ExpandedTerm[t for (t, _) in pairs]
     end
     all_terms = expanded_terms(expr)
@@ -240,7 +241,7 @@ function min_degree_bound(x::SymbolicNode, vars::Set{SymbolicNode})::Rational{In
     x in vars && return 1//1
     return @match x begin
         BSImpl.AddMul(; coeff, dict, variant) => if variant === AddMulVariant.ADD
-            bound = _iszero_val(coeff) ? 1//0 : 0//1
+            bound = is_zero_value(coeff) ? 1//0 : 0//1
             for summand in keys(dict)
                 b = min_degree_bound(summand, vars)
                 b < bound && (bound = b)
@@ -275,7 +276,7 @@ function power_min_degree_bound(
         e = to_rational_int(exponent)
         return isinteger(e) ? e : -1//0
     end
-    if _is_expanded_power(exponent)
+    if is_positive_integer_power(exponent)
         b = min_degree_bound(base, vars)
         return b == -1//0 ? -1//0 : to_rational_int(exponent) * b
     end
@@ -333,7 +334,7 @@ function power_degree_bound(
     base::SymbolicNode, @nospecialize(exponent), vars::Set{SymbolicNode}
 )
     base in vars && return max(to_rational_int(exponent), 0//1)
-    _is_expanded_power(exponent) || return 0//1
+    is_positive_integer_power(exponent) || return 0//1
     return to_rational_int(exponent) * degree_bound(base, vars)
 end
 
