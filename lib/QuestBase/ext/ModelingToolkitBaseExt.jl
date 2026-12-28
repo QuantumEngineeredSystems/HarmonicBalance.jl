@@ -2,12 +2,14 @@ module ModelingToolkitBaseExt
 
 using DocStringExtensions: TYPEDSIGNATURES
 
-using QuestBase: is_rearranged, rearrange_standard
-
-using HarmonicBalance:
-    HarmonicEquation, get_variables, DifferentialEquation, get_independent_variables
-using HarmonicBalance: first_order_transform!
-using Symbolics: simplify, Equation, substitute, Num, expand, arguments, wrap
+using QuestBase:
+    DifferentialEquation,
+    HarmonicEquation,
+    first_order_transform!,
+    get_independent_variables,
+    is_rearranged,
+    rearrange_standard
+using Symbolics: simplify, Equation, substitute, Num, expand, arguments, wrap, get_variables
 using SymbolicUtils: unwrap
 using ModelingToolkitBase:
     ModelingToolkitBase,
@@ -50,13 +52,13 @@ Creates a `ModelingToolkitBase.System` from a `HarmonicEquation`.
 
 ### Example
 ```julia
-using ModelingToolkitBase
+using HarmonicBalance, ModelingToolkitBase
 
 @variables α ω ω0 F γ t x(t)
 diff_eq = DifferentialEquation(
     d(x, t, 2) + ω0^2 * x + α * x^3 + γ * d(x, t) ~ F * cos(ω * t), x
 )
-add_harmonic!(diff_eq, x, ω) #
+add_harmonic!(diff_eq, x, ω)
 harmonic_eq = get_harmonic_equations(diff_eq)
 
 sys = System(harmonic_eq)
@@ -81,7 +83,7 @@ function ModelingToolkitBase.System(eom::HarmonicEquation)
     time_name = Symbol(first(slow_time))
     slow_time_ivp = only(@independent_variables $time_name)
 
-    # we have the replace the param made with @variables with the ones made with @parameters
+    # we have to replace the param made with @variables with the ones made with @parameters
     par_names = declare_parameter.(eom.parameters)
 
     eqs = deepcopy(eom.equations)
@@ -89,7 +91,6 @@ function ModelingToolkitBase.System(eom::HarmonicEquation)
     eqs = simplify.(expand.(eqs))
     eqs = substitute(eqs, Dict(zip(eom.parameters, par_names)))
 
-    # ∨ mtk v10 need @mtkcompile
     @mtkcompile sys = System(eqs, slow_time_ivp, vars, par_names)
     return sys
 end
@@ -101,7 +102,7 @@ Creates a `ModelingToolkitBase.System` from a `DifferentialEquation`.
 
 ### Example
 ```julia
-using ModelingToolkitBase
+using HarmonicBalance, ModelingToolkitBase
 
 @variables α ω ω0 F γ t x(t)
 diff_eq = DifferentialEquation(
@@ -148,31 +149,6 @@ The parameters `p` can be any map of symbolic variables to values: a `Dict`, or 
 the `in_place` keyword or, equivalently, with the `ODEProblem{iip}` type parameter.
 The entries of `u0` follow `unknowns(System(eom))`; a raw higher-order system includes
 the lowered derivative states in that order.
-
-### Example
-```julia
-using ModelingToolkitBase, StaticArrays
-
-@variables α ω ω0 F γ t x(t)
-diff_eq = DifferentialEquation(
-    d(x, t, 2) + ω0^2 * x + α * x^3 + γ * d(x, t) ~ F * cos(ω * t), x
-)
-
-param = (α => 1.0, ω0 => 1.1, F => 0.01, γ => 0.01, ω => 1.1)
-
-# in place (most performant for large systems)
-ODEProblem(diff_eq, [1.0, 0.0], (0, 100), param)
-
-# out of place (most performant for small systems with StaticArrays)
-ODEProblem(
-    diff_eq, [1.0, 0.0], (0, 100), param;
-    in_place=false, u0_constructor=x -> SVector(x...)
-)
-
-# the in-placeness can also be set with a type parameter
-ODEProblem{false}(diff_eq, [1.0, 0.0], (0, 100), param)
-```
-
 """
 function ModelingToolkitBase.ODEProblem(
     eom::DifferentialEquation, u0, tspan::Tuple, p; in_place::Bool=true, kwargs...

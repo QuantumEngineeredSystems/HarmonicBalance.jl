@@ -3,22 +3,10 @@ name: JET
 on:
   push:
     branches:
-      - 'master'
-    paths:
-      - '.github/workflows/JET.yml'
-      - 'src/**'
-      - 'test/Project.toml'
-      - 'test/quality/JET.jl'
-      - 'Project.toml'
+      - 'main'
   pull_request:
     branches:
-      - 'master'
-    paths:
-      - '.github/workflows/JET.yml'
-      - 'src/**'
-      - 'test/Project.toml'
-      - 'test/quality/JET.jl'
-      - 'Project.toml'
+      - 'main'
     types:
       - opened
       - reopened
@@ -30,8 +18,64 @@ concurrency:
   cancel-in-progress: ${{ startsWith(github.ref, 'refs/pull/') }}
 
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: read
+    outputs:
+      matrix: ${{ steps.set-matrix.outputs.matrix }}
+    steps:
+      - uses: dorny/paths-filter@v3
+        id: filter
+        if: github.event_name == 'pull_request'
+        with:
+          filters: |
+            questbase:
+              - 'lib/QuestBase/**'
+              - 'Project.toml'
+              - '.github/workflows/JET.yml'
+            harmonicbalance:
+              - 'src/**'
+              - 'test/Project.toml'
+              - 'test/quality/JET.jl'
+              - 'Project.toml'
+              - '.github/workflows/JET.yml'
+            harmonicsteadystate:
+              - 'lib/HarmonicSteadyState/**'
+              - 'Project.toml'
+              - '.github/workflows/JET.yml'
+      - id: set-matrix
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            run_qb=true
+            run_hb=true
+            run_hss=true
+          else
+            qb="${{ steps.filter.outputs.questbase }}"
+            hb="${{ steps.filter.outputs.harmonicbalance }}"
+            hss="${{ steps.filter.outputs.harmonicsteadystate }}"
+            run_qb=$([ "$qb" = "true" ] && echo true || echo false)
+            run_hb=$([ "$qb" = "true" ] || [ "$hb" = "true" ] && echo true || echo false)
+            run_hss=$([ "$qb" = "true" ] || [ "$hb" = "true" ] || [ "$hss" = "true" ] && echo true || echo false)
+          fi
+          entries=()
+          if [ "$run_qb" = "true" ]; then
+            entries+=('{"name":"QuestBase","test_project":"lib/QuestBase/test","script":"lib/QuestBase/test/quality/JET.jl"}')
+          fi
+          if [ "$run_hb" = "true" ]; then
+            entries+=('{"name":"HarmonicBalance","test_project":"test","script":"test/quality/JET.jl"}')
+          fi
+          if [ "$run_hss" = "true" ]; then
+            entries+=('{"name":"HarmonicSteadyState","test_project":"lib/HarmonicSteadyState/test","script":"lib/HarmonicSteadyState/test/quality/JET.jl"}')
+          fi
+          joined=$(IFS=,; echo "${entries[*]}")
+          echo "matrix=[$joined]" >> "$GITHUB_OUTPUT"
+
   jet:
-    name: JET - Julia ${{ matrix.version }}
+    needs: changes
+    if: needs.changes.outputs.matrix != '[]'
+    name: JET (${{ matrix.pkg.name }}) - Julia ${{ matrix.version }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
@@ -40,6 +84,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        pkg: ${{ fromJson(needs.changes.outputs.matrix) }}
         version:
           - '1.13'
     steps:
@@ -51,8 +96,7 @@ jobs:
           show-versioninfo: true
           version: ${{ matrix.version }}
       - uses: julia-actions/cache@v3
-      - uses: julia-actions/julia-buildpkg@v1
-      - name: Set up test environment
-        run: julia --project=test -e 'using Pkg; Pkg.develop(PackageSpec(path=pwd())); Pkg.instantiate()'
+      - name: Instantiate workspace
+        run: julia --project=. -e 'using Pkg; Pkg.instantiate()'
       - name: Run JET analysis
-        run: julia --project=test test/quality/JET.jl
+        run: julia --project=${{ matrix.pkg.test_project }} ${{ matrix.pkg.script }}

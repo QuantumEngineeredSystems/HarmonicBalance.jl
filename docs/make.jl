@@ -11,10 +11,13 @@ using DocumenterCitations
 # extensions
 using ModelingToolkit
 using OrdinaryDiffEqTsit5
+using QuantumCumulants
 using SteadyStateDiffEq
 
 TimeEvolution = Base.get_extension(HarmonicSteadyState, :TimeEvolution)
-ModelingToolkitBaseExt = Base.get_extension(HarmonicBalance, :ModelingToolkitBaseExt)
+ModelingToolkitBaseExt = Base.get_extension(QuestBase, :ModelingToolkitBaseExt)
+QuestBaseQuantumCumulantsExt = Base.get_extension(QuestBase, :QuantumCumulantsExt)
+HSSQuantumCumulantsExt = Base.get_extension(HarmonicSteadyState, :QuantumCumulantsExt)
 SteadyStateDiffEqExt = Base.get_extension(HarmonicSteadyState, :SteadyStateDiffEqExt)
 
 bib = CitationBibliography(
@@ -35,17 +38,6 @@ include("make_md_examples.jl")
 
 include("pages.jl")
 
-# Create remotes for Documenter
-using Pkg
-remotes = Dict()
-for ext in [QuestBase, HarmonicSteadyState]
-    str = string(ext)
-    status = sprint(io -> Pkg.status(str; io=io))
-    version = match(r"(v[0-9].[0-9]+.[0-9]+)", status)[1]
-    gh_moi = Documenter.Remotes.GitHub("QuantumEngineeredSystems", str * ".jl")
-    remotes[pkgdir(ext)] = (gh_moi, version)
-end
-
 makedocs(;
     sitename="HarmonicBalance.jl",
     authors="Quest group",
@@ -56,6 +48,8 @@ makedocs(;
             HarmonicSteadyState,
             TimeEvolution,
             ModelingToolkitBaseExt,
+            QuestBaseQuantumCumulantsExt,
+            HSSQuantumCumulantsExt,
             SteadyStateDiffEqExt,
             HarmonicSteadyState.LinearResponse,
             PlotsExt,
@@ -64,12 +58,11 @@ makedocs(;
     ],
     format=DocumenterVitepress.MarkdownVitepress(;
         repo="github.com/QuantumEngineeredSystems/HarmonicBalance.jl",
-        devbranch="master",
+        devbranch="main",
         devurl="dev",
     ),
     checkdocs=:exports,
     pages=pages,
-    remotes=remotes,
     source="src",
     build="build",
     draft=(!CI),
@@ -88,7 +81,7 @@ if CI
     # `build/1`, `build/2`, ... and only this wrapper knows how to deploy each to its folder.
     DocumenterVitepress.deploydocs(;
         repo="github.com/QuantumEngineeredSystems/HarmonicBalance.jl",
-        devbranch="master",
+        devbranch="main",
         target="build",
         branch="gh-pages",
         push_preview=true,
