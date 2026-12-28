@@ -30,12 +30,6 @@ Symbolics = "0c5d862f-8b57-4792-8d23-62f2024744c7"
 Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 TestExtras = "5ed8adda-3752-4e41-b88a-e8b09835ee3a"
 
-[sources]
-HarmonicBalance = {rev = "master", url = "https://github.com/QuantumEngineeredSystems/HarmonicBalance.jl"}
-HarmonicSteadyState = {path = ".."}
-HomotopyContinuation = {url = "https://github.com/oameye/HomotopyContinuation.jl", rev = "main"}
-QuestBase = {rev = "main", url = "https://github.com/QuantumEngineeredSystems/QuestBase.jl"}
-
 [compat]
 Aqua = "0.8.11"
 CheckConcreteStructs = "0.1.0"
@@ -44,10 +38,10 @@ Documenter = "1.4"
 ExplicitImports = "1.11"
 ForwardDiff = "1.4.4"
 FunctionWrappers = "1.1.3"
-HarmonicBalance = "0.18"
+HarmonicBalance = "0.19"
 HomotopyContinuation = "3"
-JET = "0.12"
-Latexify = "0.16"
+JET = "0.12, 0.13"
+Latexify = "0.16, 0.17"
 LinearAlgebra = "1.10"
 LinearSolve = "3.75, 5"
 ModelingToolkitBase = "1"

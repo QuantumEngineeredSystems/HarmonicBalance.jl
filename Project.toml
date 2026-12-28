@@ -1,6 +1,6 @@
 name = "HarmonicBalance"
 uuid = "e13b9ff6-59c3-11ec-14b1-f3d2cc6c135e"
-version = "0.18.0"
+version = "0.19.0"
 authors = ["Orjan Ameye <orjan.ameye@hotmail.com>", "Jan Kosata <kosataj@phys.ethz.ch>", "Javier del Pino <jdelpino@phys.ethz.ch>"]
 
 [deps]
@@ -11,22 +11,20 @@ QuestBase = "7e80f742-43d6-403d-a9ea-981410111d43"
 SymbolicUtils = "d1185830-fcd6-423d-90d6-eec64667417b"
 Symbolics = "0c5d862f-8b57-4792-8d23-62f2024744c7"
 
-[weakdeps]
-ModelingToolkitBase = "7771a370-6774-4173-bd38-47e70ca0b839"
-
-[sources.QuestBase]
-rev = "main"
-url = "https://github.com/QuantumEngineeredSystems/QuestBase.jl"
-
-[extensions]
-ModelingToolkitBaseExt = "ModelingToolkitBase"
-
 [compat]
 DocStringExtensions = "0.9.4, 0.10"
-ModelingToolkitBase = "1"
 OrderedCollections = "1.8, 2"
 PrecompileTools = "1.2"
 QuestBase = "0.6"
 SymbolicUtils = "4"
 Symbolics = "7"
 julia = "~1.13"
+
+[workspace]
+projects = [
+    "test",
+    "lib/QuestBase",
+    "lib/QuestBase/test",
+    "lib/HarmonicSteadyState",
+    "lib/HarmonicSteadyState/test",
+]

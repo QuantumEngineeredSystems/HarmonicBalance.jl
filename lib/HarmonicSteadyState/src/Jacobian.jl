@@ -195,25 +195,7 @@ end
 function _get_J_matrix(eom::HarmonicEquation; order=0)
     vars_simp = Dict([var => remove_brackets(var) for var in get_variables(eom)])
     T = get_independent_variables(eom)[1]
-    # J = Symbolics.jacobian(eom.equations, d(get_variables(eom), T, order))
     J = get_Jacobian(eom.equations, d(get_variables(eom), T, order))
 
     return Symbolics.expand_derivatives.(substitute_all(J, vars_simp)) # a symbolic matrix to be compiled
-end
-
-# ∨ this is atm a temporary duplicate code from HarmonicBalance
-" Get the Jacobian of a set of equations `eqs` with respect to the variables `vars`. "
-function get_Jacobian(eqs::Vector{Num}, vars::Vector{Num})::Matrix{Num}
-    length(eqs) == length(vars) || error("Jacobians are only defined for square systems!")
-    M = Matrix{Num}(undef, length(vars), length(vars))
-
-    for idx in CartesianIndices(M)
-        M[idx] = Symbolics.expand_derivatives(d(eqs[idx[1]], vars[idx[2]]))
-    end
-    return M
-end # TODO should replace with Symbolics.jacobian
-
-function get_Jacobian(eqs::Vector{Symbolics.Equation}, vars::Vector{Num})::Matrix{Num}
-    expr = Num[getfield(eq, :lhs) - getfield(eq, :rhs) for eq in eqs]
-    return get_Jacobian(expr, vars)
 end

@@ -1,6 +1,6 @@
 # # Cumulant approximations for the Kerr parametric oscillator
 
-# Let us compare the higher cumulant approximations for the Kerr parametric oscillator (KPO). The KPO is a model for a cavity with a Kerr nonlinearity and a parametric drive after one applied the Rotating Wave approximation. For this we use the `QuantumCumulants` and the `QuantumCumulantsExt` module in `HarmonicBalance`.
+# Let us compare the higher cumulant approximations for the Kerr parametric oscillator (KPO). The KPO is a model for a cavity with a Kerr nonlinearity and a parametric drive after one applied the Rotating Wave approximation. For this we use `QuantumCumulants` together with the `QuantumCumulantsExt` extensions in `QuestBase` and `HarmonicSteadyState`.
 
 using QuantumCumulants, HarmonicBalance, HarmonicSteadyState, Plots
 

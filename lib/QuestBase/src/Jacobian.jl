@@ -1,4 +1,29 @@
 """
+$(TYPEDSIGNATURES)
+
+Lower higher slow-time derivatives in a rearranged `HarmonicEquation` to auxiliary first-order
+state variables `uˍT1`, `uˍT2`, ..., returning `(states, rates, n_lowered)`.
+"""
+function lower_slow_derivatives(eom::HarmonicEquation)
+    time = only(get_independent_variables(eom))
+    vars = get_variables(eom)
+    orders = collect(values(derivative_orders(eom)))
+    lower = Tuple{Int,Int,Num}[
+        (i, k, Symbolics.variable(Symbol(var_name(vars[i]), "ˍT", k))) for
+        i in eachindex(vars) for k in 1:(orders[i] - 1)
+    ]
+    states = Num[vars; last.(lower)]
+    derivatives = Dict{Num,Num}(d(vars[i], time, k) => s for (i, k, s) in lower)
+    highest = substitute_all(Num.(getfield.(eom.equations, :lhs)), derivatives)
+    # the `k`-th derivative of `u` changes at the rate of the next, the highest by its equation
+    rate(i, k) = k + 1 == orders[i] ? highest[i] : derivatives[d(vars[i], time, k + 1)]
+    rates = vcat(
+        Num[rate(i, 0) for i in eachindex(vars)], Num[rate(i, k) for (i, k, _) in lower]
+    )
+    return states, rates, length(lower)
+end
+
+"""
 $(SIGNATURES)
 
 Obtain the symbolic Jacobian matrix of `eom`, the linearised right-hand side of its
@@ -12,22 +37,9 @@ exponent that the stability analysis drops.
 """
 function get_Jacobian(eom::HarmonicEquation)::Matrix{Num}
     rearr = !is_rearranged(eom) ? rearrange_standard(eom) : eom
-    T = first(get_independent_variables(eom))
     vars = get_variables(eom)
-    orders = collect(values(QuestBase.derivative_orders(eom)))
-    # the derivatives below the order of each variable are states of their own
-    lower = [
-        (i, k, Symbolics.variable(Symbol(var_name(vars[i]), "ˍT", k))) for
-        i in eachindex(vars) for k in 1:(orders[i] - 1)
-    ]
-    derivatives = Dict{Num,Num}(d(vars[i], T, k) => s for (i, k, s) in lower)
-    highest = substitute_all(Num.(getfield.(rearr.equations, :lhs)), derivatives)
-    # the `k`-th derivative of `u` changes at the rate of the next, the highest by its equation
-    rate(i, k) = k + 1 == orders[i] ? highest[i] : derivatives[d(vars[i], T, k + 1)]
-    rates = vcat(
-        Num[rate(i, 0) for i in eachindex(vars)], Num[rate(i, k) for (i, k, _) in lower]
-    )
-    J = get_Jacobian(rates, Num[vars; last.(lower)])
+    states, rates, _ = lower_slow_derivatives(rearr)
+    J = get_Jacobian(rates, states)
     return substitute_all(J, Dict(var => remove_brackets(var) for var in vars))
 end
 
@@ -47,7 +59,7 @@ side, which is a symbolic linear solve. That solve grows combinatorially with th
 the system: a van der Pol ansatz in three harmonics is already prohibitive.
 """
 function add_jacobian!(eom::HarmonicEquation)
-    for (var, order) in QuestBase.derivative_orders(eom)
+    for (var, order) in derivative_orders(eom)
         order > 1 && throw(
             ArgumentError(
                 "The harmonic equations keep the derivative of order $order of $var, so \
@@ -60,32 +72,22 @@ function add_jacobian!(eom::HarmonicEquation)
     jacobian = try
         get_Jacobian(eom)
     catch error
-        error isa QuestBase.BareissTooLarge || rethrow()
+        error isa BareissTooLarge || rethrow()
         @debug "Symbolic Jacobian abandoned, it will be evaluated implicitly" error
         return eom.jacobian
     end
     return eom.jacobian .= jacobian
 end
 
-" Obtain a Jacobian from a `DifferentialEquation` by first converting it into a `HarmonicEquation`. "
-function get_Jacobian(diff_eom::DifferentialEquation)::Matrix{Num}
-    Symbolics.@variables T
-    harmonic_eq = get_harmonic_equations(
-        diff_eom; slow_time=T, fast_time=first(get_independent_variables(diff_eom))
-    )
-    return get_Jacobian(harmonic_eq)
-end
-
-" Get the Jacobian of a set of equations `eqs` with respect to the variables `vars`. "
+"Get the Jacobian of a set of equations `eqs` with respect to the variables `vars`."
 function get_Jacobian(eqs::Vector{Num}, vars::Vector{Num})::Matrix{Num}
     length(eqs) == length(vars) || error("Jacobians are only defined for square systems!")
     M = Matrix{Num}(undef, length(vars), length(vars))
-
     for idx in CartesianIndices(M)
         M[idx] = expand_derivatives(d(eqs[idx[1]], vars[idx[2]]))
     end
     return M
-end # TODO should replace with Symbolics.jacobian
+end
 
 function get_Jacobian(eqs::Vector{Equation}, vars::Vector{Num})::Matrix{Num}
     expr = Num[getfield(eq, :lhs) - getfield(eq, :rhs) for eq in eqs]

@@ -1,24 +1,3 @@
-function add_pairs!(eom::DifferentialEquation, ω_lc::Num)
-    for (var, harmonics) in eom.harmonics, ω in collect(harmonics)
-        QuestBase.add_harmonic!(eom, var, ω + ω_lc)
-        QuestBase.add_harmonic!(eom, var, ω - ω_lc)
-    end
-    return nothing
-end
-
-"""
-    add_pairs!(eom::DifferentialEquation; ω_lc::Num, n=1)
-
-Add a limit cycle harmonic `ω_lc` to the system
-Equivalent to adding `n` pairs of harmonics ω +- ω_lc for each existing ω.
-"""
-function add_pairs!(eom::DifferentialEquation; ω_lc::Num, n::Int=1)
-    foreach(1:n) do k
-        return add_pairs!(eom, ω_lc)
-    end
-    return nothing
-end
-
 """
 $(TYPEDSIGNATURES)
 

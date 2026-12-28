@@ -65,5 +65,4 @@ julia = "~1.13"
 [sources]
 CertifiedIntervals = {url = "https://github.com/oameye/HomotopyContinuation.jl", rev = "main", subdir = "lib/CertifiedIntervals"}
 HomotopyContinuation = {url = "https://github.com/oameye/HomotopyContinuation.jl", rev = "main"}
-QuestBase = {url = "https://github.com/QuantumEngineeredSystems/QuestBase.jl", rev = "main"}
 StraightLinePrograms = {url = "https://github.com/oameye/HomotopyContinuation.jl", rev = "main", subdir = "lib/StraightLinePrograms"}

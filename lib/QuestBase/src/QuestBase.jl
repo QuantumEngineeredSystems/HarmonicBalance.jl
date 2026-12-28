@@ -34,7 +34,8 @@ using Symbolics:
     term,
     operation,
     expand_derivatives,
-    is_derivative
+    is_derivative,
+    lower_varname
 
 include("utils.jl")
 include("Symbolics/Symbolics_utils.jl")
@@ -50,6 +51,7 @@ include("DifferentialEquation.jl")
 include("Variables.jl")
 include("HarmonicVariable.jl")
 include("HarmonicEquation.jl")
+include("Jacobian.jl")
 include("precompile.jl")
 
 # Classical harmonic domain API
@@ -70,6 +72,11 @@ public DifferentialEquation,
     coordinate_transform,
     create_harmonic_variable,
     add_harmonic!,
+    add_pairs!,
+    first_order_transform!,
+    get_Jacobian,
+    add_jacobian!,
+    lower_slow_derivatives,
     get_equations,
     get_independent_variables,
     natural_variables,

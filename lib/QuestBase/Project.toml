@@ -12,12 +12,22 @@ PrecompileTools = "aea7be01-6a6a-4083-8856-8a6e6704d82a"
 SymbolicUtils = "d1185830-fcd6-423d-90d6-eec64667417b"
 Symbolics = "0c5d862f-8b57-4792-8d23-62f2024744c7"
 
+[weakdeps]
+ModelingToolkitBase = "7771a370-6774-4173-bd38-47e70ca0b839"
+QuantumCumulants = "35bcea6d-e19f-57db-af74-8011de6c7255"
+
+[extensions]
+ModelingToolkitBaseExt = "ModelingToolkitBase"
+QuantumCumulantsExt = "QuantumCumulants"
+
 [compat]
 DocStringExtensions = "0.9.4, 0.10"
 LinearAlgebra = "1.10"
+ModelingToolkitBase = "1"
 Moshi = "0.3"
 OrderedCollections = "1.8, 2"
 PrecompileTools = "1.2"
+QuantumCumulants = "0.8"
 SymbolicUtils = "4"
 Symbolics = "7"
 julia = "~1.13"

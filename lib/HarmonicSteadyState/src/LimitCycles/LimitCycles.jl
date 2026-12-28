@@ -3,11 +3,11 @@ module LimitCycles
 using QuestBase:
     QuestBase,
     LimitCycleFrequency,
+    add_pairs!,
     is_in_phase,
     FourierComponent,
     get_all_terms,
     substitute_all,
-    DifferentialEquation,
     HarmonicEquation,
     HarmonicVariable,
     get_independent_variables,

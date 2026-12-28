@@ -25,3 +25,27 @@ Pass `Monodromy(...)` inside `WarmUp(Monodromy(...))` to discover start solution
 ```@docs; canonical=false
 Monodromy
 ```
+
+## Automatic Start-System Selection (`AutoStart`)
+
+`AutoStart` inspects the polynomial structure of the system and picks an appropriate homotopy start system automatically.
+
+```@docs; canonical=false
+AutoStart
+```
+
+## Contractive Reduction (`ContractiveReduction`)
+
+`ContractiveReduction` combines a verified contraction / reduced-order formulation with homotopy solving for larger coupled oscillator systems.
+
+```@docs; canonical=false
+ContractiveReduction
+```
+
+## Adaptive Continuation (`AdaptiveSweep`)
+
+`AdaptiveSweep` tracks branches across a parameter sweep using adaptive step control, optionally paired with certified algebraic verification via [`certify_sweep!`](@ref).
+
+```@docs; canonical=false
+AdaptiveSweep
+```

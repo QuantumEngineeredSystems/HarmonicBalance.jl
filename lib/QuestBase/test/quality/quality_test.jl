@@ -3,6 +3,8 @@ using Test
 using Aqua
 using CheckConcreteStructs: all_concrete
 using ExplicitImports
+using ModelingToolkitBase: ModelingToolkitBase
+using QuantumCumulants: QuantumCumulants
 
 @testset "Concretely typed" begin
     @test all_concrete(QuestBase.HarmonicVariable)
@@ -33,9 +35,25 @@ end
 end
 
 @testset "Code quality" begin
+    ModelingToolkitBaseExt = Base.get_extension(QuestBase, :ModelingToolkitBaseExt)
+    QuantumCumulantsExt = Base.get_extension(QuestBase, :QuantumCumulantsExt)
+
     @test check_no_implicit_imports(QuestBase) === nothing
     @test check_no_stale_explicit_imports(QuestBase) === nothing
     @test check_all_explicit_imports_via_owners(QuestBase) === nothing
     Aqua.test_ambiguities([QuestBase])
-    Aqua.test_all(QuestBase;)
+    Aqua.test_all(QuestBase; persistent_tasks=false)
+    for mod in [ModelingToolkitBaseExt, QuantumCumulantsExt]
+        @test check_no_stale_explicit_imports(mod) === nothing
+        @test check_all_explicit_imports_via_owners(mod) === nothing
+        Aqua.test_all(
+            mod;
+            deps_compat=false,
+            ambiguities=false,
+            piracies=false,
+            stale_deps=false,
+            project_extras=false,
+            persistent_tasks=false,
+        )
+    end
 end

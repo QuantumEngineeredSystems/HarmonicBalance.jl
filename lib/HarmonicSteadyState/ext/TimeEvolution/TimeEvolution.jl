@@ -15,8 +15,7 @@ using HarmonicSteadyState:
 
 using QuestBase:
     QuestBase,
-    d,
-    var_name,
+    lower_slow_derivatives,
     rearrange_standard,
     is_rearranged,
     substitute_all,

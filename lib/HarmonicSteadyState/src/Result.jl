@@ -306,11 +306,23 @@ function phase_diagram(
     return out
 end
 
+"""
+    swept_parameters(res::Result)
+
+Return the swept parameter grid vector for a 1D [`Result`](@ref), or the vector of swept
+parameter grid vectors for higher-dimensional sweeps.
+"""
 function swept_parameters(res::Result{D}) where {D}
     X = collect(values(res.swept_parameters))
     return D == 1 ? X[1] : X
 end
 
+"""
+    swept_parameter(res::Result, x)
+
+Return the vector of grid values for the swept parameter `x` (a symbolic variable or string
+name) stored in `res`.
+"""
 swept_parameter(res::Result, x::Num) = res.swept_parameters[x]
 swept_parameter(res::Result, x::SymbolicUtils.BasicSymbolic) = res.swept_parameters[Num(x)]
 function swept_parameter(res::Result, x::String)

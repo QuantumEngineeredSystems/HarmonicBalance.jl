@@ -5,7 +5,9 @@ using Test
 using Symbolics: Num
 
 @testset "Utilities" begin
-    ModelingToolkitBaseExt = Base.get_extension(HarmonicBalance, :ModelingToolkitBaseExt)
+    ModelingToolkitBaseExt = Base.get_extension(
+        HarmonicBalance.QuestBase, :ModelingToolkitBaseExt
+    )
     @variables τ q(τ) α
     system = System(DifferentialEquation(d(q, τ) ~ α * q, q))
     @test string.(parameters(system)) == ["α"]

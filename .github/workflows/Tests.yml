@@ -4,13 +4,12 @@ on:
     tags:
       - '*'
     branches:
-      - 'master'
+      - 'main'
   pull_request:
     branches:
-      - 'master'
+      - 'main'
+
 concurrency:
-  # Skip intermediate builds: always.
-  # Cancel intermediate builds: only if it is a pull request build.
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ startsWith(github.ref, 'refs/pull/') }}
 
@@ -20,16 +19,75 @@ env:
   OMP_NUM_THREADS: 1
 
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.set-matrix.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v7
+        if: github.event_name == 'pull_request'
+        with:
+          persist-credentials: false
+      - uses: dorny/paths-filter@v3
+        id: filter
+        if: github.event_name == 'pull_request'
+        with:
+          filters: |
+            questbase:
+              - 'lib/QuestBase/**'
+              - 'Project.toml'
+              - '.github/workflows/Tests.yml'
+            harmonicbalance:
+              - 'src/**'
+              - 'ext/**'
+              - 'test/**'
+              - 'Project.toml'
+              - '.github/workflows/Tests.yml'
+            harmonicsteadystate:
+              - 'lib/HarmonicSteadyState/**'
+              - 'Project.toml'
+              - '.github/workflows/Tests.yml'
+      - id: set-matrix
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            run_qb=true
+            run_hb=true
+            run_hss=true
+          else
+            qb="${{ steps.filter.outputs.questbase }}"
+            hb="${{ steps.filter.outputs.harmonicbalance }}"
+            hss="${{ steps.filter.outputs.harmonicsteadystate }}"
+            run_qb=$([ "$qb" = "true" ] && echo true || echo false)
+            run_hb=$([ "$qb" = "true" ] || [ "$hb" = "true" ] && echo true || echo false)
+            run_hss=$([ "$qb" = "true" ] || [ "$hb" = "true" ] || [ "$hss" = "true" ] && echo true || echo false)
+          fi
+          entries=()
+          if [ "$run_qb" = "true" ]; then
+            entries+=('{"name":"QuestBase","project":"lib/QuestBase","coverage_dirs":"lib/QuestBase/src,lib/QuestBase/ext"}')
+          fi
+          if [ "$run_hb" = "true" ]; then
+            entries+=('{"name":"HarmonicBalance","project":".","coverage_dirs":"src"}')
+          fi
+          if [ "$run_hss" = "true" ]; then
+            entries+=('{"name":"HarmonicSteadyState","project":"lib/HarmonicSteadyState","coverage_dirs":"lib/HarmonicSteadyState/src,lib/HarmonicSteadyState/ext"}')
+          fi
+          joined=$(IFS=,; echo "${entries[*]}")
+          echo "matrix=[$joined]" >> "$GITHUB_OUTPUT"
+
   test:
-    name: Julia ${{ matrix.version }} - ${{ matrix.os }} - ${{ matrix.arch }}
+    needs: changes
+    if: needs.changes.outputs.matrix != '[]'
+    name: ${{ matrix.pkg.name }} - Julia ${{ matrix.version }} - ${{ matrix.os }} - ${{ matrix.arch }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 300
-    permissions: # needed to allow julia-actions/cache to proactively delete old caches that it has created
+    permissions:
       actions: write
       contents: read
     strategy:
       fail-fast: false
       matrix:
+        pkg: ${{ fromJson(needs.changes.outputs.matrix) }}
         version:
           - '1.13'
         os:
@@ -47,17 +105,20 @@ jobs:
           arch: ${{ matrix.arch }}
       - uses: julia-actions/cache@v3
       - uses: julia-actions/julia-buildpkg@v1
+        with:
+          project: ${{ matrix.pkg.project }}
       - uses: julia-actions/julia-runtest@v1
         with:
-          # Test Git revisions selected by [sources], including unregistered fixes.
+          project: ${{ matrix.pkg.project }}
           force_latest_compatible_version: false
       - uses: julia-actions/julia-processcoverage@v1
         with:
-          directories: src,ext
+          directories: ${{ matrix.pkg.coverage_dirs }}
       - uses: codecov/codecov-action@v7
         env:
           CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
         with:
           files: lcov.info
-          name: codecov-umbrella
+          flags: ${{ matrix.pkg.name }}
+          name: codecov-${{ matrix.pkg.name }}
           fail_ci_if_error: false

@@ -34,6 +34,7 @@ pages = [
         "Computing Effective System" => "manual/extracting_harmonics.md",
         "Computing Steady States" => "manual/methods.md",
         "Extract the Steady States" => "manual/analyse_solutions.md",
+        "Working with Results" => "manual/results.md",
         "Plotting" => "manual/plotting.md",
         "Time Evolution" => "manual/time_dependent.md",
         "Linear Response" => "manual/linear_response.md",

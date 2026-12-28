@@ -18,6 +18,7 @@ using QuestBase:
     ImaginaryPart,
     imaginary_partner,
     LimitCycleFrequency,
+    get_Jacobian,
     source,
     source_type
 

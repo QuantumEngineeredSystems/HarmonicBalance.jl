@@ -1,20 +1,26 @@
 <img src="./logo.png" width="750" align="top">
 
-[![docs](https://img.shields.io/badge/docs-online-blue.svg)](https://quantumengineeredsystems.github.io/HarmonicBalance.jl/v0.15)
+[![docs](https://img.shields.io/badge/docs-online-blue.svg)](https://quantumengineeredsystems.github.io/HarmonicBalance.jl/stable)
 [![Downloads](https://img.shields.io/badge/dynamic/json?url=http%3A%2F%2Fjuliapkgstats.com%2Fapi%2Fv1%2Ftotal_downloads%2FHarmonicBalance&query=total_requests&label=Downloads)](https://juliapkgstats.com/pkg/HarmonicBalance)
 [![Downloads](https://img.shields.io/badge/dynamic/json?url=http%3A%2F%2Fjuliapkgstats.com%2Fapi%2Fv1%2Fmonthly_downloads%2FHarmonicBalance&query=total_requests&suffix=%2Fmonth&label=Downloads)](https://juliapkgstats.com/pkg/HarmonicBalance)
 
 [![Code Style: Blue](https://img.shields.io/badge/code%20style-blue-4495d1.svg)](https://github.com/invenia/BlueStyle)
 [![Aqua QA](https://raw.githubusercontent.com/JuliaTesting/Aqua.jl/master/badge.svg)](https://github.com/JuliaTesting/Aqua.jl)
 [![JET](https://img.shields.io/badge/%E2%9C%88%EF%B8%8F%20tested%20with%20-%20JET.jl%20-%20red)](https://github.com/aviatesk/JET.jl)
-[![codecov](https://codecov.io/gh/QuantumEngineeredSystems/HarmonicBalance.jl/branch/master/graph/badge.svg)](https://codecov.io/gh/QuantumEngineeredSystems/HarmonicBalance.jl)
+[![codecov](https://codecov.io/gh/QuantumEngineeredSystems/HarmonicBalance.jl/branch/main/graph/badge.svg)](https://codecov.io/gh/QuantumEngineeredSystems/HarmonicBalance.jl)
 
 
-**HarmonicBalance.jl** is a Julia package for solving periodic, nonlinear differential equations using the method of harmonic balance.
+**HarmonicBalance.jl** is a Julia package suite for solving periodic, nonlinear differential equations using the method of harmonic balance.
+
+This repository is a Julia `[workspace]` monorepo hosting three independently registered packages:
+
+- **`HarmonicBalance`** (repository root): derives harmonic-balance and Krylov-Bogoliubov slow-flow equations.
+- **`QuestBase`** (`lib/QuestBase`): shared symbolic representation (`DifferentialEquation`, `HarmonicEquation`, `HarmonicVariable`), symbolic simplification, and SciML / `QuantumCumulants` IR builders.
+- **`HarmonicSteadyState`** (`lib/HarmonicSteadyState`): steady-state homotopy continuation solvers, branch classification, certification, linear response, limit cycles, and plotting.
 
 ## Installation
 
-To install HarmonicBalance.jl, you can use the github repo or the Julia package manager. HarmonicBalance.jl derives the harmonic equations; [HarmonicSteadyState.jl](https://github.com/QuantumEngineeredSystems/HarmonicSteadyState.jl) solves them, so install both:
+Install `HarmonicBalance` and `HarmonicSteadyState` from the Julia General registry (or install any of the three packages independently):
 ```julia
 using Pkg
 Pkg.add(["HarmonicBalance", "HarmonicSteadyState"])

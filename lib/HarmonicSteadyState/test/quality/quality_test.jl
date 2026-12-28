@@ -8,7 +8,6 @@ using HarmonicSteadyState.HomotopyContinuation: System
 using OrdinaryDiffEqTsit5: OrdinaryDiffEqTsit5
 using SteadyStateDiffEq: SteadyStateDiffEq
 using Plots: Plots
-using HarmonicBalance: HarmonicBalance
 using Latexify: Latexify
 
 @testset "Concretely typed" begin

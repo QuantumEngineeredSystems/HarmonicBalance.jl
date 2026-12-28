@@ -1,11 +1,10 @@
 using HarmonicSteadyState
-using HarmonicBalance
 using HarmonicSteadyState: OrderedDict
 using HomotopyContinuation: System, @var, evaluate
+using Symbolics: Num, @variables
 using Test
 
 @testset "Problem without EOM" begin
-    using Symbolics: Num, @variables
     @var hc_x
     F = System([hc_x^2])
 

@@ -25,7 +25,7 @@ get_equations
 get_harmonic_equations
 get_krylov_equations
 add_harmonic!
-HarmonicBalance.add_jacobian!
+QuestBase.add_jacobian!
 ```
 
 ```@docs
@@ -39,11 +39,13 @@ get_variables
 get_steady_states
 ```
 
-### Methods
+### Homotopy Continuation
 
 ```@docs
+HarmonicSteadyState.SteadyStateMethod
 WarmUp
 Pointwise
+AutoStart
 Monodromy
 AutoCoordinates
 WirtingerCoordinates
@@ -55,20 +57,34 @@ HilbertSorting
 NoSorting
 DefaultClassification
 NoClassification
-RadiiPolynomial
+AllSolutions
+PhysicalOnly
+HarmonicSteadyState.PhysicalPointSolutions
 ```
 
 `TotalDegree` and `Polyhedral` are re-exported from `HomotopyContinuation`.
 
+### Contractive Reduction and Adaptive Continuation
+
+```@docs
+ContractiveReduction
+AdaptiveSweep
+```
+
 ### Access solutions
 
 ```@docs
+HarmonicSteadyState.Result
+swept_parameter
+swept_parameters
 get_solutions
 get_branches
 attractors
 phase_diagram
 get_single_solution
 transform_solutions
+HarmonicSteadyState.sort_solutions
+HarmonicSteadyState.sort_solutions!
 ```
 
 ### Classify and certify
@@ -76,6 +92,16 @@ transform_solutions
 ```@docs
 classify_solutions!
 certify_solutions!
+certify_sweep!
+RadiiPolynomial
+AlgebraicKrawczyk
+is_complete
+is_box_complete
+HarmonicSteadyState.CompletenessLevel
+HarmonicSteadyState.CompletenessCertificate
+HarmonicSteadyState.certificate
+HarmonicSteadyState.SlabStatus
+HarmonicSteadyState.SweepCertificate
 get_class
 filter_result!
 ```
@@ -87,6 +113,8 @@ plot
 plot!
 plot_phase_diagram
 plot_spaghetti
+plot_eigenvalues
+plot_linear_response
 ```
 
 ## Limit cycles
@@ -106,7 +134,7 @@ Order = [:type, :function]
 ```
 
 ```@docs
-HarmonicBalance.get_Jacobian
+QuestBase.get_Jacobian
 ```
 
 ## Extensions

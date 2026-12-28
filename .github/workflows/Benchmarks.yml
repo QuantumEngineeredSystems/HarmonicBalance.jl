@@ -2,24 +2,26 @@ name: Benchmark Tracking
 on:
   push:
     branches:
-      - 'master'
+      - 'main'
     paths:
       - '.github/workflows/Benchmarks.yml'
       - 'src/**'
-      - 'ext/**'
-      - 'test/runtests.jl'
-      - 'test/core-test/**'
-      - 'test/ext-test/cpu/**'
+      - 'lib/*/src/**'
+      - 'lib/*/ext/**'
+      - 'benchmarks/**'
       - 'Project.toml'
+      - 'lib/*/Project.toml'
   pull_request:
     branches:
-      - 'master'
+      - 'main'
     paths:
       - '.github/workflows/Benchmarks.yml'
       - 'src/**'
-      - 'ext/**'
-      - 'test/**'
+      - 'lib/*/src/**'
+      - 'lib/*/ext/**'
+      - 'benchmarks/**'
       - 'Project.toml'
+      - 'lib/*/Project.toml'
     types:
       - opened
       - reopened

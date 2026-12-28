@@ -1,6 +1,6 @@
 module HarmonicBalance
 
-using DocStringExtensions: TYPEDSIGNATURES, SIGNATURES
+using DocStringExtensions: TYPEDSIGNATURES
 
 using OrderedCollections: OrderedDict, OrderedSet
 
@@ -21,8 +21,9 @@ using QuestBase:
     get_independent_variables,
     get_equations,
     add_harmonic!,
-    remove_brackets,
-    is_rearranged,
+    first_order_transform!,
+    get_Jacobian,
+    add_jacobian!,
     is_rearranged_standard,
     QuestBase,
     d,
@@ -48,8 +49,6 @@ using Symbolics:
 using SymbolicUtils: SymbolicUtils, BasicSymbolic, SymReal, add_worker, mul_worker, unwrap
 
 # src code
-include("DifferentialEquation.jl")
-include("Jacobian.jl")
 include("HarmonicEquation.jl")
 include("lie/monomials.jl")
 include("lie/reconstruction.jl")
