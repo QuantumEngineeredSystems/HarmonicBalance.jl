@@ -43,7 +43,7 @@ using Test
             eom2, Pointwise(TotalDegree(); show_progress=false), Dict(ω => [0.369]), Dict()
         )
         # Default "physical" classification automatically rejects the 2 spurious M=2 roots
-        real_idx = findall(HarmonicSteadyState._is_physical, res2.solutions[1])
+        real_idx = findall(HarmonicSteadyState.is_physical_solution, res2.solutions[1])
         @test length(real_idx) == 3
         @test count(res2.classes["physical"][1]) == 1
 

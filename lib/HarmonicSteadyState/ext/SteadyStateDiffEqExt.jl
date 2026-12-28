@@ -6,8 +6,6 @@ using HarmonicSteadyState: steady_state_sweep, HarmonicSteadyState
 using SteadyStateDiffEq: solve, NonlinearProblem, SteadyStateProblem, DynamicSS, remake
 using LinearAlgebra: norm, eigvals
 using SteadyStateDiffEq.SciMLBase.SciMLStructures: Tunable, replace
-# using NonlinearSolve.NonlinearSolveBase.Utils: evaluate_f
-# evaluate_f(prob_np,[0])
 
 """
     steady_state_sweep(prob::SteadyStateProblem, alg::DynamicSS; varied::Pair, kwargs...)
@@ -27,7 +25,7 @@ function HarmonicSteadyState.steady_state_sweep(
     result = [similar(prob.u0) for _ in sweep_range]
 
     foreach(pairs(sweep_range)) do (i, value)
-        u0 = i == 1 ? [0.0, 0.0] : result[i - 1]
+        u0 = i == 1 ? zero(prob.u0) : result[i - 1]
         # make type-stable: FD.Dual or Float
         p = get_new_parameters(prob, varied_idx, value)
         sol = solve(remake(prob; p, u0), alg; kwargs...)
@@ -58,7 +56,7 @@ function HarmonicSteadyState.steady_state_sweep(
     result = [similar(prob_np.u0) for _ in sweep_range]
 
     foreach(pairs(sweep_range)) do (i, value)
-        u0 = i == 1 ? Base.zeros(length(prob_np.u0)) : result[i - 1]
+        u0 = i == 1 ? zero(prob_np.u0) : result[i - 1]
         # make type-stable: FD.Dual or Float
         p = get_new_parameters(prob_np, varied_idx, value)
         sol_nn = solve(remake(prob_np; p, u0), alg_np; kwargs...)
@@ -86,12 +84,6 @@ end
 function get_new_parameters(prob, varied_idx, value)
     # make type-stable: FD.Dual or Float
     if hasfield(typeof(prob.p), :tunable)
-        # rest = map(filter(x -> x != :tunable, propertynames(prob.p))) do prop
-        #     getproperty(prob.p, prop)
-        # end
-
-        # all(isempty.(rest)) || error("Only tunable parameters are supported")
-
         old_parameters_values = prob.p.tunable
         parameter_values = eltype(old_parameters_values)[
             i == varied_idx ? value : x for (i, x) in enumerate(old_parameters_values)

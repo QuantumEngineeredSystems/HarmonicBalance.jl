@@ -12,7 +12,7 @@ HSS = HarmonicSteadyState
 # longer builds it; `solves without the rearranged Jacobian` below covers that case instead.
 function worst_disagreement(heq, swept, fixed)
     sw, fx = HSS.promote_types(OrderedDict(swept), OrderedDict(fixed))
-    vars = HSS._free_symbols(heq, sw)
+    vars = HSS.free_symbols(heq, sw)
     rearranged = HSS.compile_matrix(HB.get_Jacobian(heq), vars; rules=fx)
     implicit = HSS.get_implicit_Jacobian(heq; sym_order=vars, rules=fx)
 
@@ -68,7 +68,7 @@ end
 end
 
 @testset "padded solutions give a NaN Jacobian, not an error" begin
-    # `pad_solutions` fills short parameter points with NaN, and `_is_stable` evaluates the
+    # `pad_solutions` fills short parameter points with NaN, and `is_stable_solution` evaluates the
     # Jacobian at those entries. The factorisation must return NaN there rather than throw.
     @variables α ω ω0 F γ t x(t)
     duffing = DifferentialEquation(
@@ -80,7 +80,7 @@ end
         OrderedDict(ω => collect(range(0.9, 1.1, 5))),
         OrderedDict(ω0 => 1.0, α => 1.0, γ => 0.01, F => 0.01),
     )
-    jac = HSS.get_implicit_Jacobian(heq; sym_order=HSS._free_symbols(heq, sw), rules=fx)
+    jac = HSS.get_implicit_Jacobian(heq; sym_order=HSS.free_symbols(heq, sw), rules=fx)
     padded = ComplexF64[NaN, NaN, 1.0]
     @test all(isnan, jac(padded))
 end
@@ -136,7 +136,7 @@ end
     fixed = (ω0 => 1.0, α => 1.0, γ => 0.01, η => 0.01, F => 0.01)
 
     sw, fx = HSS.promote_types(OrderedDict(swept), OrderedDict(fixed))
-    vars = HSS._free_symbols(heq, sw)
+    vars = HSS.free_symbols(heq, sw)
     implicit = HSS.get_implicit_Jacobian(heq; sym_order=vars, rules=fx)
     ad = HSS.get_ad_Jacobian(heq; sym_order=vars, rules=fx, backend=AutoForwardDiff())
 

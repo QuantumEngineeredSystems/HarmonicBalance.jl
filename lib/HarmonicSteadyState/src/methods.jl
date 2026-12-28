@@ -174,35 +174,34 @@ function AlgebraicKrawczyk(;
 end
 
 """
-    RadiiPolynomial(; max_harmonic=nothing, refine=true, im_tol=nothing)
+    RadiiPolynomial(; max_harmonic=0, refine=true, im_tol=NaN)
 
 Certify physical steady states against the underlying ODE using damped Fourier-Newton
 refinement followed by the Fourier-space ``\\ell^1`` radii-polynomial (Urabe /
 Newton-Kantorovich) theorem.
 
-- `max_harmonic`: finite Fourier cutoff (defaults to an adaptive value based on the ansatz).
+- `max_harmonic`: finite Fourier cutoff (`0` selects an adaptive cutoff based on the ansatz).
 - `refine`: refine each candidate via Fourier-Newton before certifying and deduplicate
   multiple HB roots converging to the same periodic orbit.
-- `im_tol`: imaginary-part tolerance for physicality (`nothing` inherits `res.im_tol`).
+- `im_tol`: imaginary-part tolerance for physicality (`NaN` inherits `res.im_tol`).
 """
 struct RadiiPolynomial <: AbstractCertifier
-    max_harmonic::Union{Nothing,Int}
+    max_harmonic::Int
     refine::Bool
-    im_tol::Union{Nothing,Float64}
+    im_tol::Float64
+    function RadiiPolynomial(max_harmonic::Int, refine::Bool, im_tol::Real)
+        max_harmonic >= 0 ||
+            throw(ArgumentError("`max_harmonic` must be >= 0 (`0` for adaptive cutoff)."))
+        return new(max_harmonic, refine, Float64(im_tol))
+    end
 end
-function RadiiPolynomial(;
-    max_harmonic::Union{Nothing,Int}=nothing,
-    refine::Bool=true,
-    im_tol::Union{Nothing,Real}=nothing,
-)
-    return RadiiPolynomial(
-        max_harmonic, refine, isnothing(im_tol) ? nothing : Float64(im_tol)
-    )
+function RadiiPolynomial(; max_harmonic::Int=0, refine::Bool=true, im_tol::Real=NaN)
+    return RadiiPolynomial(max_harmonic, refine, im_tol)
 end
 
-_normalize_actions(::Tuple{}) = ()
-_normalize_actions(actions::Tuple) = actions
-_normalize_actions(action) = (action,)
+normalize_group_actions(::Tuple{}) = ()
+normalize_group_actions(actions::Tuple) = actions
+normalize_group_actions(action) = (action,)
 
 """
     Monodromy(; group_actions=(), equivalence_classes=true,
@@ -248,7 +247,7 @@ struct Monodromy{GA<:Tuple,PS,DC}
     duplicate_check::DC
 end
 
-function _build_monodromy(
+function build_monodromy(
     start_solutions::Vector{Vector{ComplexF64}},
     start_parameters::Vector{ComplexF64},
     group_actions,
@@ -260,7 +259,7 @@ function _build_monodromy(
     tracker_options::HC.TrackerOptions,
     duplicate_check::DC,
 ) where {PS,DC}
-    ga = _normalize_actions(group_actions)
+    ga = normalize_group_actions(group_actions)
     target_solutions_count >= 1 ||
         throw(ArgumentError("`target_solutions_count` must be >= 1."))
     max_loops_no_progress >= 0 ||
@@ -291,7 +290,7 @@ function Monodromy(;
     tracker_options::HC.TrackerOptions=HC.TrackerOptions(),
     duplicate_check=HC.HeuristicDuplicates(),
 )
-    return _build_monodromy(
+    return build_monodromy(
         Vector{ComplexF64}[],
         ComplexF64[],
         group_actions,
@@ -323,7 +322,7 @@ function Monodromy(
         throw(ArgumentError("`start_solutions` must be non-empty when supplied."))
     isempty(start_parameters) &&
         throw(ArgumentError("`start_parameters` must be non-empty when supplied."))
-    return _build_monodromy(
+    return build_monodromy(
         Vector{ComplexF64}[ComplexF64.(s) for s in start_solutions],
         ComplexF64[ComplexF64(p) for p in start_parameters],
         group_actions,
@@ -374,10 +373,10 @@ function AutoStart(; max_paths::Int=20_000_000, max_block_size::Int=5)
     return AutoStart(max_paths, max_block_size)
 end
 
-_check_start_method(::HC.AbstractStartSystemAlgorithm) = nothing
-_check_start_method(::Monodromy) = nothing
-_check_start_method(::AutoStart) = nothing
-@noinline function _check_start_method(x)
+validate_start_method(::HC.AbstractStartSystemAlgorithm) = nothing
+validate_start_method(::Monodromy) = nothing
+validate_start_method(::AutoStart) = nothing
+@noinline function validate_start_method(x)
     return throw(
         ArgumentError(
             "Unsupported start-system solver of type $(typeof(x)); " *
@@ -386,8 +385,8 @@ _check_start_method(::AutoStart) = nothing
     )
 end
 
-_check_start_params(::Any, ::Vector{ComplexF64}) = nothing
-function _check_start_params(m::Monodromy, p::Vector{ComplexF64})
+validate_start_parameters(::Any, ::Vector{ComplexF64}) = nothing
+function validate_start_parameters(m::Monodromy, p::Vector{ComplexF64})
     if !isempty(m.start_parameters) && !isempty(p)
         throw(
             ArgumentError(
@@ -461,9 +460,9 @@ struct WarmUp{M,C<:AbstractCoordinates,E<:HC.AbstractExecutor,S<:AbstractStorage
         endgame_options::HC.EndgameOptions=HC.EndgameOptions(),
         storage::S=AllSolutions(),
     ) where {M,C<:AbstractCoordinates,E<:HC.AbstractExecutor,S<:AbstractStoragePolicy}
-        _check_start_method(start_method)
+        validate_start_method(start_method)
         params = ComplexF64[ComplexF64(x) for x in start_parameters]
-        _check_start_params(start_method, params)
+        validate_start_parameters(start_method, params)
         run = HC.RunSettings(; executor, seed, show_progress)
         return new{M,C,E,S}(
             start_method,
@@ -643,7 +642,7 @@ Returns the endgame options for the parameter sweep of `method`.
 """
 endgame(method::WarmUp) = method.endgame_options
 
-function _compile_system(
+function compile_homotopy_system(
     sys::HC.System, compile::HC.CompileMode.T, exec::HC.AbstractExecutor
 )::HC.System
     if compile == HC.CompileMode.INTERPRETED || exec isa HC.GPUExecutor

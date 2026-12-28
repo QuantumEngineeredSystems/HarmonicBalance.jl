@@ -2,8 +2,18 @@
 # `StraightLinePrograms.SystemSpec` and `StraightLinePrograms.Interpreter`.
 
 const SLP = StraightLinePrograms
+const SLP_UNARY_OPS = (sin, cos, tan, asin, acos, atan, exp, log, sqrt, sinh, cosh, tanh)
 
-function _slp_var_symbol(x)::Symbol
+is_slp_unary_op(op)::Bool = any(f -> op === f, SLP_UNARY_OPS)
+
+function apply_slp_unary(op, a::SLP.Expression)::Tuple{Bool,SLP.Expression}
+    for f in SLP_UNARY_OPS
+        op === f && return (true, f(a))
+    end
+    return (false, SLP.Expression(0))
+end
+
+function slp_variable_symbol(x)::Symbol
     u = unwrap(x)
     return if SymbolicUtils.isterm(u)
         Symbol(SymbolicUtils.operation(u))
@@ -12,12 +22,12 @@ function _slp_var_symbol(x)::Symbol
     end
 end
 
-function _number_to_slp(x::Number)::SLP.Expression
+function number_to_slp(x::Number)::SLP.Expression
     x isa Irrational && return SLP.Expression(Float64(x))
     return SLP.Expression(x)
 end
 
-function _is_symbolic_zero(x)::Bool
+function is_symbolic_zero(x)::Bool
     u = unwrap(x)
     u isa Number && return iszero(u)
     if SymbolicUtils.isconst(u)
@@ -27,7 +37,7 @@ function _is_symbolic_zero(x)::Bool
     return false
 end
 
-function _has_nonconst_rule(rules)::Bool
+function has_nonconstant_rule(rules)::Bool
     for (_, v) in pairs(rules)
         uv = unwrap(v)
         (uv isa Number || SymbolicUtils.isconst(uv)) || return true
@@ -35,29 +45,29 @@ function _has_nonconst_rule(rules)::Bool
     return false
 end
 
-function _build_slp_sym_map(vars::AbstractVector, params::AbstractVector, rules=())
+function build_slp_symbol_map(vars::AbstractVector, params::AbstractVector, rules=())
     sym_map = Dict{Symbol,SLP.Expression}()
     sizehint!(sym_map, length(vars) + length(params))
     # Fold scalar rules first; variables/parameters override if present
     for (k, v) in pairs(rules)
-        sk = _slp_var_symbol(k)
+        sk = slp_variable_symbol(k)
         uv = unwrap(v)
         if uv isa Number
-            sym_map[sk] = _number_to_slp(uv)
+            sym_map[sk] = number_to_slp(uv)
         elseif SymbolicUtils.isconst(uv)
-            sym_map[sk] = _number_to_slp(SymbolicUtils.unwrap_const(uv))
+            sym_map[sk] = number_to_slp(SymbolicUtils.unwrap_const(uv))
         end
     end
     slp_vars = Vector{SLP.Expression}(undef, length(vars))
     for (i, v) in enumerate(vars)
-        s = _slp_var_symbol(v)
+        s = slp_variable_symbol(v)
         sv = SLP.variable(s)
         slp_vars[i] = sv
         sym_map[s] = sv
     end
     slp_params = Vector{SLP.Expression}(undef, length(params))
     for (i, p) in enumerate(params)
-        s = _slp_var_symbol(p)
+        s = slp_variable_symbol(p)
         sp = SLP.variable(s)
         slp_params[i] = sp
         sym_map[s] = sp
@@ -65,21 +75,30 @@ function _build_slp_sym_map(vars::AbstractVector, params::AbstractVector, rules=
     return sym_map, slp_vars, slp_params
 end
 
-function _try_symbolic_to_slp(
-    expr,
-    sym_map::Dict{Symbol,SLP.Expression},
-    deriv_map::Union{Nothing,Dict{Any,SLP.Expression}}=nothing,
-)::Union{Nothing,SLP.Expression}
+struct EmptyDerivativeMap end
+
+@inline lookup_derivative(::EmptyDerivativeMap, val) = (false, SLP.Expression(0))
+@inline function lookup_derivative(
+    deriv_map::Dict{Any,SLP.Expression}, val
+)::Tuple{Bool,SLP.Expression}
+    haskey(deriv_map, val) && return (true, deriv_map[val])
+    return (false, SLP.Expression(0))
+end
+
+function try_symbolic_to_slp(
+    expr, sym_map::Dict{Symbol,SLP.Expression}, deriv_map=EmptyDerivativeMap()
+)::Tuple{Bool,SLP.Expression}
     val = unwrap(expr)
-    val isa Number && return _number_to_slp(val)
+    val isa Number && return (true, number_to_slp(val))
     if SymbolicUtils.isconst(val)
-        return _number_to_slp(SymbolicUtils.unwrap_const(val))
+        return (true, number_to_slp(SymbolicUtils.unwrap_const(val)))
     end
-    if !isnothing(deriv_map) && haskey(deriv_map, val)
-        return deriv_map[val]
-    end
+    found_deriv, deriv_expr = lookup_derivative(deriv_map, val)
+    found_deriv && return (true, deriv_expr)
     if !SymbolicUtils.iscall(val)
-        return get(sym_map, Symbol(val), nothing)
+        s = Symbol(val)
+        haskey(sym_map, s) && return (true, sym_map[s])
+        return (false, SLP.Expression(0))
     end
 
     op = SymbolicUtils.operation(val)
@@ -87,111 +106,77 @@ function _try_symbolic_to_slp(
 
     if op isa Symbolics.Differential
         # Derivative not in deriv_map (e.g. higher-order slow-time derivative at steady state)
-        return SLP.Expression(0)
+        return (true, SLP.Expression(0))
     elseif op === (+)
-        acc = _try_symbolic_to_slp(args[1], sym_map, deriv_map)
-        isnothing(acc) && return nothing
+        ok, acc = try_symbolic_to_slp(args[1], sym_map, deriv_map)
+        ok || return (false, SLP.Expression(0))
         for i in 2:length(args)
-            t = _try_symbolic_to_slp(args[i], sym_map, deriv_map)
-            isnothing(t) && return nothing
+            ok_t, t = try_symbolic_to_slp(args[i], sym_map, deriv_map)
+            ok_t || return (false, SLP.Expression(0))
             acc = acc + t
         end
-        return acc
+        return (true, acc)
     elseif op === (*)
-        acc = _try_symbolic_to_slp(args[1], sym_map, deriv_map)
-        isnothing(acc) && return nothing
+        ok, acc = try_symbolic_to_slp(args[1], sym_map, deriv_map)
+        ok || return (false, SLP.Expression(0))
         for i in 2:length(args)
-            t = _try_symbolic_to_slp(args[i], sym_map, deriv_map)
-            isnothing(t) && return nothing
+            ok_t, t = try_symbolic_to_slp(args[i], sym_map, deriv_map)
+            ok_t || return (false, SLP.Expression(0))
             acc = acc * t
         end
-        return acc
+        return (true, acc)
     elseif op === (-)
-        a1 = _try_symbolic_to_slp(args[1], sym_map, deriv_map)
-        isnothing(a1) && return nothing
+        ok1, a1 = try_symbolic_to_slp(args[1], sym_map, deriv_map)
+        ok1 || return (false, SLP.Expression(0))
         if length(args) == 1
-            return -a1
+            return (true, -a1)
         end
-        a2 = _try_symbolic_to_slp(args[2], sym_map, deriv_map)
-        isnothing(a2) && return nothing
-        return a1 - a2
+        ok2, a2 = try_symbolic_to_slp(args[2], sym_map, deriv_map)
+        ok2 || return (false, SLP.Expression(0))
+        return (true, a1 - a2)
     elseif op === (/)
-        a1 = _try_symbolic_to_slp(args[1], sym_map, deriv_map)
-        a2 = _try_symbolic_to_slp(args[2], sym_map, deriv_map)
-        (isnothing(a1) || isnothing(a2)) && return nothing
-        return a1 / a2
+        ok1, a1 = try_symbolic_to_slp(args[1], sym_map, deriv_map)
+        ok2, a2 = try_symbolic_to_slp(args[2], sym_map, deriv_map)
+        (ok1 && ok2) || return (false, SLP.Expression(0))
+        return (true, a1 / a2)
     elseif op === (^)
-        base = _try_symbolic_to_slp(args[1], sym_map, deriv_map)
-        isnothing(base) && return nothing
+        ok_b, base = try_symbolic_to_slp(args[1], sym_map, deriv_map)
+        ok_b || return (false, SLP.Expression(0))
         expo_val = unwrap(args[2])
         if expo_val isa Integer
-            return base^Int(expo_val)
+            return (true, base^Int(expo_val))
         elseif SymbolicUtils.isconst(expo_val)
             c = SymbolicUtils.unwrap_const(expo_val)
             if c isa Integer || (c isa Real && isinteger(c))
-                return base^Int(c)
+                return (true, base^Int(c))
             end
         end
-        e = _try_symbolic_to_slp(expo_val, sym_map, deriv_map)
-        isnothing(e) && return nothing
-        return base^e
-    elseif op === sin
-        a = _try_symbolic_to_slp(args[1], sym_map, deriv_map)
-        return isnothing(a) ? nothing : sin(a)
-    elseif op === cos
-        a = _try_symbolic_to_slp(args[1], sym_map, deriv_map)
-        return isnothing(a) ? nothing : cos(a)
-    elseif op === tan
-        a = _try_symbolic_to_slp(args[1], sym_map, deriv_map)
-        return isnothing(a) ? nothing : tan(a)
-    elseif op === asin
-        a = _try_symbolic_to_slp(args[1], sym_map, deriv_map)
-        return isnothing(a) ? nothing : asin(a)
-    elseif op === acos
-        a = _try_symbolic_to_slp(args[1], sym_map, deriv_map)
-        return isnothing(a) ? nothing : acos(a)
-    elseif op === atan && length(args) == 1
-        a = _try_symbolic_to_slp(args[1], sym_map, deriv_map)
-        return isnothing(a) ? nothing : atan(a)
-    elseif op === exp
-        a = _try_symbolic_to_slp(args[1], sym_map, deriv_map)
-        return isnothing(a) ? nothing : exp(a)
-    elseif op === log
-        a = _try_symbolic_to_slp(args[1], sym_map, deriv_map)
-        return isnothing(a) ? nothing : log(a)
-    elseif op === sqrt
-        a = _try_symbolic_to_slp(args[1], sym_map, deriv_map)
-        return isnothing(a) ? nothing : sqrt(a)
-    elseif op === sinh
-        a = _try_symbolic_to_slp(args[1], sym_map, deriv_map)
-        return isnothing(a) ? nothing : sinh(a)
-    elseif op === cosh
-        a = _try_symbolic_to_slp(args[1], sym_map, deriv_map)
-        return isnothing(a) ? nothing : cosh(a)
-    elseif op === tanh
-        a = _try_symbolic_to_slp(args[1], sym_map, deriv_map)
-        return isnothing(a) ? nothing : tanh(a)
+        ok_e, e = try_symbolic_to_slp(expo_val, sym_map, deriv_map)
+        ok_e || return (false, SLP.Expression(0))
+        return (true, base^e)
+    elseif length(args) == 1 && is_slp_unary_op(op)
+        ok, a = try_symbolic_to_slp(args[1], sym_map, deriv_map)
+        ok || return (false, SLP.Expression(0))
+        return apply_slp_unary(op, a)
     end
 
     # Time-dependent symbolic variable such as u1(T)
     s = Symbol(op)
-    haskey(sym_map, s) && return sym_map[s]
-    return nothing
+    haskey(sym_map, s) && return (true, sym_map[s])
+    return (false, SLP.Expression(0))
 end
 
-function _symbolic_to_slp(
-    expr,
-    sym_map::Dict{Symbol,SLP.Expression},
-    deriv_map::Union{Nothing,Dict{Any,SLP.Expression}}=nothing,
+function symbolic_to_slp(
+    expr, sym_map::Dict{Symbol,SLP.Expression}, deriv_map=EmptyDerivativeMap()
 )::SLP.Expression
-    res = _try_symbolic_to_slp(expr, sym_map, deriv_map)
-    isnothing(res) && throw(
+    ok, res = try_symbolic_to_slp(expr, sym_map, deriv_map)
+    ok || throw(
         ArgumentError("Unsupported symbolic expression `$expr` for StraightLinePrograms."),
     )
     return res
 end
 
-function _expr_has_complex(expr)::Bool
+function expression_has_complex(expr)::Bool
     val = unwrap(expr)
     if val isa Complex
         return !iszero(imag(val))
@@ -200,15 +185,15 @@ function _expr_has_complex(expr)::Bool
         return c isa Complex && !iszero(imag(c))
     elseif SymbolicUtils.iscall(val)
         for a in SymbolicUtils.arguments(val)
-            _expr_has_complex(a) && return true
+            expression_has_complex(a) && return true
         end
     end
     return false
 end
 
-function _rules_has_complex(rules)::Bool
+function rules_have_complex(rules)::Bool
     for (_, v) in pairs(rules)
-        _expr_has_complex(v) && return true
+        expression_has_complex(v) && return true
     end
     return false
 end
@@ -226,7 +211,7 @@ struct CompiledMatrix
     is_complex::Bool
 end
 
-@inline function _execute_slp!(
+@inline function execute_slp!(
     out::AbstractVector{ET},
     interp::SLP.Interpreter{Vector{ET}},
     nvars::Int,
@@ -241,31 +226,31 @@ end
     return out
 end
 
-function _build_slp_matrix(
+function build_slp_matrix(
     mat::AbstractMatrix{Num}, variables::Vector{Num}; rules=Dict()
 )::CompiledMatrix
-    mat_eff = _has_nonconst_rule(rules) ? substitute_all(mat, rules) : mat
-    sym_map, slp_vars, _ = _build_slp_sym_map(variables, Num[], rules)
-    exprs = SLP.Expression[_symbolic_to_slp(e, sym_map) for e in vec(mat_eff)]
+    mat_eff = has_nonconstant_rule(rules) ? substitute_all(mat, rules) : mat
+    sym_map, slp_vars, _ = build_slp_symbol_map(variables, Num[], rules)
+    exprs = SLP.Expression[symbolic_to_slp(e, sym_map) for e in vec(mat_eff)]
     seq = SLP.build_instruction_sequence_from_expressions(
         exprs, slp_vars, SLP.Expression[], false
     )
-    is_cplx = _rules_has_complex(rules) || any(_expr_has_complex, mat_eff)
+    is_cplx = rules_have_complex(rules) || any(expression_has_complex, mat_eff)
     return CompiledMatrix(seq, size(mat, 1), size(mat, 2), length(variables), is_cplx)
 end
 
-function _eval_slp_matrix(::Type{ET}, m::CompiledMatrix, vals::AbstractVector) where {ET}
+function evaluate_slp_matrix(::Type{ET}, m::CompiledMatrix, vals::AbstractVector) where {ET}
     out = Matrix{ET}(undef, m.nr, m.nc)
     interp = SLP.Interpreter(Vector{ET}, m.seq)
-    _execute_slp!(vec(out), interp, m.nvars, vals)
+    execute_slp!(vec(out), interp, m.nvars, vals)
     return out
 end
 
 function (m::CompiledMatrix)(vals::AbstractVector{T}) where {T<:Number}
     if m.is_complex || T <: Complex
-        return _eval_slp_matrix(ComplexF64, m, vals)
+        return evaluate_slp_matrix(ComplexF64, m, vals)
     else
-        return _eval_slp_matrix(Float64, m, vals)
+        return evaluate_slp_matrix(Float64, m, vals)
     end
 end
 
@@ -278,29 +263,29 @@ struct CompiledScalar
     is_complex::Bool
 end
 
-function _eval_slp_scalar(::Type{ET}, s::CompiledScalar, vals::AbstractVector) where {ET}
+function evaluate_slp_scalar(::Type{ET}, s::CompiledScalar, vals::AbstractVector) where {ET}
     out = Vector{ET}(undef, 1)
     interp = SLP.Interpreter(Vector{ET}, s.seq)
-    _execute_slp!(out, interp, s.nvars, vals)
+    execute_slp!(out, interp, s.nvars, vals)
     return out[1]
 end
 
 function (s::CompiledScalar)(vals::AbstractVector{T}) where {T<:Number}
     if s.is_complex || T <: Complex
-        return _eval_slp_scalar(ComplexF64, s, vals)
+        return evaluate_slp_scalar(ComplexF64, s, vals)
     else
-        return _eval_slp_scalar(Float64, s, vals)
+        return evaluate_slp_scalar(Float64, s, vals)
     end
 end
 
-struct _RealScalarSLP{ET,I}
+struct RealScalarSLP{ET,I}
     interp::I
     out::Vector{ET}
     eval_buf::Vector{ET}
     nvars::Int
 end
 
-function (w::_RealScalarSLP{ET})(vals::Vector{Float64})::Float64 where {ET}
+function (w::RealScalarSLP{ET})(vals::Vector{Float64})::Float64 where {ET}
     if w.nvars > 0
         @inbounds for j in 1:w.nvars
             w.eval_buf[j] = ET(vals[j])
@@ -310,10 +295,10 @@ function (w::_RealScalarSLP{ET})(vals::Vector{Float64})::Float64 where {ET}
     return Float64(real(w.out[1]))
 end
 
-function _real_scalar_evaluator(f::CompiledScalar)
+function real_scalar_evaluator(f::CompiledScalar)
     if f.is_complex
         interp = SLP.Interpreter(Vector{ComplexF64}, f.seq)
-        return _RealScalarSLP(
+        return RealScalarSLP(
             interp,
             Vector{ComplexF64}(undef, 1),
             Vector{ComplexF64}(undef, f.nvars),
@@ -321,12 +306,12 @@ function _real_scalar_evaluator(f::CompiledScalar)
         )
     else
         interp = SLP.Interpreter(Vector{Float64}, f.seq)
-        return _RealScalarSLP(
+        return RealScalarSLP(
             interp, Vector{Float64}(undef, 1), Vector{Float64}(undef, f.nvars), f.nvars
         )
     end
 end
-_real_scalar_evaluator(f) = f
+real_scalar_evaluator(f) = f
 
 struct CompiledComparison
     seq::SLP.InstructionSequence
@@ -335,7 +320,7 @@ struct CompiledComparison
     op::UInt8 # 1: <, 2: <=, 3: >, 4: >=, 5: ==, 6: !=
 end
 
-@inline function _apply_slp_cmp(op::UInt8, a, b)::Bool
+@inline function apply_slp_comparison(op::UInt8, a, b)::Bool
     op == 0x01 && return a < b
     op == 0x02 && return a <= b
     op == 0x03 && return a > b
@@ -344,20 +329,20 @@ end
     return a != b
 end
 
-function _eval_slp_comparison(
+function evaluate_slp_comparison(
     ::Type{ET}, c::CompiledComparison, vals::AbstractVector
 ) where {ET}
     out = Vector{ET}(undef, 2)
     interp = SLP.Interpreter(Vector{ET}, c.seq)
-    _execute_slp!(out, interp, c.nvars, vals)
-    return _apply_slp_cmp(c.op, out[1], out[2])
+    execute_slp!(out, interp, c.nvars, vals)
+    return apply_slp_comparison(c.op, out[1], out[2])
 end
 
 function (c::CompiledComparison)(vals::AbstractVector{T}) where {T<:Number}
     if c.is_complex || T <: Complex
-        return _eval_slp_comparison(ComplexF64, c, vals)
+        return evaluate_slp_comparison(ComplexF64, c, vals)
     else
-        return _eval_slp_comparison(Float64, c, vals)
+        return evaluate_slp_comparison(Float64, c, vals)
     end
 end
 
@@ -378,7 +363,7 @@ struct CompiledImplicitJacobian
     is_complex::Bool
 end
 
-struct _CompiledImplicitJacobianWorkspace{T<:Union{Float64,ComplexF64}}
+struct CompiledImplicitJacobianWorkspace{T<:Union{Float64,ComplexF64}}
     interp::SLP.Interpreter{Vector{T}}
     x_buf::Vector{T}
     p_buf::Vector{T}
@@ -388,11 +373,11 @@ struct _CompiledImplicitJacobianWorkspace{T<:Union{Float64,ComplexF64}}
     J1::Matrix{T}
 end
 
-function _CompiledImplicitJacobianWorkspace(
+function CompiledImplicitJacobianWorkspace(
     ::Type{T}, j::CompiledImplicitJacobian
 ) where {T<:Union{Float64,ComplexF64}}
     n = j.n
-    return _CompiledImplicitJacobianWorkspace{T}(
+    return CompiledImplicitJacobianWorkspace{T}(
         SLP.Interpreter(Vector{T}, j.seq),
         zeros(T, 2n),
         Vector{T}(undef, length(j.param_idx)),
@@ -402,13 +387,13 @@ function _CompiledImplicitJacobianWorkspace(
         Matrix{T}(undef, n, n),
     )
 end
-function _CompiledImplicitJacobianWorkspace(j::CompiledImplicitJacobian)
-    return _CompiledImplicitJacobianWorkspace(ComplexF64, j)
+function CompiledImplicitJacobianWorkspace(j::CompiledImplicitJacobian)
+    return CompiledImplicitJacobianWorkspace(ComplexF64, j)
 end
 
-function _eval_implicit_jacobian!(
+function evaluate_implicit_jacobian!(
     J_out::Matrix{T},
-    ws::_CompiledImplicitJacobianWorkspace{T},
+    ws::CompiledImplicitJacobianWorkspace{T},
     j::CompiledImplicitJacobian,
     vals::AbstractVector,
 ) where {T<:Union{Float64,ComplexF64}}
@@ -461,11 +446,11 @@ function _eval_implicit_jacobian!(
 end
 
 function (j::CompiledImplicitJacobian)(vals::AbstractVector)
-    ws = _CompiledImplicitJacobianWorkspace(j)
-    return _eval_implicit_jacobian!(ws.J0, ws, j, vals)
+    ws = CompiledImplicitJacobianWorkspace(j)
+    return evaluate_implicit_jacobian!(ws.J0, ws, j, vals)
 end
 
-function _needs_expand_derivatives(expr, deriv_map::Dict{Any,SLP.Expression})::Bool
+function needs_expand_derivatives(expr, deriv_map::Dict{Any,SLP.Expression})::Bool
     val = unwrap(expr)
     SymbolicUtils.iscall(val) || return false
     haskey(deriv_map, val) && return false
@@ -475,17 +460,17 @@ function _needs_expand_derivatives(expr, deriv_map::Dict{Any,SLP.Expression})::B
         inner = unwrap(args[1])
         if SymbolicUtils.iscall(inner) &&
             SymbolicUtils.operation(inner) isa Symbolics.Differential
-            return _needs_expand_derivatives(inner, deriv_map)
+            return needs_expand_derivatives(inner, deriv_map)
         end
         return true
     end
     for a in args
-        _needs_expand_derivatives(a, deriv_map) && return true
+        needs_expand_derivatives(a, deriv_map) && return true
     end
     return false
 end
 
-function _build_slp_implicit_jacobian(
+function build_slp_implicit_jacobian(
     eom::HarmonicEquation, sym_order::Vector{Num}, rules
 )::CompiledImplicitJacobian
     T = get_independent_variables(eom)[1]
@@ -495,14 +480,14 @@ function _build_slp_implicit_jacobian(
     # Index lookup for `sym_order`
     order_idx = Dict{Symbol,Int}()
     for (i, s) in enumerate(sym_order)
-        order_idx[_slp_var_symbol(s)] = i
+        order_idx[slp_variable_symbol(s)] = i
     end
 
     # Fixed scalar rules map
     fixed_vals = Dict{Symbol,ComplexF64}()
     is_cplx = false
     for (k, v) in pairs(rules)
-        sk = _slp_var_symbol(k)
+        sk = slp_variable_symbol(k)
         uv = unwrap(v)
         if uv isa Number
             cv = ComplexF64(uv)
@@ -518,7 +503,7 @@ function _build_slp_implicit_jacobian(
     # Build SLP variables [u_1..u_n, du_1..du_n] and parameters (symbols in sym_order not in u)
     sym_map = Dict{Symbol,SLP.Expression}()
     for (sk, val) in fixed_vals
-        sym_map[sk] = _number_to_slp(iszero(imag(val)) ? real(val) : val)
+        sym_map[sk] = number_to_slp(iszero(imag(val)) ? real(val) : val)
     end
 
     slp_vars = Vector{SLP.Expression}(undef, 2n)
@@ -529,7 +514,7 @@ function _build_slp_implicit_jacobian(
     deriv_map = Dict{Any,SLP.Expression}()
 
     for (i, v) in enumerate(vars)
-        sv = _slp_var_symbol(v)
+        sv = slp_variable_symbol(v)
         push!(var_syms, sv)
         u_expr = SLP.variable(sv)
         du_expr = SLP.variable(Symbol("__slp_du_", i))
@@ -549,7 +534,7 @@ function _build_slp_implicit_jacobian(
     slp_params = SLP.Expression[]
     param_idx = Int[]
     for (i, s) in enumerate(sym_order)
-        sp = _slp_var_symbol(s)
+        sp = slp_variable_symbol(s)
         sp in var_syms && continue
         p_expr = SLP.variable(sp)
         push!(slp_params, p_expr)
@@ -557,25 +542,25 @@ function _build_slp_implicit_jacobian(
         sym_map[sp] = p_expr
     end
 
-    has_sym_rule = _has_nonconst_rule(rules)
+    has_sym_rule = has_nonconstant_rule(rules)
     eqs = eom.equations
     R_slp = Vector{SLP.Expression}(undef, length(eqs))
     for i in eachindex(eqs)
         eq = has_sym_rule ? substitute_all(eqs[i], rules) : eqs[i]
-        if !is_cplx && (_expr_has_complex(eq.lhs) || _expr_has_complex(eq.rhs))
+        if !is_cplx && (expression_has_complex(eq.lhs) || expression_has_complex(eq.rhs))
             is_cplx = true
         end
-        if _needs_expand_derivatives(eq.lhs, deriv_map) ||
-            _needs_expand_derivatives(eq.rhs, deriv_map)
-            R_slp[i] = _symbolic_to_slp(
+        if needs_expand_derivatives(eq.lhs, deriv_map) ||
+            needs_expand_derivatives(eq.rhs, deriv_map)
+            R_slp[i] = symbolic_to_slp(
                 Symbolics.expand_derivatives(eq.lhs - eq.rhs), sym_map, deriv_map
             )
         else
-            slp_lhs = _symbolic_to_slp(eq.lhs, sym_map, deriv_map)
-            if _is_symbolic_zero(eq.rhs)
+            slp_lhs = symbolic_to_slp(eq.lhs, sym_map, deriv_map)
+            if is_symbolic_zero(eq.rhs)
                 R_slp[i] = slp_lhs
             else
-                R_slp[i] = slp_lhs - _symbolic_to_slp(eq.rhs, sym_map, deriv_map)
+                R_slp[i] = slp_lhs - symbolic_to_slp(eq.rhs, sym_map, deriv_map)
             end
         end
     end
@@ -597,7 +582,7 @@ struct CompiledDirectJacobian
     n_swept::Int
 end
 
-struct _CompiledDirectJacobianWorkspace
+struct CompiledDirectJacobianWorkspace
     interp::SLP.Interpreter{Vector{ComplexF64}}
     x_buf::Vector{ComplexF64}
     p_buf::Vector{ComplexF64}
@@ -605,9 +590,9 @@ struct _CompiledDirectJacobianWorkspace
     J_out::Matrix{ComplexF64}
 end
 
-function _CompiledDirectJacobianWorkspace(j::CompiledDirectJacobian)
+function CompiledDirectJacobianWorkspace(j::CompiledDirectJacobian)
     n = j.n
-    return _CompiledDirectJacobianWorkspace(
+    return CompiledDirectJacobianWorkspace(
         SLP.Interpreter(Vector{ComplexF64}, j.seq),
         Vector{ComplexF64}(undef, n),
         Vector{ComplexF64}(undef, j.n_swept),
@@ -616,9 +601,9 @@ function _CompiledDirectJacobianWorkspace(j::CompiledDirectJacobian)
     )
 end
 
-function _eval_direct_jacobian!(
+function evaluate_direct_jacobian!(
     J_out::Matrix{ComplexF64},
-    ws::_CompiledDirectJacobianWorkspace,
+    ws::CompiledDirectJacobianWorkspace,
     j::CompiledDirectJacobian,
     vals::AbstractVector,
 )
@@ -640,17 +625,17 @@ function _eval_direct_jacobian!(
 end
 
 function (j::CompiledDirectJacobian)(vals::AbstractVector)
-    ws = _CompiledDirectJacobianWorkspace(j)
-    return _eval_direct_jacobian!(ws.J_out, ws, j, vals)
+    ws = CompiledDirectJacobianWorkspace(j)
+    return evaluate_direct_jacobian!(ws.J_out, ws, j, vals)
 end
 
-function _build_slp_direct_jacobian(
+function build_slp_direct_jacobian(
     equations::Vector{Num}, variables::Vector{Num}, swept::AbstractDict, fixed::AbstractDict
 )::CompiledDirectJacobian
     swept_syms = collect(keys(swept))
-    eqs_eff = _has_nonconst_rule(fixed) ? substitute_all(equations, fixed) : equations
-    sym_map, slp_vars, slp_params = _build_slp_sym_map(variables, swept_syms, fixed)
-    eqs_slp = SLP.Expression[_symbolic_to_slp(e, sym_map) for e in eqs_eff]
+    eqs_eff = has_nonconstant_rule(fixed) ? substitute_all(equations, fixed) : equations
+    sym_map, slp_vars, slp_params = build_slp_symbol_map(variables, swept_syms, fixed)
+    eqs_slp = SLP.Expression[symbolic_to_slp(e, sym_map) for e in eqs_eff]
     jac_seq = SLP.build_instruction_sequence_from_expressions(
         eqs_slp, slp_vars, slp_params, true
     )
@@ -662,26 +647,26 @@ end
 function HomotopyContinuation.System(eom::HarmonicEquation)
     vars = get_variables(eom)
     pars = eom.parameters
-    sym_map, conv_vars, conv_para = _build_slp_sym_map(vars, pars)
+    sym_map, conv_vars, conv_para = build_slp_symbol_map(vars, pars)
     eqs = eom.equations
     hc_eqs = Vector{HC.Expression}(undef, length(eqs))
     for i in eachindex(eqs)
         eq = eqs[i]
-        hc_lhs = _symbolic_to_slp(eq.lhs, sym_map)
+        hc_lhs = symbolic_to_slp(eq.lhs, sym_map)
         hc_eqs[i] =
-            _is_symbolic_zero(eq.rhs) ? hc_lhs : hc_lhs - _symbolic_to_slp(eq.rhs, sym_map)
+            is_symbolic_zero(eq.rhs) ? hc_lhs : hc_lhs - symbolic_to_slp(eq.rhs, sym_map)
     end
     return HC.System(hc_eqs; variables=conv_vars, parameters=conv_para)
 end
 
-const _SymbolicExpr = Union{Num,SymbolicUtils.BasicSymbolic}
+const SymbolicExpression = Union{Num,SymbolicUtils.BasicSymbolic}
 
 function HomotopyContinuation.System(
-    eqs::AbstractVector{<:_SymbolicExpr},
-    vars::AbstractVector{<:_SymbolicExpr},
+    eqs::AbstractVector{<:SymbolicExpression},
+    vars::AbstractVector{<:SymbolicExpression},
     pars::AbstractVector,
 )
-    sym_map, conv_vars, conv_para = _build_slp_sym_map(vars, pars)
-    hc_eqs = HC.Expression[_symbolic_to_slp(eq, sym_map) for eq in eqs]
+    sym_map, conv_vars, conv_para = build_slp_symbol_map(vars, pars)
+    hc_eqs = HC.Expression[symbolic_to_slp(eq, sym_map) for eq in eqs]
     return HC.System(hc_eqs; variables=conv_vars, parameters=conv_para)
 end

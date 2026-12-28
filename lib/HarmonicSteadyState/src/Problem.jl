@@ -5,6 +5,8 @@
 """
 abstract type SteadyStateProblem end
 
+struct NoSpectrum end
+
 """
 $(TYPEDEF)
 
@@ -49,7 +51,7 @@ mutable struct HomotopyContinuationProblem{ParType<:Number,Jac,Source,Spectrum} 
     jacobian::Jac
     """
     The system this `HomotopyContinuationProblem` was generated from, usually a
-    `HarmonicEquation`, or `nothing` for a problem built from explicitly entered equations.
+    `HarmonicEquation`, or `NoSource()` for a problem built from explicitly entered equations.
     Retrieve it with `QuestBase.source`.
     """
     source::Source
@@ -60,14 +62,14 @@ mutable struct HomotopyContinuationProblem{ParType<:Number,Jac,Source,Spectrum} 
         variables, parameters, swept::OrderedDict, fixed::OrderedDict{K,V}, system, jacobian
     ) where {K,V}
         spectrum = FirstOrderSpectrum(jacobian)
-        return new{V,typeof(jacobian),Nothing,typeof(spectrum)}(
-            variables, parameters, swept, fixed, system, jacobian, nothing, spectrum
+        return new{V,typeof(jacobian),NoSource,typeof(spectrum)}(
+            variables, parameters, swept, fixed, system, jacobian, NoSource(), spectrum
         )
     end # without harmonic equations, for user-defined symbolic systems
     function HomotopyContinuationProblem(
         variables, parameters, swept::OrderedDict, fixed::OrderedDict{K,V}, system
     ) where {K,V}
-        return new{V,JacobianFunction(ComplexF64),Nothing,Nothing}(
+        return new{V,JacobianFunction(ComplexF64),NoSource,NoSpectrum}(
             variables, parameters, swept, fixed, system
         )
     end # incomplete initialization, without a Jacobian
@@ -111,17 +113,17 @@ function HomotopyContinuationProblem(
     )
 end
 
-function _build_problem(
+function build_problem(
     eom::HarmonicEquation,
     swept::OrderedDict{Num,Vector{T}},
     fixed::OrderedDict{Num,T},
-    compile_jacobian::Bool,
+    should_compile_jacobian::Bool,
     jacobian::AbstractJacobianMethod,
 ) where {T<:Number}
     S = HomotopyContinuation.System(eom)
-    vars_new = _declare_eom_variables(eom)
-    if compile_jacobian
-        jac = _compile_Jacobian(eom, ComplexF64, swept, fixed, jacobian)
+    vars_new = declare_variables(eom)
+    if should_compile_jacobian
+        jac = compile_jacobian(eom, ComplexF64, swept, fixed, jacobian)
         return HomotopyContinuationProblem(
             vars_new, eom.parameters, swept, fixed, S, jac, eom
         )
@@ -138,18 +140,18 @@ function HomotopyContinuationProblem(
     compile_jacobian::Bool=true,
     jacobian::AbstractJacobianMethod=ImplicitJacobian(),
 )
-    raw_sw = _to_ordered_dict(swept)
-    raw_fx = _to_ordered_dict(fixed)
+    raw_sw = to_ordered_dict(swept)
+    raw_fx = to_ordered_dict(fixed)
     T = parameter_type(raw_sw, raw_fx)
     if T === Float64
-        swept_p, fixed_p = _promote_types_typed(Float64, raw_sw, raw_fx)
-        return _build_problem(eom, swept_p, fixed_p, compile_jacobian, jacobian)
+        swept_p, fixed_p = promote_types_typed(Float64, raw_sw, raw_fx)
+        return build_problem(eom, swept_p, fixed_p, compile_jacobian, jacobian)
     elseif T === ComplexF64
-        swept_p, fixed_p = _promote_types_typed(ComplexF64, raw_sw, raw_fx)
-        return _build_problem(eom, swept_p, fixed_p, compile_jacobian, jacobian)
+        swept_p, fixed_p = promote_types_typed(ComplexF64, raw_sw, raw_fx)
+        return build_problem(eom, swept_p, fixed_p, compile_jacobian, jacobian)
     else
-        swept_p, fixed_p = _promote_types_typed(T, raw_sw, raw_fx)
-        return _build_problem(eom, swept_p, fixed_p, compile_jacobian, jacobian)
+        swept_p, fixed_p = promote_types_typed(T, raw_sw, raw_fx)
+        return build_problem(eom, swept_p, fixed_p, compile_jacobian, jacobian)
     end
 end
 
@@ -182,7 +184,7 @@ end
 """
 $(TYPEDSIGNATURES)
 
-Return the system `p` was generated from, usually a `HarmonicEquation`. Returns `nothing`
+Return the system `p` was generated from, usually a `HarmonicEquation`. Returns `NoSource()`
 for problems built from explicitly entered equations, which carry no source system.
 """
 QuestBase.source(p::HomotopyContinuationProblem) = p.source
@@ -190,7 +192,7 @@ QuestBase.source(p::HomotopyContinuationProblem) = p.source
 """
 $(TYPEDSIGNATURES)
 
-Return the type of the system `p` was generated from, or `Nothing` if it carries no source
+Return the type of the system `p` was generated from, or `NoSource` if it carries no source
 system.
 """
 function QuestBase.source_type(
@@ -205,13 +207,15 @@ $(TYPEDSIGNATURES)
 Return the `HarmonicEquation` behind `p`, or throw an informative error if `p` does not
 retain one. `what` names the operation that needs it and is interpolated into the message.
 """
-function _harmonic_equation(p::SteadyStateProblem, what::AbstractString)
-    eom = source(p)
-    isnothing(eom) && error(
+require_harmonic_equation(eom::HarmonicEquation, ::AbstractString) = eom
+function require_harmonic_equation(::NoSource, what::AbstractString)
+    return error(
         "Cannot $what: this problem was built out of explicitly entered equations, so it \
-        does not retain the harmonic equations they describe.",
+        does not retain the harmonic equations they describe."
     )
-    return eom
+end
+function require_harmonic_equation(p::SteadyStateProblem, what::AbstractString)
+    return require_harmonic_equation(source(p), what)
 end
 
 """
@@ -221,17 +225,19 @@ Return the lab frame `DifferentialEquation` `eom` was derived from, or throw an 
 error if `eom` was derived from something else. `what` names the operation that needs it and
 is interpolated into the message.
 """
-function _natural_equation(eom::HarmonicEquation, what::AbstractString)
-    nat_eq = source(eom)
-    nat_eq isa QuestBase.DifferentialEquation || error(
-        "Cannot $what: these harmonic equations were derived from a `$(source_type(eom))` \
-        rather than from a second order `DifferentialEquation` in the lab frame.",
+require_natural_equation(nat_eq::DifferentialEquation, ::AbstractString) = nat_eq
+function require_natural_equation(nat_eq, what::AbstractString)
+    return error(
+        "Cannot $what: these harmonic equations were derived from a `$(typeof(nat_eq))` \
+        rather than from a second order `DifferentialEquation` in the lab frame."
     )
-    return nat_eq
+end
+function require_natural_equation(eom::HarmonicEquation, what::AbstractString)
+    return require_natural_equation(source(eom), what)
 end
 
 # assume this order of variables in all compiled function (transform_solutions, Jacobians)
-function _free_symbols(p::HomotopyContinuationProblem)::Vector{Num}
+function free_symbols(p::HomotopyContinuationProblem)::Vector{Num}
     return cat(p.variables, collect(keys(p.swept_parameters)); dims=1)
 end
 
@@ -255,13 +261,16 @@ function check_fixed_and_sweep(
     # Check if any of the variables are being fixed/swept
     var_by_name = Dict{String,Num}(var_name(v) => v for v in get_variables(eom))
     for dict in (fixed_parameters, sweeps), k in keys(dict)
-        var = get(var_by_name, var_name(k), nothing)
-        var === nothing || throw(
-            ArgumentError(
-                "Parameter '$(var)' is a variable of the system and as such cannot be fixed
+        kname = var_name(k)
+        if haskey(var_by_name, kname)
+            var = var_by_name[kname]
+            throw(
+                ArgumentError(
+                    "Parameter '$(var)' is a variable of the system and as such cannot be fixed
                 nor swept. Please only provide system parameters.",
-            ),
-        )
+                ),
+            )
+        end
     end
 
     params = eom.parameters

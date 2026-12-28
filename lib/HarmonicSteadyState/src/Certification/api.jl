@@ -1,7 +1,7 @@
-function _certify_branch!(
-    v::_ODEVerifier,
-    ws::_CertWorkspace,
-    ctx::_CertPointContext,
+function certify_branch!(
+    v::ODEVerifier,
+    ws::CertificationWorkspace,
+    ctx::CertificationPointContext,
     free_vals::Vector{Float64},
     swept_vals::Vector{Float64};
     refine::Bool=true,
@@ -48,7 +48,7 @@ function _certify_branch!(
 
     # 2. Assemble (and optionally refine via algebraic Fourier-Newton)
     if refine
-        conv = _fourier_newton_refine!(v, ws, ctx, swept_vals; tol=newton_tol)
+        conv = fourier_newton_refine!(v, ws, ctx, swept_vals; tol=newton_tol)
         conv || return (false, Inf, Inf)
         kept_diff_sq = 0.0
         kept_base_sq = 0.0
@@ -71,19 +71,12 @@ function _certify_branch!(
         shift_kept < max_shift || return (false, Inf, Inf)
     else
         copyto!(ws.a_cur, ws.a_bar)
-        _assemble_fourier_system!(v, ws, ws.a_cur, ctx, swept_vals)
+        assemble_fourier_system!(v, ws, ws.a_cur, ctx, swept_vals)
     end
 
     # 3. Invert real DF_R via zero-allocation Float64 LAPACK LU into ws.A_R
-    _, _, info = LAPACK.getrf!(ws.DF_R, ws.ipiv; check=false)
-    info == 0 || return (false, Inf, Inf)
     A_R = ws.A_R
-    fill!(A_R, 0.0)
-    @inbounds for i in 1:N_fin
-        A_R[i, i] = 1.0
-    end
-    LAPACK.getrs!('N', ws.DF_R, ws.ipiv, A_R)
-    all(isfinite, A_R) || return (false, Inf, Inf)
+    invert_lu!(A_R, ws.DF_R, ws.ipiv) || return (false, Inf, Inf)
 
     has_vel = v.has_velocity_nonlinearity
     M_mat = ws.M_mat
@@ -122,10 +115,10 @@ function _certify_branch!(
         rs = 2 * k * n
         s = 0.0
         for i in 1:n
-            s += _fast_hypot(AF_R[rc + i], AF_R[rs + i])
+            s += fast_hypot(AF_R[rc + i], AF_R[rs + i])
         end
         # Both +k and -k have modulus hypot(y_c, y_s) / sqrt(2), so sum is sqrt(2) * hypot
-        Y0_fin += _SQRT2 * wk * s
+        Y0_fin += SQRT2 * wk * s
     end
 
     Y0_tail = 0.0
@@ -327,10 +320,10 @@ function _certify_branch!(
                             end
                             if vpr != 0.0 || vpi != 0.0 || vmr != 0.0 || vmi != 0.0
                                 has_nz = true
-                                U_t2f[rc + i, c_re] = (vpr + vmr) * _INV_SQRT2
-                                U_t2f[rc + i, c_im] = (vpi + vmi) * _INV_SQRT2
-                                U_t2f[rs + i, c_re] = (vpi - vmi) * _INV_SQRT2
-                                U_t2f[rs + i, c_im] = (vmr - vpr) * _INV_SQRT2
+                                U_t2f[rc + i, c_re] = (vpr + vmr) * INV_SQRT2
+                                U_t2f[rc + i, c_im] = (vpi + vmi) * INV_SQRT2
+                                U_t2f[rs + i, c_re] = (vpi - vmi) * INV_SQRT2
+                                U_t2f[rs + i, c_im] = (vmr - vpr) * INV_SQRT2
                             end
                         end
                     end
@@ -348,7 +341,7 @@ function _certify_branch!(
                     c_im = c_re + 1
                     s = 0.0
                     for i in 1:n
-                        s += _fast_hypot(W_t2f[i, c_re], W_t2f[i, c_im])
+                        s += fast_hypot(W_t2f[i, c_re], W_t2f[i, c_im])
                     end
                     for k in 1:M_cert
                         wk = has_vel ? max(1.0, k * ω) : 1.0
@@ -361,10 +354,10 @@ function _certify_branch!(
                             wsr = W_t2f[rs + i, c_re]
                             wsi = W_t2f[rs + i, c_im]
                             sk +=
-                                _fast_hypot(wcr - wsi, wci + wsr) +
-                                _fast_hypot(wcr + wsi, wci - wsr)
+                                fast_hypot(wcr - wsi, wci + wsr) +
+                                fast_hypot(wcr + wsi, wci - wsr)
                         end
-                        s += wk * _INV_SQRT2 * sk
+                        s += wk * INV_SQRT2 * sk
                     end
                     val = s / t2f_wl[c]
                     val > Z1_t2f && (Z1_t2f = val)
@@ -378,14 +371,14 @@ function _certify_branch!(
         @inbounds for j in 1:n
             s = 0.0
             for i in 1:n
-                s += _fast_abs(Q_x[1, i, j])
+                s += fast_abs(Q_x[1, i, j])
                 for k in 1:max_q_nz_k
-                    s += 2.0 * _fast_abs(Q_x[k + 1, i, j])
+                    s += 2.0 * fast_abs(Q_x[k + 1, i, j])
                 end
                 if has_vel
-                    s += _fast_abs(Q_dx[1, i, j])
+                    s += fast_abs(Q_dx[1, i, j])
                     for k in 1:max_q_nz_k
-                        s += 2.0 * _fast_abs(Q_dx[k + 1, i, j])
+                        s += 2.0 * fast_abs(Q_dx[k + 1, i, j])
                     end
                 else
                     # Check if Q_dx has any nonzero entry
@@ -417,9 +410,9 @@ function _certify_branch!(
             rs = 2 * k * n
             sk = 0.0
             for i in 1:n
-                sk += _fast_hypot(A_R[rc + i, j], A_R[rs + i, j])
+                sk += fast_hypot(A_R[rc + i, j], A_R[rs + i, j])
             end
-            s += _SQRT2 * wk * sk
+            s += SQRT2 * wk * sk
         end
         s > A_M_norm && (A_M_norm = s)
     end
@@ -432,9 +425,9 @@ function _certify_branch!(
             col_s = cs + j
             s = 0.0
             for i in 1:n
-                s += _fast_hypot(A_R[i, col_c], A_R[i, col_s])
+                s += fast_hypot(A_R[i, col_c], A_R[i, col_s])
             end
-            s *= _INV_SQRT2
+            s *= INV_SQRT2
             for k in 1:M_cert
                 wk = has_vel ? max(1.0, k * ω) : 1.0
                 rc = (2 * k - 1) * n
@@ -446,8 +439,8 @@ function _certify_branch!(
                     acc_s = A_R[rc + i, col_s]
                     acs_s = A_R[rs + i, col_s]
                     sk +=
-                        _fast_hypot(acc_c + acs_s, acs_c - acc_s) +
-                        _fast_hypot(acc_c - acs_s, acs_c + acc_s)
+                        fast_hypot(acc_c + acs_s, acs_c - acc_s) +
+                        fast_hypot(acc_c - acs_s, acs_c + acc_s)
                 end
                 s += 0.5 * wk * sk
             end
@@ -459,51 +452,62 @@ function _certify_branch!(
     # 7. ||a_cert||_X and radii polynomial
     a_norm = 0.0
     @inbounds for j in 1:n
-        a_norm += _fast_abs(ws.a_cur[1, j])
+        a_norm += fast_abs(ws.a_cur[1, j])
         for k in 1:M_cert
             wk = has_vel ? max(1.0, k * ω) : 1.0
-            a_norm += 2.0 * wk * _fast_abs(ws.a_cur[k + 1, j])
+            a_norm += 2.0 * wk * fast_abs(ws.a_cur[k + 1, j])
         end
     end
 
-    ok, r_ref = _solve_radii_polynomial(Y0, Z1, A_norm, a_norm, ctx.deg_coeffs)
+    ok, r_ref = solve_radii_polynomial(Y0, Z1, A_norm, a_norm, ctx.deg_coeffs)
     ok || return (false, Inf, Inf)
 
-    refine_dist = _orbit_distance(ws.a_cur, ws.a_bar)
+    refine_dist = orbit_distance(ws.a_cur, ws.a_bar)
     return (true, refine_dist + r_ref, refine_dist)
 end
 
-function _try_build_ode_verifier(res::Result)
-    (isempty(res.solutions) || branch_count(res) == 0) && return nothing
+struct UnavailableVerifier end
+
+function try_build_ode_verifier(res::Result)
+    (isempty(res.solutions) || branch_count(res) == 0) && return UnavailableVerifier()
     eom = source(res)
-    eom isa HarmonicEquation{DifferentialEquation} || return nothing
+    eom isa HarmonicEquation{DifferentialEquation} || return UnavailableVerifier()
     # Krylov-Bogoliubov averaged equations use Lie-transformed coordinates, not raw Fourier modes
-    (hasproperty(eom, :last_order) && !isempty(eom.last_order)) && return nothing
-    any(hv -> hv.kind == LimitCycleFrequency, eom.variables) && return nothing
+    (hasproperty(eom, :last_order) && !isempty(eom.last_order)) &&
+        return UnavailableVerifier()
+    any(hv -> hv.kind == LimitCycleFrequency, eom.variables) && return UnavailableVerifier()
     diff_eq = source(eom)
-    isempty(QuestBase.complex_variables(diff_eq)) || return nothing
+    isempty(QuestBase.complex_variables(diff_eq)) || return UnavailableVerifier()
     try
-        return _build_ode_verifier(res)
+        return build_ode_verifier(res)
     catch e
-        e isa ArgumentError && return nothing
+        e isa ArgumentError && return UnavailableVerifier()
         rethrow()
     end
 end
 
-function _record_certified_orbit!(
+struct NoRadiiStorage end
+
+@inline record_radius!(::NoRadiiStorage, ::Int, ::Float64) = nothing
+@inline function record_radius!(rad_idx::Vector{Float64}, b::Int, val::Float64)
+    rad_idx[b] = val
+    return nothing
+end
+
+function record_certified_orbit!(
     certified_orbits::Vector{Tuple{Int,Matrix{ComplexF64},Float64,Float64}},
     ver_idx::BitVector,
-    rad_idx::Union{Nothing,Vector{Float64}},
+    rad_idx::R,
     b::Int,
     a_cur::Matrix{ComplexF64},
     r::Float64,
     ref_dist::Float64,
-)
+) where {R}
     ball_r = max(0.0, r - ref_dist)
     dup = 0
     for ci in eachindex(certified_orbits)
         tol = max(1e-4, ball_r + certified_orbits[ci][4])
-        if _orbit_distance(certified_orbits[ci][2], a_cur) < tol
+        if orbit_distance(certified_orbits[ci][2], a_cur) < tol
             dup = ci
             break
         end
@@ -511,35 +515,35 @@ function _record_certified_orbit!(
     if dup == 0
         push!(certified_orbits, (b, copy(a_cur), ref_dist, ball_r))
         ver_idx[b] = true
-        rad_idx === nothing || (rad_idx[b] = r)
+        record_radius!(rad_idx, b, r)
     elseif ref_dist + ball_r < certified_orbits[dup][3] + certified_orbits[dup][4]
         old_b = certified_orbits[dup][1]
         ver_idx[old_b] = false
-        rad_idx === nothing || (rad_idx[old_b] = Inf)
+        record_radius!(rad_idx, old_b, Inf)
         certified_orbits[dup] = (b, copy(a_cur), ref_dist, ball_r)
         ver_idx[b] = true
-        rad_idx === nothing || (rad_idx[b] = r)
+        record_radius!(rad_idx, b, r)
     else
         ver_idx[b] = false
-        rad_idx === nothing || (rad_idx[b] = Inf)
+        record_radius!(rad_idx, b, Inf)
     end
     return nothing
 end
 
-@inline function _orbit_l1_norm(a::Matrix{ComplexF64})
+@inline function orbit_l1_norm(a::Matrix{ComplexF64})
     nr, nc = size(a)
     s = 0.0
     @inbounds for j in 1:nc
-        s += _fast_abs(a[1, j])
+        s += fast_abs(a[1, j])
         for k in 2:nr
-            s += 2.0 * _fast_abs(a[k, j])
+            s += 2.0 * fast_abs(a[k, j])
         end
     end
     return s
 end
 
-function _filter_hb_physical_chunk!(
-    verifier::_ODEVerifier,
+function filter_harmonic_balance_physical_chunk!(
+    verifier::ODEVerifier,
     solutions::Store,
     phys_class::Array{BitVector,D},
     pars::Vector{Vector{P}},
@@ -550,8 +554,8 @@ function _filter_hb_physical_chunk!(
     n_pts::Int,
 ) where {D,Store<:AbstractArray,P}
     cart = CartesianIndices(solutions)
-    ws_fast = _CertWorkspace(verifier)
-    ws_ref = nothing
+    ws_fast = CertificationWorkspace(verifier)
+    ws_ref = CertificationWorkspace(verifier)
     swept_vals = Vector{Float64}(undef, n_pars)
     free_vals = Vector{Float64}(undef, n_vars + n_pars)
     point_verified = BitVector()
@@ -571,7 +575,7 @@ function _filter_hb_physical_chunk!(
         # Tier 0: fast unrefined certification at low truncation order M_fast.
         # Avoids Newton iterations and large DFT grids for well-resolved branches.
         ctx_fast = try
-            _prepare_point_context(verifier, ws_fast, swept_vals, 3, false)
+            prepare_certification_point_context(verifier, ws_fast, swept_vals, 3, false)
         catch e
             e isa ArgumentError && continue
             rethrow()
@@ -599,12 +603,18 @@ function _filter_hb_physical_chunk!(
             @inbounds for j in 1:n_vars
                 free_vals[j] = Float64(real(sol_b[j]))
             end
-            ok, r, ref_dist = _certify_branch!(
+            ok, r, ref_dist = certify_branch!(
                 verifier, ws_fast, ctx_fast, free_vals, swept_vals; refine=false
             )
-            if ok && r < 0.25 * max(_orbit_l1_norm(ws_fast.a_bar), 1e-6)
-                _record_certified_orbit!(
-                    certified_orbits, point_verified, nothing, b, ws_fast.a_cur, r, ref_dist
+            if ok && r < 0.25 * max(orbit_l1_norm(ws_fast.a_bar), 1e-6)
+                record_certified_orbit!(
+                    certified_orbits,
+                    point_verified,
+                    NoRadiiStorage(),
+                    b,
+                    ws_fast.a_cur,
+                    r,
+                    ref_dist,
                 )
             else
                 push!(pending, b)
@@ -613,14 +623,13 @@ function _filter_hb_physical_chunk!(
 
         # Progressive Fourier-Newton refinement tiers: only escalate branches that fail lower M.
         if !isempty(pending)
-            ws_r = isnothing(ws_ref) ? (ws_ref = _CertWorkspace(verifier)) : ws_ref
             prev_M = 0
             for (tier_M, newton_tol) in ((M_t1, 1e-5), (M_t2, 1e-6), (M_full, 1e-10))
                 isempty(pending) && break
                 tier_M == prev_M && continue
                 prev_M = tier_M
-                ctx_tier = _upgrade_point_context(
-                    verifier, ws_r, ws_fast, ctx_fast, swept_vals, tier_M, true
+                ctx_tier = upgrade_certification_point_context(
+                    verifier, ws_ref, ws_fast, ctx_fast, swept_vals, tier_M, true
                 )
                 empty!(pending_full)
                 for b in pending
@@ -628,9 +637,9 @@ function _filter_hb_physical_chunk!(
                     @inbounds for j in 1:n_vars
                         free_vals[j] = Float64(real(sol_b[j]))
                     end
-                    ok, r, ref_dist = _certify_branch!(
+                    ok, r, ref_dist = certify_branch!(
                         verifier,
-                        ws_r,
+                        ws_ref,
                         ctx_tier,
                         free_vals,
                         swept_vals;
@@ -638,12 +647,12 @@ function _filter_hb_physical_chunk!(
                         newton_tol,
                     )
                     if ok
-                        _record_certified_orbit!(
+                        record_certified_orbit!(
                             certified_orbits,
                             point_verified,
-                            nothing,
+                            NoRadiiStorage(),
                             b,
-                            ws_r.a_cur,
+                            ws_ref.a_cur,
                             r,
                             ref_dist,
                         )
@@ -660,10 +669,9 @@ function _filter_hb_physical_chunk!(
     return nothing
 end
 
-function _filter_hb_physical!(res::Result)
-    verifier = _try_build_ode_verifier(res)
-    isnothing(verifier) && return nothing
+filter_harmonic_balance_physical!(::Result, ::UnavailableVerifier) = nothing
 
+function filter_harmonic_balance_physical!(res::Result, verifier::ODEVerifier)
     pars = collect(values(res.swept_parameters))
     n_vars = length(get_variables(res))
     n_pars = length(pars)
@@ -673,12 +681,12 @@ function _filter_hb_physical!(res::Result)
     n_pts = length(sols)
     nt = min(Threads.nthreads(), n_pts)
     if nt <= 1
-        _filter_hb_physical_chunk!(
+        filter_harmonic_balance_physical_chunk!(
             verifier, sols, phys_class, pars, n_vars, n_pars, 1, 1, n_pts
         )
     else
         Threads.@threads for tid in 1:nt
-            _filter_hb_physical_chunk!(
+            filter_harmonic_balance_physical_chunk!(
                 verifier, sols, phys_class, pars, n_vars, n_pars, tid, nt, n_pts
             )
         end
@@ -686,22 +694,26 @@ function _filter_hb_physical!(res::Result)
     return nothing
 end
 
-function _certify_solutions_chunk!(
-    verifier::_ODEVerifier,
+function filter_harmonic_balance_physical!(res::Result)
+    return filter_harmonic_balance_physical!(res, try_build_ode_verifier(res))
+end
+
+function certify_solutions_chunk!(
+    verifier::ODEVerifier,
     solutions::Store,
     verified::Array{BitVector,D},
     radii::Array{Vector{Float64},D},
     pars::Vector{Vector{P}},
     n_vars::Int,
     n_pars::Int,
-    max_harmonic::Union{Nothing,Int},
+    max_harmonic::Int,
     refine::Bool,
     im_tol::Float64,
     lo::Int,
     hi::Int,
 ) where {D,Store<:AbstractArray,P}
     cart = CartesianIndices(solutions)
-    ws = _CertWorkspace(verifier)
+    ws = CertificationWorkspace(verifier)
     swept_vals = Vector{Float64}(undef, n_pars)
     free_vals = Vector{Float64}(undef, n_vars + n_pars)
     certified_orbits = Tuple{Int,Matrix{ComplexF64},Float64,Float64}[]
@@ -715,7 +727,7 @@ function _certify_solutions_chunk!(
 
         has_physical = false
         for b in 1:n_b
-            if _is_physical(sols_idx[b]; im_tol)
+            if is_physical_solution(sols_idx[b]; im_tol)
                 has_physical = true
                 break
             end
@@ -731,12 +743,14 @@ function _certify_solutions_chunk!(
             free_vals[n_vars + i] = swept_vals[i]
         end
 
-        ctx = _prepare_point_context(verifier, ws, swept_vals, max_harmonic, refine)
+        ctx = prepare_certification_point_context(
+            verifier, ws, swept_vals, max_harmonic, refine
+        )
         empty!(certified_orbits)
 
         for b in 1:n_b
             sol = sols_idx[b]
-            if !_is_physical(sol; im_tol)
+            if !is_physical_solution(sol; im_tol)
                 ver_idx[b] = false
                 rad_idx[b] = NaN
                 continue
@@ -744,11 +758,11 @@ function _certify_solutions_chunk!(
             @inbounds for j in 1:n_vars
                 free_vals[j] = Float64(real(sol[j]))
             end
-            ok, r, ref_dist = _certify_branch!(
+            ok, r, ref_dist = certify_branch!(
                 verifier, ws, ctx, free_vals, swept_vals; refine
             )
             if ok
-                _record_certified_orbit!(
+                record_certified_orbit!(
                     certified_orbits, ver_idx, rad_idx, b, ws.a_cur, r, ref_dist
                 )
             else
@@ -760,15 +774,15 @@ function _certify_solutions_chunk!(
     return nothing
 end
 
-function _certify_single_point_parallel!(
-    verifier::_ODEVerifier,
+function certify_single_point_parallel!(
+    verifier::ODEVerifier,
     sols_idx,
     ver_idx::BitVector,
     rad_idx::Vector{Float64},
     swept_vals::Vector{Float64},
     n_vars::Int,
     n_pars::Int,
-    max_harmonic::Union{Nothing,Int},
+    max_harmonic::Int,
     refine::Bool,
     im_tol::Float64,
     nt::Int,
@@ -776,7 +790,7 @@ function _certify_single_point_parallel!(
     n_b = length(sols_idx)
     phys_bs = Int[]
     for b in 1:n_b
-        if _is_physical(sols_idx[b]; im_tol)
+        if is_physical_solution(sols_idx[b]; im_tol)
             push!(phys_bs, b)
         else
             ver_idx[b] = false
@@ -791,45 +805,38 @@ function _certify_single_point_parallel!(
     dists = fill(Inf, n_phys)
     a_curs = Vector{Matrix{ComplexF64}}(undef, n_phys)
 
-    old_blas = BLAS.get_num_threads()
-    BLAS.set_num_threads(1)
-    try
-        Threads.@threads for tid in 1:nt
-            lo = div((tid - 1) * n_phys, nt) + 1
-            hi = div(tid * n_phys, nt)
-            lo > hi && continue
-            ws = _CertWorkspace(verifier)
-            ctx = _prepare_point_context(verifier, ws, swept_vals, max_harmonic, refine)
-            free_vals = Vector{Float64}(undef, n_vars + n_pars)
-            @inbounds for i in 1:n_pars
-                free_vals[n_vars + i] = swept_vals[i]
+    run_chunks!(n_phys; nt, single_thread_blas=true) do lo, hi
+        ws = CertificationWorkspace(verifier)
+        ctx = prepare_certification_point_context(
+            verifier, ws, swept_vals, max_harmonic, refine
+        )
+        free_vals = Vector{Float64}(undef, n_vars + n_pars)
+        @inbounds for i in 1:n_pars
+            free_vals[n_vars + i] = swept_vals[i]
+        end
+        for k in lo:hi
+            b = phys_bs[k]
+            sol = sols_idx[b]
+            @inbounds for j in 1:n_vars
+                free_vals[j] = Float64(real(sol[j]))
             end
-            for k in lo:hi
-                b = phys_bs[k]
-                sol = sols_idx[b]
-                @inbounds for j in 1:n_vars
-                    free_vals[j] = Float64(real(sol[j]))
-                end
-                ok, r, ref_dist = _certify_branch!(
-                    verifier, ws, ctx, free_vals, swept_vals; refine
-                )
-                oks[k] = ok
-                rads[k] = r
-                dists[k] = ref_dist
-                if ok
-                    a_curs[k] = copy(ws.a_cur)
-                end
+            ok, r, ref_dist = certify_branch!(
+                verifier, ws, ctx, free_vals, swept_vals; refine
+            )
+            oks[k] = ok
+            rads[k] = r
+            dists[k] = ref_dist
+            if ok
+                a_curs[k] = copy(ws.a_cur)
             end
         end
-    finally
-        BLAS.set_num_threads(old_blas)
     end
 
     certified_orbits = Tuple{Int,Matrix{ComplexF64},Float64,Float64}[]
     for k in 1:n_phys
         b = phys_bs[k]
         if oks[k]
-            _record_certified_orbit!(
+            record_certified_orbit!(
                 certified_orbits, ver_idx, rad_idx, b, a_curs[k], rads[k], dists[k]
             )
         else
@@ -855,15 +862,15 @@ Uncertified physical solutions receive `Inf`, and non-physical solutions receive
 function certify_solutions!(
     res::Result{D,S}, method::RadiiPolynomial=RadiiPolynomial()
 ) where {D,S}
-    verifier = _build_ode_verifier(res)
+    verifier = build_ode_verifier(res)
     pars = collect(values(res.swept_parameters))
     n_vars = length(get_variables(res))
     n_pars = length(pars)
-    im_tol::Float64 = something(method.im_tol, res.im_tol)
+    im_tol::Float64 = isnan(method.im_tol) ? res.im_tol : method.im_tol
     max_harmonic = method.max_harmonic
     refine = method.refine
 
-    verified = _similar_slots(BitVector, res)
+    verified = similar_slot_array(BitVector, res)
     radii = [fill(NaN, length(pt)) for pt in res.solutions]
     sols = res.solutions
 
@@ -876,7 +883,7 @@ function certify_solutions!(
             @inbounds for i in 1:n_pars
                 swept_vals[i] = Float64(real(pars[i][idx[i]]))
             end
-            _certify_single_point_parallel!(
+            certify_single_point_parallel!(
                 verifier,
                 sols[lin],
                 verified[lin],
@@ -891,8 +898,8 @@ function certify_solutions!(
             )
         end
     else
-        _run_chunks!(length(sols)) do lo, hi
-            return _certify_solutions_chunk!(
+        run_chunks!(length(sols)) do lo, hi
+            return certify_solutions_chunk!(
                 verifier,
                 sols,
                 verified,

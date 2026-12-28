@@ -5,13 +5,13 @@ struct WirtingerCache
     u1_charges::Vector{Vector{Rational{Int}}}
 end
 
-function _wirtinger_transform(
+function wirtinger_transform(
     ::HomotopyContinuationProblem, ::QuadratureCoordinates
 )::WirtingerTransform
     return WirtingerTransform(Tuple{Int,Int}[])
 end
 
-function _wirtinger_transform(
+function wirtinger_transform(
     problem::HomotopyContinuationProblem, ::AbstractCoordinates
 )::WirtingerTransform
     eom = source(problem)
@@ -21,26 +21,14 @@ function _wirtinger_transform(
         return WirtingerTransform(Tuple{Int,Int}[])
     pairs = Tuple{Int,Int}[]
     for (i, hv) in enumerate(hvars)
-        partner_kind = if hv.kind == CosineQuadrature
-            SineQuadrature
-        elseif hv.kind == RealPart
-            ImaginaryPart
-        else
-            continue
-        end
-        j = findfirst(
-            hv2 ->
-                hv2.kind == partner_kind &&
-                isequal(hv2.natural_variable, hv.natural_variable) &&
-                isequal(hv2.ω, hv.ω),
-            hvars,
-        )
-        isnothing(j) || push!(pairs, (i, j))
+        QuestBase.is_in_phase(hv.kind) || continue
+        j = QuestBase.harmonic_partner(hvars, hv)
+        iszero(j) || push!(pairs, (i, j))
     end
     return WirtingerTransform(pairs)
 end
 
-function _total_monomials(
+function total_monomials(
     exprs::AbstractVector{HC.Expression}, vars::Vector{HC.Expression}
 )::Int
     total = 0
@@ -50,13 +38,13 @@ function _total_monomials(
     return total
 end
 
-_accept_wirtinger(::WirtingerCoordinates, _, _, _, _) = true
-function _accept_wirtinger(::AutoCoordinates, exprs_zw, vars_zw, exprs_uv, vars_uv)
-    return _total_monomials(exprs_zw, vars_zw) <= _total_monomials(exprs_uv, vars_uv)
+accept_wirtinger(::WirtingerCoordinates, _, _, _, _) = true
+function accept_wirtinger(::AutoCoordinates, exprs_zw, vars_zw, exprs_uv, vars_uv)
+    return total_monomials(exprs_zw, vars_zw) <= total_monomials(exprs_uv, vars_uv)
 end
-_accept_wirtinger(::QuadratureCoordinates, _, _, _, _) = false
+accept_wirtinger(::QuadratureCoordinates, _, _, _, _) = false
 
-function _apply_wirtinger(
+function apply_wirtinger(
     fixed_sys::HC.System, wt::WirtingerTransform, coords::AbstractCoordinates
 )::Tuple{HC.System,Bool}
     isempty(wt.pairs) && return fixed_sys, false
@@ -90,7 +78,7 @@ function _apply_wirtinger(
         paired[k] || (exprs_zw[k] = HC.expand(subbed[k]))
     end
 
-    if !_accept_wirtinger(coords, exprs_zw, vars_zw, exprs_uv, vars_uv)
+    if !accept_wirtinger(coords, exprs_zw, vars_zw, exprs_uv, vars_uv)
         return fixed_sys, false
     end
     pars = collect(HC.parameters(fixed_sys))
@@ -106,7 +94,7 @@ end
 Compute the exact rational nullspace of an integer matrix `A` (size `m x n`) via
 exact `Rational{Int}` Gauss-Jordan elimination (zero external dependencies).
 """
-function _rational_nullspace(A::Matrix{Int})::Vector{Vector{Rational{Int}}}
+function rational_nullspace(A::Matrix{Int})::Vector{Vector{Rational{Int}}}
     m, n = size(A)
     n == 0 && return Vector{Rational{Int}}[]
     M = Rational{BigInt}[Rational{BigInt}(A[i, j]) for i in 1:m, j in 1:n]
@@ -180,7 +168,7 @@ and `q[s] = 0` on unpaired real scalars such that every equation is homogeneous 
 Catches single-harmonic `(1,)`, multi-harmonic `[1ω, 3ω]` `(1, 3)`, and partial
 autonomous subsystems `(1, 0)`.
 """
-function _detect_u1_charges(
+function detect_u1_charges(
     sys_zw::HC.System, wt::WirtingerTransform
 )::Vector{Vector{Rational{Int}}}
     npairs = length(wt.pairs)
@@ -213,27 +201,27 @@ function _detect_u1_charges(
     @inbounds for (r, rv) in enumerate(rows), c in 1:npairs
         A[r, c] = rv[c]
     end
-    return _rational_nullspace(A)
+    return rational_nullspace(A)
 end
 
-function _build_wirtinger_cache(
+function build_wirtinger_cache(
     problem::HomotopyContinuationProblem,
     coords::AbstractCoordinates,
     p_sample::AbstractVector{<:Number},
 )::WirtingerCache
-    wt = _wirtinger_transform(problem, coords)
+    wt = wirtinger_transform(problem, coords)
     # Always fix parameters first so downstream analyzers see numeric coefficients
     # even when there are no Wirtinger quadrature pairs (e.g., gauge-fixed limit cycles).
     fixed_uv = HC.fix_parameters(problem.system, p_sample)
     if isempty(wt.pairs)
         return WirtingerCache(wt, fixed_uv, false, Vector{Rational{Int}}[])
     end
-    fixed_zw, used = _apply_wirtinger(fixed_uv, wt, coords)
-    charges = used ? _detect_u1_charges(fixed_zw, wt) : Vector{Rational{Int}}[]
+    fixed_zw, used = apply_wirtinger(fixed_uv, wt, coords)
+    charges = used ? detect_u1_charges(fixed_zw, wt) : Vector{Rational{Int}}[]
     return WirtingerCache(wt, fixed_zw, used, charges)
 end
 
-function _from_wirtinger_point!(s::AbstractVector{ComplexF64}, wt::WirtingerTransform)
+function from_wirtinger_point!(s::AbstractVector{ComplexF64}, wt::WirtingerTransform)
     @inbounds for (i, j) in wt.pairs
         zk, wk = s[i], s[j]
         s[i] = (zk + wk) / 2
@@ -242,16 +230,16 @@ function _from_wirtinger_point!(s::AbstractVector{ComplexF64}, wt::WirtingerTran
     return s
 end
 
-function _from_wirtinger!(
+function from_wirtinger!(
     sols::Vector{Vector{ComplexF64}}, wt::WirtingerTransform
 )::Vector{Vector{ComplexF64}}
     for s in sols
-        _from_wirtinger_point!(s, wt)
+        from_wirtinger_point!(s, wt)
     end
     return sols
 end
 
-function _polish_solutions!(
+function polish_solutions!(
     sols::Vector{Vector{ComplexF64}}, cache::HC.NewtonCache, p::AbstractVector{<:Number}
 )::Vector{Vector{ComplexF64}}
     for s in sols

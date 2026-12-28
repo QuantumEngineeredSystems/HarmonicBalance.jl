@@ -23,6 +23,24 @@ function classify_solutions!(
     return res.classes[name] = values
 end
 
+struct Unmasked end
+
+@inline is_masked_out(::Unmasked, ::Int, ::Int) = false
+@inline function is_masked_out(mask::Array{BitVector}, lin::Int, slot::Int)
+    return !@inbounds(mask[lin][slot])
+end
+
+struct AllSlots end
+
+@inline slot_count(::AllSlots, sols_idx) = length(sols_idx)
+@inline slot_count(branches, ::Any) = length(branches)
+@inline resolve_slot(::AllSlots, ::PhysicalPointSolutions, k::Int) = k
+@inline resolve_slot(::AllSlots, ::Any, k::Int) = k
+@inline function resolve_slot(branches, sols_idx::PhysicalPointSolutions, k::Int)
+    return branch_slot(sols_idx, branches[k])
+end
+@inline resolve_slot(branches, ::Any, k::Int) = branches[k]
+
 """
 $(TYPEDSIGNATURES)
 
@@ -30,15 +48,15 @@ Classifies solutions in `res` using the function `func`.
 If `physical` is true, only physical solutions are classified.
 """
 function classify_solutions(res::Result, func; physical=true)
-    f = isa(func, String) ? _build_substituted(func, res) : func
+    f = isa(func, String) ? build_substituted(func, res) : func
     if physical
         if haskey(res.classes, "physical")
             phys = res.classes["physical"]
             if f isa CompiledComparison
-                return _classify_slp_comparison_physical(res, f, phys)
+                return classify_slp_comparison_physical(res, f, phys)
             end
             f_comp = let fn = f
-                soln -> _is_physical(soln) && fn(real.(soln))
+                soln -> is_physical_solution(soln) && fn(real.(soln))
             end
             vals = transform_solutions(res, f_comp)
             for i in eachindex(vals)
@@ -46,7 +64,7 @@ function classify_solutions(res::Result, func; physical=true)
             end
             return vals
         end
-        is_phys = _is_physical_predicate(res)
+        is_phys = physical_solution_predicate(res)
         f_comp_full = let fn = f, ip = is_phys
             soln -> ip(soln) && fn(real.(soln))
         end
@@ -56,17 +74,17 @@ function classify_solutions(res::Result, func; physical=true)
     end
 end
 
-function _classify_phys_func_chunk!(
+function classify_physical_function_chunk!(
     out::Array{BitVector,D},
     sols::Array{PhysicalPointSolutions,D},
     f::F,
     pars::Vector{Vector{P}},
     n_vars::Int,
     n_pars::Int,
-    phys::Union{Nothing,Array{BitVector,D}},
+    phys_mask::M,
     lo::Int,
     hi::Int,
-) where {D,F,P}
+) where {D,F,P,M}
     cart = CartesianIndices(sols)
     vals = Vector{Float64}(undef, n_vars + n_pars)
     for lin in lo:hi
@@ -76,9 +94,8 @@ function _classify_phys_func_chunk!(
         end
         ps = sols[lin]
         out_i = out[lin]
-        pm_i = phys === nothing ? nothing : phys[lin]
         for s in 1:length(ps)
-            if pm_i !== nothing && !@inbounds(pm_i[s])
+            if is_masked_out(phys_mask, lin, s)
                 out_i[s] = false
                 continue
             end
@@ -92,20 +109,19 @@ function _classify_phys_func_chunk!(
     return nothing
 end
 
-function classify_solutions(
-    res::Result{D,Float64,P,F,Sp,Pr,Array{PhysicalPointSolutions,D}}, func; physical=true
-) where {D,P,F,Sp,Pr}
-    f = isa(func, String) ? _build_substituted(func, res) : func
-    sols = res.solutions
-    pars = collect(values(res.swept_parameters))
-    n_vars = length(get_variables(res))
-    n_pars = length(pars)
-    out = _similar_slots(BitVector, res)
-    phys = (physical && haskey(res.classes, "physical")) ? res.classes["physical"] : nothing
+function classify_physical_solutions!(
+    out::Array{BitVector,D},
+    sols::Array{PhysicalPointSolutions,D},
+    f::F,
+    pars::Vector{Vector{P}},
+    n_vars::Int,
+    n_pars::Int,
+    phys_mask::M,
+) where {D,F,P,M}
     if f isa CompiledComparison
-        _run_chunks!(length(sols)) do lo, hi
+        run_chunks!(length(sols)) do lo, hi
             if f.is_complex
-                _transform_slp_cmp_chunk!(
+                transform_slp_chunk!(
                     ComplexF64,
                     out,
                     sols,
@@ -113,25 +129,55 @@ function classify_solutions(
                     pars,
                     n_vars,
                     n_pars,
-                    nothing,
+                    AllSlots(),
                     true,
-                    phys,
+                    phys_mask,
                     lo,
                     hi,
                 )
             else
-                _transform_slp_cmp_chunk!(
-                    Float64, out, sols, f, pars, n_vars, n_pars, nothing, true, phys, lo, hi
+                transform_slp_chunk!(
+                    Float64,
+                    out,
+                    sols,
+                    f,
+                    pars,
+                    n_vars,
+                    n_pars,
+                    AllSlots(),
+                    true,
+                    phys_mask,
+                    lo,
+                    hi,
                 )
             end
         end
         return out
     end
-    _run_chunks!(length(sols)) do lo, hi
-        ev = _real_scalar_evaluator(f)
-        return _classify_phys_func_chunk!(out, sols, ev, pars, n_vars, n_pars, phys, lo, hi)
+    run_chunks!(length(sols)) do lo, hi
+        ev = real_scalar_evaluator(f)
+        return classify_physical_function_chunk!(
+            out, sols, ev, pars, n_vars, n_pars, phys_mask, lo, hi
+        )
     end
     return out
+end
+
+function classify_solutions(
+    res::Result{D,Float64,P,F,Sp,Pr,Array{PhysicalPointSolutions,D}}, func; physical=true
+) where {D,P,F,Sp,Pr}
+    f = isa(func, String) ? build_substituted(func, res) : func
+    sols = res.solutions
+    pars = collect(values(res.swept_parameters))
+    n_vars = length(get_variables(res))
+    n_pars = length(pars)
+    out = similar_slot_array(BitVector, res)
+    if physical && haskey(res.classes, "physical")
+        return classify_physical_solutions!(
+            out, sols, f, pars, n_vars, n_pars, res.classes["physical"]
+        )
+    end
+    return classify_physical_solutions!(out, sols, f, pars, n_vars, n_pars, Unmasked())
 end
 
 """
@@ -153,7 +199,7 @@ function get_class(
     sols = res.solutions
     out = Array{Bool,D}(undef, size(sols))
     @inbounds for i in eachindex(sols)
-        slot = _branch_slot(sols[i], branch)
+        slot = branch_slot(sols[i], branch)
         out[i] = slot == 0 ? false : cls[i][slot]
     end
     return out
@@ -178,23 +224,20 @@ correction is smaller in operator norm than the lower-order Jacobian).
 `im_tol` : an absolute threshold to distinguish real/complex numbers.
 """
 function is_physical(soln::StateDict, res::Result; im_tol::Float64=res.im_tol)
-    is_phys = _is_physical_predicate(res; im_tol)
-    if is_phys === _is_physical
+    is_phys = physical_solution_predicate(res; im_tol)
+    if is_phys === is_physical_solution
         var_values = [getindex(soln, v) for v in res.problem.variables]
-        return _is_physical(var_values; im_tol)
+        return is_physical_solution(var_values; im_tol)
     end
-    vals = [getindex(soln, v) for v in _free_symbols(res)]
+    vals = [getindex(soln, v) for v in free_symbols(res)]
     return is_phys(vals)
 end
 
-function _is_physical(soln; im_tol::Float64=DEFAULT_IM_TOL)
+function is_physical_solution(soln; im_tol::Float64=DEFAULT_IM_TOL)
     return all(x -> !isnan(x) && abs(imag(x)) < im_tol, soln)
 end
-function _is_physical(res::Result; im_tol::Float64=res.im_tol)
-    return classify_solutions(res, _is_physical_predicate(res; im_tol); physical=false)
-end
 
-@noinline Base.@nospecializeinfer function _build_last_order_jacobian(
+@noinline Base.@nospecializeinfer function build_last_order_jacobian(
     @nospecialize(eom::HarmonicEquation), @nospecialize(res::Result)
 )::CompiledMatrix
     vars = get_variables(eom)
@@ -202,16 +245,15 @@ end
     J = Symbolics.expand_derivatives.(
         substitute_all(get_Jacobian(eom.last_order, vars), subs)
     )
-    return compile_matrix(J, _free_symbols(res); rules=res.fixed_parameters)
+    return compile_matrix(J, free_symbols(res); rules=res.fixed_parameters)
 end
 
-function _last_order_jacobian(res::Result)
+function has_last_order(res::Result)::Bool
     eom = source(res)
-    eom isa HarmonicEquation && !isempty(eom.last_order) || return nothing
-    return _build_last_order_jacobian(eom, res)
+    return eom isa HarmonicEquation && !isempty(eom.last_order)
 end
 
-@noinline Base.@nospecializeinfer function _is_asymptotically_valid(
+@noinline Base.@nospecializeinfer function is_asymptotically_valid(
     @nospecialize(soln),
     @nospecialize(jacobian),
     @nospecialize(Dg_N),
@@ -227,15 +269,21 @@ end
     return opnorm(D_N, 2) < norm_prev
 end
 
-function _is_physical_predicate(res::Result{D,S}; im_tol::Float64=res.im_tol) where {D,S}
-    Dg_N = _last_order_jacobian(res)
-    if isnothing(Dg_N)
-        return im_tol == DEFAULT_IM_TOL ? _is_physical : soln -> _is_physical(soln; im_tol)
+function physical_solution_predicate(
+    res::Result{D,S}; im_tol::Float64=res.im_tol
+) where {D,S}
+    if !has_last_order(res)
+        return if im_tol == DEFAULT_IM_TOL
+            is_physical_solution
+        else
+            soln -> is_physical_solution(soln; im_tol)
+        end
     end
+    Dg_N = build_last_order_jacobian(source(res)::HarmonicEquation, res)
     jac = res.jacobian
     return function (soln)
-        _is_physical(soln; im_tol) || return false
-        return _is_asymptotically_valid(soln, jac, Dg_N, S)
+        is_physical_solution(soln; im_tol) || return false
+        return is_asymptotically_valid(soln, jac, Dg_N, S)
     end
 end
 
@@ -249,17 +297,9 @@ Re(λ) <= 0.
 `rel_tol`: Re(λ) considered <=0 if real.(λ) < rel_tol*abs(λmax)
 """
 function is_stable(soln::StateDict, res::Result; im_tol::Float64=res.im_tol, kwargs...)
-    return _is_stable(collect(values(soln)), stability_spectrum(res); im_tol, kwargs...)
-end
-
-"""
-$(TYPEDSIGNATURES)
-
-Returns a function that checks if a solution is stable.
-"""
-function _is_stable(res::Result; im_tol::Float64=res.im_tol, kwargs...)
-    spectrum = stability_spectrum(res)
-    return _isit(soln) = _is_stable(soln, spectrum; im_tol, kwargs...)
+    return is_stable_solution(
+        collect(values(soln)), stability_spectrum(res); im_tol, kwargs...
+    )
 end
 
 """
@@ -267,50 +307,9 @@ $(TYPEDSIGNATURES)
 
 Returns true if the solution `soln` is stable, with `spectrum` its stability spectrum.
 """
-function _is_stable(soln, spectrum; rel_tol=1e-10, im_tol::Float64=DEFAULT_IM_TOL)
-    _is_physical(soln; im_tol) || return false
-    λs = spectrum(soln)
-    isempty(λs) && return false
-    scale = maximum(Iterators.map(abs, λs))
-    return all(x -> real(x) < rel_tol * scale, λs)
-end
-
-"""
-$(TYPEDSIGNATURES)
-
-Returns true if the solution `soln` of the Result `res` is Hopf-unstable.
-Hopf-unstable solutions are real and unstable, with exactly two eigenvalues of their
-stability spectrum in the right half-plane, which are complex conjugates of each other.
-
-`im_tol` : an absolute threshold to distinguish real/complex numbers.
-"""
-function is_Hopf_unstable(soln::StateDict, res::Result; im_tol::Float64=res.im_tol)
-    return _is_Hopf_unstable(collect(values(soln)), stability_spectrum(res); im_tol)
-end
-
-"""
-$(TYPEDSIGNATURES)
-
-Returns a function that checks if a solution is Hopf-unstable.
-"""
-function _is_Hopf_unstable(res::Result; im_tol::Float64=res.im_tol)
-    spectrum = stability_spectrum(res)
-    return _isit(soln) = _is_Hopf_unstable(soln, spectrum; im_tol)
-end
-
-"""
-$(TYPEDSIGNATURES)
-
-Returns true if the solution `soln` is Hopf-unstable, with `spectrum` its stability spectrum.
-The instability is judged as for the `"stable"` class, so that no solution is both.
-"""
-function _is_Hopf_unstable(soln, spectrum; rel_tol=1e-10, im_tol::Float64=DEFAULT_IM_TOL)
-    _is_physical(soln; im_tol) || return false  # the solution is unphysical anyway
-    λs = spectrum(soln)
-    isempty(λs) && return false
-    scale = maximum(Iterators.map(abs, λs))
-    unstable = filter(x -> real(x) >= rel_tol * scale, λs)
-    return length(unstable) == 2 && abs(conj(unstable[1]) - unstable[2]) < im_tol
+function is_stable_solution(soln, spectrum; rel_tol=1e-10, im_tol::Float64=DEFAULT_IM_TOL)
+    is_physical_solution(soln; im_tol) || return false
+    return first(classify_eigenvalues(spectrum(soln), Float64(rel_tol), im_tol))
 end
 
 """
@@ -374,7 +373,7 @@ function filter_result!(
         ps = res.solutions[i]
         ci = cls[i]
         for s in 1:length(ps)
-            ci[s] && push!(keep_branches, _branch_id_at_slot(ps, s))
+            ci[s] && push!(keep_branches, branch_id_at_slot(ps, s))
         end
     end
     new_sols = similar(res.solutions)
@@ -384,7 +383,7 @@ function filter_result!(
         n = length(ps)
         km = BitVector(undef, n)
         for s in 1:n
-            km[s] = _branch_id_at_slot(ps, s) in keep_branches
+            km[s] = branch_id_at_slot(ps, s) in keep_branches
         end
         keep_masks[i] = km
         keep = findall(km)
@@ -392,7 +391,7 @@ function filter_result!(
         new_bids = if isempty(ps.branch_ids) && length(keep) == n
             Int[]
         else
-            Int[_branch_id_at_slot(ps, s) for s in keep]
+            Int[branch_id_at_slot(ps, s) for s in keep]
         end
         new_orbits = isempty(ps.orbit_sizes) ? Int[] : ps.orbit_sizes[keep]
         new_sols[i] = PhysicalPointSolutions(new_data, new_bids, new_orbits)
@@ -405,7 +404,7 @@ function filter_result!(
     return nothing
 end
 
-@inline function _classify_eigenvalues(
+@inline function classify_eigenvalues(
     λs, rel_tol::Float64, im_tol::Float64
 )::Tuple{Bool,Bool}
     isempty(λs) && return (false, false)
@@ -431,18 +430,18 @@ end
     return (all_stable, n_unstab == 2 && abs(conj(u1) - u2) < im_tol)
 end
 
-@inline function _classify_real_jac_point!(
+@inline function classify_real_jacobian_point!(
     J_out::Matrix{Float64},
-    ws::_CompiledImplicitJacobianWorkspace{Float64},
+    ws::CompiledImplicitJacobianWorkspace{Float64},
     jac::CompiledImplicitJacobian,
     vals::Vector{Float64},
     rel_tol::Float64,
     im_tol::Float64,
     ::Val{IS2X2},
 )::Tuple{Bool,Bool} where {IS2X2}
-    _eval_implicit_jacobian!(J_out, ws, jac, vals)
+    evaluate_implicit_jacobian!(J_out, ws, jac, vals)
     if IS2X2
-        @inbounds λ1, λ2 = _eigvals_2x2_real(
+        @inbounds λ1, λ2 = eigenvalues_2x2_real(
             J_out[1, 1], J_out[1, 2], J_out[2, 1], J_out[2, 2]
         )
         thresh = rel_tol * max(abs(λ1), abs(λ2))
@@ -452,10 +451,10 @@ end
             (r1 >= thresh) & (r2 >= thresh) & (abs(conj(λ1) - λ2) < im_tol),
         )
     end
-    return _classify_eigenvalues(eigvals!(J_out), rel_tol, im_tol)
+    return classify_eigenvalues(eigvals!(J_out), rel_tol, im_tol)
 end
 
-function _classify_stability_real_chunk!(
+function classify_stability_real_chunk!(
     stable_cls::Array{BitVector,D},
     hopf_cls::Array{BitVector,D},
     solutions::Store,
@@ -471,7 +470,7 @@ function _classify_stability_real_chunk!(
     is2x2::Val{IS2X2},
 ) where {D,Store<:AbstractArray,P<:Real,IS2X2}
     cart = CartesianIndices(solutions)
-    ws = _CompiledImplicitJacobianWorkspace(Float64, jac)
+    ws = CompiledImplicitJacobianWorkspace(Float64, jac)
     vals = Vector{Float64}(undef, n_vars + n_pars)
     J_out = ws.J0
     for lin in lo:hi
@@ -493,7 +492,9 @@ function _classify_stability_real_chunk!(
             @inbounds for j in 1:n_vars
                 vals[j] = Float64(real(sol_b[j]))
             end
-            st, hp = _classify_real_jac_point!(J_out, ws, jac, vals, rel_tol, im_tol, is2x2)
+            st, hp = classify_real_jacobian_point!(
+                J_out, ws, jac, vals, rel_tol, im_tol, is2x2
+            )
             st_idx[b] = st
             hp_idx[b] = hp
         end
@@ -501,7 +502,7 @@ function _classify_stability_real_chunk!(
     return nothing
 end
 
-function _classify_stability_chunk!(
+function classify_stability_chunk!(
     stable_cls::Array{BitVector,D},
     hopf_cls::Array{BitVector,D},
     solutions::Store,
@@ -519,7 +520,7 @@ function _classify_stability_chunk!(
         !spectrum.jacobian.is_complex &&
         P <: Real
         jac = spectrum.jacobian
-        return _classify_stability_real_chunk!(
+        return classify_stability_real_chunk!(
             stable_cls,
             hopf_cls,
             solutions,
@@ -536,7 +537,7 @@ function _classify_stability_chunk!(
         )
     end
     cart = CartesianIndices(solutions)
-    ws = _spectrum_workspace(spectrum)
+    ws = spectrum_workspace(spectrum)
     vals = Vector{ComplexF64}(undef, n_vars + n_pars)
     for lin in lo:hi
         idx = cart[lin]
@@ -557,8 +558,8 @@ function _classify_stability_chunk!(
             @inbounds for j in 1:n_vars
                 vals[j] = real(sol_b[j])
             end
-            st, hp = _classify_eigenvalues(
-                _eval_spectrum(ws, spectrum, vals), rel_tol, im_tol
+            st, hp = classify_eigenvalues(
+                evaluate_spectrum(ws, spectrum, vals), rel_tol, im_tol
             )
             st_idx[b] = st
             hp_idx[b] = hp
@@ -567,7 +568,7 @@ function _classify_stability_chunk!(
     return nothing
 end
 
-function _classify_stability_2d_parallel!(
+function classify_stability_2d_parallel!(
     stable_cls::Array{BitVector,D},
     hopf_cls::Array{BitVector,D},
     solutions::Store,
@@ -597,50 +598,44 @@ function _classify_stability_2d_parallel!(
         spectrum isa FirstOrderSpectrum{CompiledImplicitJacobian} &&
         !spectrum.jacobian.is_complex &&
         P <: Real
-    old_blas = BLAS.get_num_threads()
-    BLAS.set_num_threads(1)
-    try
-        _run_chunks!(n_items) do lo, hi
-            if use_real_jac
-                jac = spectrum.jacobian
-                ws = _CompiledImplicitJacobianWorkspace(Float64, jac)
-                vals = Vector{Float64}(undef, n_vars + n_pars)
-                is2 = jac.n == 2 ? Val(true) : Val(false)
-                for k in lo:hi
-                    lin, b = items[k]
-                    idx = cart[lin]
-                    @inbounds for i in 1:n_pars
-                        vals[n_vars + i] = Float64(pars[i][idx[i]])
-                    end
-                    sol_b = solutions[lin][b]
-                    @inbounds for j in 1:n_vars
-                        vals[j] = Float64(real(sol_b[j]))
-                    end
-                    st_out[k], hp_out[k] = _classify_real_jac_point!(
-                        ws.J0, ws, jac, vals, rel_tol, im_tol, is2
-                    )
+    run_chunks!(n_items; single_thread_blas=true) do lo, hi
+        if use_real_jac
+            jac = spectrum.jacobian
+            ws = CompiledImplicitJacobianWorkspace(Float64, jac)
+            vals = Vector{Float64}(undef, n_vars + n_pars)
+            is2 = jac.n == 2 ? Val(true) : Val(false)
+            for k in lo:hi
+                lin, b = items[k]
+                idx = cart[lin]
+                @inbounds for i in 1:n_pars
+                    vals[n_vars + i] = Float64(pars[i][idx[i]])
                 end
-            else
-                ws = _spectrum_workspace(spectrum)
-                vals = Vector{ComplexF64}(undef, n_vars + n_pars)
-                for k in lo:hi
-                    lin, b = items[k]
-                    idx = cart[lin]
-                    @inbounds for i in 1:n_pars
-                        vals[n_vars + i] = pars[i][idx[i]]
-                    end
-                    sol_b = solutions[lin][b]
-                    @inbounds for j in 1:n_vars
-                        vals[j] = real(sol_b[j])
-                    end
-                    st_out[k], hp_out[k] = _classify_eigenvalues(
-                        _eval_spectrum(ws, spectrum, vals), rel_tol, im_tol
-                    )
+                sol_b = solutions[lin][b]
+                @inbounds for j in 1:n_vars
+                    vals[j] = Float64(real(sol_b[j]))
                 end
+                st_out[k], hp_out[k] = classify_real_jacobian_point!(
+                    ws.J0, ws, jac, vals, rel_tol, im_tol, is2
+                )
+            end
+        else
+            ws = spectrum_workspace(spectrum)
+            vals = Vector{ComplexF64}(undef, n_vars + n_pars)
+            for k in lo:hi
+                lin, b = items[k]
+                idx = cart[lin]
+                @inbounds for i in 1:n_pars
+                    vals[n_vars + i] = pars[i][idx[i]]
+                end
+                sol_b = solutions[lin][b]
+                @inbounds for j in 1:n_vars
+                    vals[j] = real(sol_b[j])
+                end
+                st_out[k], hp_out[k] = classify_eigenvalues(
+                    evaluate_spectrum(ws, spectrum, vals), rel_tol, im_tol
+                )
             end
         end
-    finally
-        BLAS.set_num_threads(old_blas)
     end
     @inbounds for k in 1:n_items
         lin, b = items[k]
@@ -650,20 +645,20 @@ function _classify_stability_2d_parallel!(
     return nothing
 end
 
-function _classify_stability_and_hopf!(
+function classify_stability_and_hopf!(
     result::Result{D,S}; rel_tol::Float64=1e-10, im_tol::Float64=result.im_tol
 ) where {D,S}
     spectrum = stability_spectrum(result)
     phys_cls = result.classes["physical"]
-    stable_cls = _similar_slots(BitVector, result)
-    hopf_cls = _similar_slots(BitVector, result)
+    stable_cls = similar_slot_array(BitVector, result)
+    hopf_cls = similar_slot_array(BitVector, result)
     pars = collect(values(result.swept_parameters))
     n_vars = length(get_variables(result))
     n_pars = length(pars)
     sols = result.solutions
 
     if length(sols) < Threads.nthreads() && Threads.nthreads() > 1
-        _classify_stability_2d_parallel!(
+        classify_stability_2d_parallel!(
             stable_cls,
             hopf_cls,
             sols,
@@ -676,8 +671,8 @@ function _classify_stability_and_hopf!(
             im_tol,
         )
     else
-        _run_chunks!(length(sols)) do lo, hi
-            return _classify_stability_chunk!(
+        run_chunks!(length(sols)) do lo, hi
+            return classify_stability_chunk!(
                 stable_cls,
                 hopf_cls,
                 sols,
@@ -711,18 +706,16 @@ function classify_solutions!(
     im_tol = method.im_tol
     result.im_tol = im_tol
     is_phys_store = result.solutions isa Array{PhysicalPointSolutions}
-    if is_phys_store && isnothing(_last_order_jacobian(result))
+    if is_phys_store && !has_last_order(result)
         result.classes["physical"] = [trues(length(ps)) for ps in result.solutions]
     else
         classify_solutions!(
-            result, _is_physical_predicate(result; im_tol), "physical"; physical=false
+            result, physical_solution_predicate(result; im_tol), "physical"; physical=false
         )
     end
-    _filter_hb_physical!(result)
-    _classify_stability_and_hopf!(result; im_tol)
+    filter_harmonic_balance_physical!(result)
+    classify_stability_and_hopf!(result; im_tol)
     is_phys_store || order_branches!(result, ["physical", "stable"])
     classify_binaries!(result)
     return nothing
 end
-
-_classify_default!(result::Result) = classify_solutions!(result, DefaultClassification())

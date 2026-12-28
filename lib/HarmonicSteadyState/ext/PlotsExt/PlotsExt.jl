@@ -1,31 +1,31 @@
 module PlotsExt
 
 using DocStringExtensions: TYPEDSIGNATURES
-using Plots: Plots, plot, plot!
-using QuestBase: QuestBase
-using HarmonicSteadyState
+using Plots: Plots, plot, plot!, heatmap, theme_palette, scatter, RGB, cgrad
 using HarmonicSteadyState:
     HarmonicSteadyState,
     Result,
     branch_count,
     transform_solutions,
-    _realify,
+    get_solutions,
+    realify,
     get_variable_solutions,
     phase_diagram,
+    plot_phase_diagram,
     is_variable,
     is_swept_parameter,
-    _get_mask
+    swept_parameter,
+    swept_parameters,
+    class_mask
 
 using Symbolics: get_variables
-using LinearAlgebra: LinearAlgebra
 
 using HarmonicSteadyState.LinearResponse: ResponseFrame, get_noise_spectrum
 
-using Plots: heatmap, theme_palette, scatter, RGB, cgrad
-using Latexify: Latexify, latexify
-using Latexify.LaTeXStrings: LaTeXStrings, @L_str
+using Latexify: latexify
+using Latexify.LaTeXStrings: @L_str
 
-const _set_Plots_default = Dict{Symbol,Any}([
+const DEFAULT_PLOT_OPTIONS = Dict{Symbol,Any}([
     :fontfamily => "computer modern",
     :titlefont => "computer modern",
     :tickfont => "computer modern",

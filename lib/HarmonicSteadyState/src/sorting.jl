@@ -1,10 +1,10 @@
-_sort_solutions(solutions::Solutions(T), ::NoSorting, ::Bool) where {T} = solutions
-function _sort_solutions(
+sort_solution_array(solutions::Solutions(T), ::NoSorting, ::Bool) where {T} = solutions
+function sort_solution_array(
     solutions::Array{PhysicalPointSolutions,D}, ::NoSorting, ::Bool
 ) where {D}
     return solutions
 end
-function _sort_solutions(
+function sort_solution_array(
     solutions::Solutions(T), method::AbstractSorting, show_progress::Bool
 ) where {T}
     l = ndims(solutions)
@@ -13,11 +13,11 @@ function _sort_solutions(
     return error("do not know how to solve solution which are not 1D or 2D")
 end
 
-function _sort_solutions(
+function sort_solution_array(
     solutions::Array{PhysicalPointSolutions,D}, method::AbstractSorting, show_progress::Bool
 ) where {D}
-    D == 1 && return _sort_physical_1D(solutions; show_progress)
-    D == 2 && return _sort_physical_2D(solutions, method; show_progress)
+    D == 1 && return sort_physical_1D(solutions; show_progress)
+    D == 2 && return sort_physical_2D(solutions, method; show_progress)
     return error("do not know how to sort physical solutions with dimension $D")
 end
 
@@ -32,7 +32,7 @@ function sort_solutions(
     method::AbstractSorting=NearestSorting();
     show_progress::Bool=true,
 ) where {T}
-    return _sort_solutions(solutions, method, show_progress)
+    return sort_solution_array(solutions, method, show_progress)
 end
 
 function sort_solutions(
@@ -40,12 +40,12 @@ function sort_solutions(
     method::AbstractSorting=NearestSorting();
     show_progress::Bool=true,
 ) where {D}
-    return _sort_solutions(solutions, method, show_progress)
+    return sort_solution_array(solutions, method, show_progress)
 end
 
-_sort_solutions!(res::Result, ::NoSorting, ::Bool) = res.solutions
-function _sort_solutions!(res::Result, method::AbstractSorting, show_progress::Bool)
-    return res.solutions .= _sort_solutions(res.solutions, method, show_progress)
+sort_solution_array!(res::Result, ::NoSorting, ::Bool) = res.solutions
+function sort_solution_array!(res::Result, method::AbstractSorting, show_progress::Bool)
+    return res.solutions .= sort_solution_array(res.solutions, method, show_progress)
 end
 
 """
@@ -57,78 +57,14 @@ Sort the solutions in `res` in-place according to `method` ([`NearestSorting()`]
 function sort_solutions!(
     res::Result, method::AbstractSorting=NearestSorting(); show_progress::Bool=true
 )
-    return _sort_solutions!(res, method, show_progress)
+    return sort_solution_array!(res, method, show_progress)
 end
 
 #####
 # SOLUTION SORTING
 ###
 
-"Removes specified rows and columns from the matrix `M`."
-function remove_rows_columns(M::Matrix, rows::Vector{Int}, cols::Vector{Int})
-    a, b = size(M)
-    return M[[!in(i, rows) for i in 1:a], [!in(j, cols) for j in 1:b]]
-end
-
-remove_rows_columns(M, row::Int, col::Int) = remove_rows_columns(M, [row], [col])
-function remove_rows_columns(M, pairs::Vector{CartesianIndex{2}})
-    return remove_rows_columns(M, getindex.(pairs, 1), getindex.(pairs, 2))
-end
-remove_rows_columns(M, pair::CartesianIndex{2}) = remove_rows_columns(M, pair[1], pair[2])
-
-"Checks if the array contains any element more than once."
-is_repetitive(array) = length(unique(array)) !== length(array)
-
-"Given two sets of solutions, returns a matrix of Euclidean distances between them."
-function get_distance_matrix(
-    ref::Vector{SteadyState(T)}, to_sort::Vector{SteadyState(T)}
-) where {T}
-    n = length(to_sort)
-    length(ref) != n && error("trying to align two solutions of unequal length!")
-    distances = Matrix{Float64}(undef, n, n)
-    @inbounds for k in 1:n
-        tk = to_sort[k]
-        for j in 1:n
-            distances[j, k] = sqrt(_sq_dist(ref[j], tk))
-        end
-    end
-    return distances
-end
-
-"Match each solution from to_sort to a closest partner from refs"
-function get_distance_matrix(refs::Solutions(T), to_sort::Vector{SteadyState(T)}) where {T}
-    distances = map(ref -> get_distance_matrix(ref, to_sort), refs)
-    lowest_distances = similar(distances[1])
-    for idx in CartesianIndices(lowest_distances)
-        lowest_distances[idx] = minimum(x[idx] for x in distances)
-    end
-    return lowest_distances
-end
-
-"Matches each solution from `to_sort` to the closest solution in `reference`."
-function align_pair(reference, to_sort::Vector{SteadyState(T)}) where {T}
-    distances = get_distance_matrix(reference, to_sort)
-    n = length(to_sort)
-    sorted_cartesians = CartesianIndices(distances)[sortperm(vec(distances))]
-
-    matched = falses(n)
-    matched_ref = falses(n)
-
-    sorted = Vector{CartesianIndex}(undef, n)
-
-    for idx in sorted_cartesians
-        j, k = idx[1], idx[2]
-        if !matched[k] && !matched_ref[j]
-            matched[k] = true
-            matched_ref[j] = true
-            sorted[j] = idx
-        end
-    end
-
-    return sorted
-end
-
-function _sq_dist(a::AbstractVector, b::AbstractVector)
+function squared_distance(a::AbstractVector, b::AbstractVector)
     s = 0.0
     @inbounds for idx in eachindex(a, b)
         d = a[idx] - b[idx]
@@ -137,7 +73,7 @@ function _sq_dist(a::AbstractVector, b::AbstractVector)
     return isnan(s) ? Inf : s
 end
 
-function _fill_sq_distances!(
+function fill_squared_distances!(
     dist_buf::Matrix{Float64}, ref::Vector{SteadyState(T)}, to_sort::Vector{SteadyState(T)}
 ) where {T}
     n = length(to_sort)
@@ -145,13 +81,13 @@ function _fill_sq_distances!(
     @inbounds for k in 1:n
         tk = to_sort[k]
         for j in 1:n
-            dist_buf[j, k] = _sq_dist(ref[j], tk)
+            dist_buf[j, k] = squared_distance(ref[j], tk)
         end
     end
     return dist_buf
 end
 
-function _min_sq_distances!(
+function min_squared_distances!(
     dist_buf::Matrix{Float64}, ref::Vector{SteadyState(T)}, to_sort::Vector{SteadyState(T)}
 ) where {T}
     n = length(to_sort)
@@ -159,7 +95,7 @@ function _min_sq_distances!(
     @inbounds for k in 1:n
         tk = to_sort[k]
         for j in 1:n
-            d = _sq_dist(ref[j], tk)
+            d = squared_distance(ref[j], tk)
             if d < dist_buf[j, k]
                 dist_buf[j, k] = d
             end
@@ -168,7 +104,7 @@ function _min_sq_distances!(
     return dist_buf
 end
 
-function _align_from_distances!(
+function align_from_distances!(
     order::Vector{Int},
     dist_buf::Matrix{Float64},
     best_col::Vector{Int},
@@ -244,9 +180,9 @@ function _align_from_distances!(
     return order
 end
 
-const _KDTREE_SORT_THRESHOLD = 64
+const KDTREE_SORT_THRESHOLD = 64
 
-function _pack_real_point!(buf::Vector{Float64}, v::AbstractVector{<:Complex})
+function pack_real_point!(buf::Vector{Float64}, v::AbstractVector{<:Complex})
     @inbounds for i in eachindex(v)
         buf[2i - 1] = Float64(real(v[i]))
         buf[2i] = Float64(imag(v[i]))
@@ -254,14 +190,14 @@ function _pack_real_point!(buf::Vector{Float64}, v::AbstractVector{<:Complex})
     return buf
 end
 
-function _pack_real_point!(buf::Vector{Float64}, v::AbstractVector{<:Real})
+function pack_real_point!(buf::Vector{Float64}, v::AbstractVector{<:Real})
     @inbounds for i in eachindex(v)
         buf[i] = Float64(v[i])
     end
     return buf
 end
 
-function _pack_real_matrix(sols::Vector{SteadyState(T)}, idxs::Vector{Int}) where {T}
+function pack_real_matrix(sols::Vector{SteadyState(T)}, idxs::Vector{Int}) where {T}
     nvars = length(sols[idxs[1]])
     dim = T <: Complex ? 2 * nvars : nvars
     M = Matrix{Float64}(undef, dim, length(idxs))
@@ -281,7 +217,7 @@ function _pack_real_matrix(sols::Vector{SteadyState(T)}, idxs::Vector{Int}) wher
     return M
 end
 
-@noinline Base.@nospecializeinfer function _align_kdtree!(
+@noinline Base.@nospecializeinfer function align_kdtree!(
     order::Vector{Int},
     @nospecialize(refs),
     @nospecialize(to_sort),
@@ -300,7 +236,7 @@ end
         return order
     end
 
-    T_mat = _pack_real_matrix(to_sort, fin_to)
+    T_mat = pack_real_matrix(to_sort, fin_to)
     tree = KDTree(T_mat)
     q_buf = Vector{Float64}(undef, size(T_mat, 1))
 
@@ -310,7 +246,7 @@ end
         for j in 1:n
             rj = ref[j]
             all(isfinite, rj) || continue
-            _pack_real_point!(q_buf, rj)
+            pack_real_point!(q_buf, rj)
             k_loc, d = nn(tree, q_buf)
             if d < best_val[j]
                 best_val[j] = d
@@ -347,7 +283,7 @@ end
             @inbounds for (ck, k) in enumerate(u_col)
                 tk = to_sort[k]
                 for (rj, j) in enumerate(u_ref)
-                    d = _sq_dist(ref[j], tk)
+                    d = squared_distance(ref[j], tk)
                     if d < sub_dist[rj, ck]
                         sub_dist[rj, ck] = d
                     end
@@ -355,7 +291,7 @@ end
             end
         end
         sub_ord = Vector{Int}(undef, m)
-        _align_from_distances!(
+        align_from_distances!(
             sub_ord,
             sub_dist,
             Vector{Int}(undef, m),
@@ -377,7 +313,7 @@ function sort_1D(solns::Solutions(T); show_progress=true) where {T<:Number}
     sorted_solns[1] = sort(solns[1]; by=x -> abs.(imag(x)))
 
     n = length(solns[1])
-    use_kdtree = n >= _KDTREE_SORT_THRESHOLD
+    use_kdtree = n >= KDTREE_SORT_THRESHOLD
     dist_buf = use_kdtree ? Matrix{Float64}(undef, 0, 0) : Matrix{Float64}(undef, n, n)
     best_col = Vector{Int}(undef, n)
     best_val = Vector{Float64}(undef, n)
@@ -387,16 +323,18 @@ function sort_1D(solns::Solutions(T); show_progress=true) where {T<:Number}
     order = Vector{Int}(undef, n)
     refs_buf = Vector{Vector{SteadyState(T)}}(undef, 1)
 
-    bar = if show_progress
-        Progress(length(solns); dt=1, desc="Ordering solutions into branches ...", barlen=50)
-    else
-        nothing
-    end
+    bar = Progress(
+        length(solns);
+        dt=1,
+        desc="Ordering solutions into branches ...",
+        barlen=50,
+        enabled=show_progress,
+    )
     for i in 1:(length(solns) - 1)
-        isnothing(bar) || ProgressMeter.next!(bar)
+        ProgressMeter.next!(bar)
         if use_kdtree
             refs_buf[1] = sorted_solns[i]
-            _align_kdtree!(
+            align_kdtree!(
                 order,
                 refs_buf,
                 solns[i + 1],
@@ -407,10 +345,8 @@ function sort_1D(solns::Solutions(T); show_progress=true) where {T<:Number}
                 matched_ref,
             )
         else
-            _fill_sq_distances!(dist_buf, sorted_solns[i], solns[i + 1])
-            _align_from_distances!(
-                order, dist_buf, best_col, best_val, matched, matched_ref
-            )
+            fill_squared_distances!(dist_buf, sorted_solns[i], solns[i + 1])
+            align_from_distances!(order, dist_buf, best_col, best_val, matched, matched_ref)
         end
         sorted_solns[i + 1] = solns[i + 1][order]
     end
@@ -450,20 +386,8 @@ function naive_indices(solns::AbstractMatrix)
     return idx_pairs
 end
 
-"Returns all neighbors of a point in a 2D grid, including diagonal ones."
-function get_nn_2D(idx::Vector{Int}, Nx::Int, Ny::Int)
-    x, y = idx[1], idx[2]
-    neighbors = Vector{Int}[]
-    for x2 in max(1, x - 1):min(Nx, x + 1)
-        for y2 in max(1, y - 1):min(Ny, y + 1)
-            (x != x2 || y != y2) && push!(neighbors, [x2, y2])
-        end
-    end
-    return neighbors
-end
-
-_grid_indices(solns::AbstractMatrix, ::HilbertSorting) = hilbert_indices(solns)
-_grid_indices(solns::AbstractMatrix, ::NearestSorting) = naive_indices(solns)
+grid_traversal_indices(solns::AbstractMatrix, ::HilbertSorting) = hilbert_indices(solns)
+grid_traversal_indices(solns::AbstractMatrix, ::NearestSorting) = naive_indices(solns)
 
 """
     $(TYPEDSIGNATURES)
@@ -474,7 +398,7 @@ Sort 2D solutions according to `method` ([`NearestSorting()`](@ref) or
 function sort_2D(
     solns::Solutions(T), method::AbstractSorting=NearestSorting(); show_progress::Bool=true
 ) where {T}
-    idx_pairs = _grid_indices(solns, method)
+    idx_pairs = grid_traversal_indices(solns, method)
 
     Nx, Ny = size(solns)
     sorted_solns = similar(solns)
@@ -485,7 +409,7 @@ function sort_2D(
     visited[i0, j0] = true
 
     n = length(solns[1, 1])
-    use_kdtree = n >= _KDTREE_SORT_THRESHOLD
+    use_kdtree = n >= KDTREE_SORT_THRESHOLD
     dist_buf = use_kdtree ? Matrix{Float64}(undef, 0, 0) : Matrix{Float64}(undef, n, n)
     best_col = Vector{Int}(undef, n)
     best_val = Vector{Float64}(undef, n)
@@ -495,18 +419,15 @@ function sort_2D(
     order = Vector{Int}(undef, n)
     refs_buf = Vector{SteadyState(T)}[]
 
-    bar = if show_progress
-        Progress(
-            length(idx_pairs);
-            dt=1,
-            desc="Ordering solutions into branches ...",
-            barlen=50,
-        )
-    else
-        nothing
-    end
+    bar = Progress(
+        length(idx_pairs);
+        dt=1,
+        desc="Ordering solutions into branches ...",
+        barlen=50,
+        enabled=show_progress,
+    )
     for idx in 2:length(idx_pairs)
-        isnothing(bar) || ProgressMeter.next!(bar)
+        ProgressMeter.next!(bar)
         x, y = idx_pairs[idx]
         cur = solns[x, y]
         if use_kdtree
@@ -516,19 +437,17 @@ function sort_2D(
                     push!(refs_buf, sorted_solns[x2, y2])
                 end
             end
-            _align_kdtree!(
+            align_kdtree!(
                 order, refs_buf, cur, best_col, best_val, row_perm, matched, matched_ref
             )
         else
             fill!(dist_buf, Inf)
             for x2 in max(1, x - 1):min(Nx, x + 1), y2 in max(1, y - 1):min(Ny, y + 1)
                 if (x2 != x || y2 != y) && visited[x2, y2]
-                    _min_sq_distances!(dist_buf, sorted_solns[x2, y2], cur)
+                    min_squared_distances!(dist_buf, sorted_solns[x2, y2], cur)
                 end
             end
-            _align_from_distances!(
-                order, dist_buf, best_col, best_val, matched, matched_ref
-            )
+            align_from_distances!(order, dist_buf, best_col, best_val, matched, matched_ref)
         end
         sorted_solns[x, y] = cur[order]
         visited[x, y] = true
@@ -577,9 +496,9 @@ function order_branches!(res::Result, classes::Vector{String})
 end
 order_branches!(res::Result, class::String) = order_branches!(res, [class])
 function order_branches!(res::Result, order::Vector{Int})
-    res.solutions .= _reorder_nested(res.solutions, order)
+    res.solutions .= reorder_nested(res.solutions, order)
     for key in keys(res.classes)
-        res.classes[key] = _reorder_nested(res.classes[key], order)
+        res.classes[key] = reorder_nested(res.classes[key], order)
     end
 end
 
@@ -593,7 +512,9 @@ end
 # Fold-safe real Float64 branch stitching for PhysicalPointSolutions
 # ---------------------------------------------------------------------------
 
-function _exact_col_sq_dist(X::Matrix{Float64}, i::Int, Y::Matrix{Float64}, j::Int)::Float64
+function exact_column_squared_distance(
+    X::Matrix{Float64}, i::Int, Y::Matrix{Float64}, j::Int
+)::Float64
     s = 0.0
     @inbounds for r in 1:size(X, 1)
         d = X[r, i] - Y[r, j]
@@ -602,7 +523,7 @@ function _exact_col_sq_dist(X::Matrix{Float64}, i::Int, Y::Matrix{Float64}, j::I
     return s
 end
 
-@inline function _col_norm_sq(M::Matrix{Float64}, j::Int)::Float64
+@inline function column_norm_squared(M::Matrix{Float64}, j::Int)::Float64
     s = 0.0
     @inbounds for r in 1:size(M, 1)
         v = M[r, j]
@@ -611,7 +532,9 @@ end
     return s
 end
 
-function _sq_dist_matrix_real(X::Matrix{Float64}, Y::Matrix{Float64})::Matrix{Float64}
+function squared_distance_matrix_real(
+    X::Matrix{Float64}, Y::Matrix{Float64}
+)::Matrix{Float64}
     m = size(X, 2)
     n = size(Y, 2)
     D = Matrix{Float64}(undef, m, n)
@@ -619,20 +542,23 @@ function _sq_dist_matrix_real(X::Matrix{Float64}, Y::Matrix{Float64})::Matrix{Fl
     if m >= 16 && n >= 16 && m <= 2000 && n <= 2000
         # BLAS-3 GEMM with cancellation guard: recompute exact sum-of-squares when D_ij is tiny
         mul!(D, transpose(X), Y)
-        nx = Float64[_col_norm_sq(X, i) for i in 1:m]
-        ny = Float64[_col_norm_sq(Y, j) for j in 1:n]
+        nx = Float64[column_norm_squared(X, i) for i in 1:m]
+        ny = Float64[column_norm_squared(Y, j) for j in 1:n]
         @inbounds for j in 1:n
             nyj = ny[j]
             for i in 1:m
                 scale = nx[i] + nyj
                 dij = scale - 2.0 * D[i, j]
-                D[i, j] =
-                    (dij < 1e-8 * scale || dij < 0.0) ? _exact_col_sq_dist(X, i, Y, j) : dij
+                D[i, j] = if (dij < 1e-8 * scale || dij < 0.0)
+                    exact_column_squared_distance(X, i, Y, j)
+                else
+                    dij
+                end
             end
         end
     else
         @inbounds for j in 1:n, i in 1:m
-            D[i, j] = _exact_col_sq_dist(X, i, Y, j)
+            D[i, j] = exact_column_squared_distance(X, i, Y, j)
         end
     end
     return D
@@ -644,12 +570,12 @@ optional unmatched edge cap `gate_sq` (implemented via augmenting paths, zero ex
 Returns `match_col::Vector{Int}` of length `n` where `match_col[j]` is the matched row in `1:m`
 or `0` if unmatched.
 """
-function _min_weight_assign_gated(C::Matrix{Float64}, gate_sq::Float64)::Vector{Int}
+function min_weight_assignment_gated(C::Matrix{Float64}, gate_sq::Float64)::Vector{Int}
     m, n = size(C)
     match_col = zeros(Int, n)
     (m == 0 || n == 0) && return match_col
     if m == n && isinf(gate_sq) && m <= 64
-        p = _hungarian_square(C)
+        p = hungarian_square(C)
         @inbounds for j in 1:n
             i = p[j]
             if 1 <= i <= m && isfinite(C[i, j])
@@ -683,7 +609,7 @@ function _min_weight_assign_gated(C::Matrix{Float64}, gate_sq::Float64)::Vector{
                 A[i, j] = 0.0
             end
         end
-        p = _hungarian_square(A)
+        p = hungarian_square(A)
         @inbounds for j in 1:n
             i = p[j]
             if 1 <= i <= m && isfinite(C[i, j]) && C[i, j] < gate_sq
@@ -715,7 +641,7 @@ end
 Exact O(N^3) shortest-augmenting-path (Hungarian) assignment on an N x N Float64 cost matrix.
 Returns `p[j] = i` (matched row for each column `j in 1:N`).
 """
-function _hungarian_square(A::Matrix{Float64})::Vector{Int}
+function hungarian_square(A::Matrix{Float64})::Vector{Int}
     N = size(A, 1)
     u = zeros(Float64, N + 1)
     v = zeros(Float64, N + 1)
@@ -772,7 +698,7 @@ function _hungarian_square(A::Matrix{Float64})::Vector{Int}
     return out
 end
 
-function _match_physical_pair(
+function match_physical_pair(
     prev_data::Matrix{Float64},
     prev_bids::Vector{Int},
     cur::PhysicalPointSolutions,
@@ -789,7 +715,7 @@ function _match_physical_pair(
         next_bid + n
     end
 
-    D = _sq_dist_matrix_real(prev_data, cur.data)
+    D = squared_distance_matrix_real(prev_data, cur.data)
     # Single pass over D computes both column minima (for adaptive fold gate) and column argmins
     col_mins = Vector{Float64}(undef, n)
     col_nn = zeros(Int, n)
@@ -807,11 +733,11 @@ function _match_physical_pair(
         col_nn[j] = bi
     end
     med_sq = sort(col_mins)[cld(n, 2)]
-    max_norm_sq = maximum(j -> _col_norm_sq(cur.data, j), 1:n; init=1.0)
+    max_norm_sq = maximum(j -> column_norm_squared(cur.data, j), 1:n; init=1.0)
     gate_sq = m == n ? Inf : max(25.0 * med_sq, 0.25 * max(1.0, max_norm_sq), 1.0)
 
     match_col = if m + n <= 64
-        _min_weight_assign_gated(D, gate_sq)
+        min_weight_assignment_gated(D, gate_sq)
     else
         mc = zeros(Int, n)
         # Mutual nearest-neighbor fast pass (reuses col_nn from above)
@@ -841,7 +767,7 @@ function _match_physical_pair(
         u_r = Int[i for i in 1:m if !used_r[i]]
         u_c = Int[j for j in 1:n if !used_c[j]]
         if !isempty(u_r) && !isempty(u_c)
-            sub_m = _min_weight_assign_gated(D[u_r, u_c], gate_sq)
+            sub_m = min_weight_assignment_gated(D[u_r, u_c], gate_sq)
             @inbounds for (cj, j) in enumerate(u_c)
                 ri = sub_m[cj]
                 ri > 0 && (mc[j] = u_r[ri])
@@ -868,7 +794,7 @@ function _match_physical_pair(
     return PhysicalPointSolutions(sorted_data, sorted_bids, sorted_orbits), cur_next
 end
 
-function _sort_physical_1D(
+function sort_physical_1D(
     solns::Vector{PhysicalPointSolutions}; show_progress::Bool=true
 )::Vector{PhysicalPointSolutions}
     K = length(solns)
@@ -882,22 +808,24 @@ function _sort_physical_1D(
     )
     next_bid = n0 + 1
 
-    bar = if show_progress && K > 1
-        Progress(K; dt=1, desc="Ordering physical branches ...", barlen=50)
-    else
-        nothing
-    end
+    bar = Progress(
+        K;
+        dt=1,
+        desc="Ordering physical branches ...",
+        barlen=50,
+        enabled=show_progress && K > 1,
+    )
     for k in 2:K
-        isnothing(bar) || ProgressMeter.next!(bar)
+        ProgressMeter.next!(bar)
         prev = out[k - 1]
-        out[k], next_bid = _match_physical_pair(
+        out[k], next_bid = match_physical_pair(
             prev.data, prev.branch_ids, solns[k], next_bid
         )
     end
     return out
 end
 
-function _sort_physical_2D(
+function sort_physical_2D(
     solns::Matrix{PhysicalPointSolutions},
     method::AbstractSorting=NearestSorting();
     show_progress::Bool=true,
@@ -905,7 +833,7 @@ function _sort_physical_2D(
     Nx, Ny = size(solns)
     out = Matrix{PhysicalPointSolutions}(undef, Nx, Ny)
     isempty(solns) && return out
-    idx_pairs = _grid_indices(solns, method)
+    idx_pairs = grid_traversal_indices(solns, method)
     visited = falses(Nx, Ny)
     i0, j0 = idx_pairs[1]
     ps0 = solns[i0, j0]
@@ -916,13 +844,15 @@ function _sort_physical_2D(
     visited[i0, j0] = true
     next_bid = n0 + 1
 
-    bar = if show_progress && length(idx_pairs) > 1
-        Progress(length(idx_pairs); dt=1, desc="Ordering physical branches ...", barlen=50)
-    else
-        nothing
-    end
+    bar = Progress(
+        length(idx_pairs);
+        dt=1,
+        desc="Ordering physical branches ...",
+        barlen=50,
+        enabled=show_progress && length(idx_pairs) > 1,
+    )
     for idx in 2:length(idx_pairs)
-        isnothing(bar) || ProgressMeter.next!(bar)
+        ProgressMeter.next!(bar)
         x, y = idx_pairs[idx]
         # Pick the visited neighbor with the most solutions (or first visited) as anchor
         best_nx, best_ny = 0, 0
@@ -940,7 +870,7 @@ function _sort_physical_2D(
             best_nx, best_ny = idx_pairs[idx - 1]
         end
         prev = out[best_nx, best_ny]
-        out[x, y], next_bid = _match_physical_pair(
+        out[x, y], next_bid = match_physical_pair(
             prev.data, prev.branch_ids, solns[x, y], next_bid
         )
         visited[x, y] = true

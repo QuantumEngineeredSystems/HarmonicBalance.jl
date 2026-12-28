@@ -1,15 +1,28 @@
 """
 Calculate distance between a given state and a stable branch
 """
-function _closest_branch_index(
+function closest_branch_index(
     res::Result{D,S}, state::SteadyState(P), index::Int64
 ) where {D,S,P}
-    # search only among stable solutions
-    stable = get_solutions(res; class=["physical", "stable"], not_class=[])
-
-    steadystates = reduce(hcat, stable[index])
-    distances = vec(sum(abs2.(steadystates .- state); dims=1))
-    return argmin(replace(distances, NaN => Inf))
+    sols = res.solutions[index]
+    phys = res.classes["physical"][index]
+    stab = res.classes["stable"][index]
+    best_dist = Inf
+    best_branch = 1
+    is_phys_store = sols isa HarmonicSteadyState.PhysicalPointSolutions
+    @inbounds for s in eachindex(sols)
+        (phys[s] && stab[s]) || continue
+        sol = sols[s]
+        dist = 0.0
+        for j in eachindex(sol, state)
+            dist += abs2(sol[j] - state[j])
+        end
+        if dist < best_dist
+            best_dist = dist
+            best_branch = is_phys_store ? HarmonicSteadyState.branch_id_at_slot(sols, s) : s
+        end
+    end
+    return best_branch
 end
 
 """
@@ -41,9 +54,12 @@ function HarmonicSteadyState.follow_branch(
 
     p1 = first(keys(res.swept_parameters)) # parameter values
 
-    harmonic_equation = HarmonicSteadyState._harmonic_equation(
+    harmonic_equation = HarmonicSteadyState.require_harmonic_equation(
         res, "follow a branch through a bifurcation"
     )
+    if !is_rearranged(harmonic_equation)
+        harmonic_equation = rearrange_standard(harmonic_equation)
+    end
 
     for i in 2:length(Ys)
         s = Ys[i][followed_branch[i - 1]] # solution amplitude in the current branch and current parameter index
@@ -79,7 +95,7 @@ function HarmonicSteadyState.follow_branch(
             res_t = solve(problem_t, OrdinaryDiffEqTsit5.Tsit5(); saveat=tf)
 
             # closest branch to final state
-            followed_branch[i] = _closest_branch_index(res, res_t.u[end], next_index)
+            followed_branch[i] = closest_branch_index(res, res_t.u[end], next_index)
 
             @info "bifurcation @ $p1 = $(real(sol_dict[p1])): switched branch $(followed_branch[i-1]) ➡ $(followed_branch[i])"
         end

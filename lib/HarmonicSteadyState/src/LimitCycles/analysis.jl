@@ -2,23 +2,27 @@ function classify_unique!(res::Result, Δω; class_name="unique_cycle")
 
     # 1st degeneracy: arbitrary sign of Δω
     im_tol = res.im_tol
-    i1 = _symidx(Δω, res)
-    c1 = classify_solutions(res, soln -> _is_physical(soln; im_tol) && real(soln[i1]) >= 0)
+    i1 = symbol_index(Δω, res)
+    c1 = classify_solutions(
+        res, soln -> is_physical_solution(soln; im_tol) && real(soln[i1]) >= 0
+    )
 
     # 2nd degeneracy: ambiguity in the fixed phase, manifests as the sign of var
-    eom = HarmonicSteadyState._harmonic_equation(res, "classify unique limit cycles")
+    eom = HarmonicSteadyState.require_harmonic_equation(res, "classify unique limit cycles")
     var = remove_brackets(get_cycle_variables(eom, Δω)[1])
-    i2 = _symidx(var, res)
-    c2 = classify_solutions(res, soln -> _is_physical(soln; im_tol) && real(soln[i2]) >= 0)
+    i2 = symbol_index(var, res)
+    c2 = classify_solutions(
+        res, soln -> is_physical_solution(soln; im_tol) && real(soln[i2]) >= 0
+    )
 
     return res.classes[class_name] = map(.*, c1, c2)
 end
 
-_symidx(sym::Num, args...) = findfirst(x -> isequal(x, sym), _free_symbols(args...))
+symbol_index(sym::Num, args...) = findfirst(x -> isequal(x, sym), free_symbols(args...))
 
 # if abs(ω_lc) < tol, set all classifications to false
 # TOLERANCE HARDCODED FOR NOW
-function _classify_limit_cycles!(res::Result, ω_lc::Num)
+function classify_limit_cycles!(res::Result, ω_lc::Num)
     ω_lc_idx = findfirst(x -> isequal(x, ω_lc), res.problem.variables)
     for idx in CartesianIndices(res.solutions),
         c in filter(x -> x != "binary_labels", keys(res.classes))

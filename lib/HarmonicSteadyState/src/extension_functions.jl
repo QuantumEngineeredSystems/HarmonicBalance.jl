@@ -10,11 +10,11 @@ function plot_linear_response end
 # ## Method error handling
 # We also inject a method error handler, which
 # prints a suggestion if the Proj extension is not loaded.
-function _error_hinter(packages::Tuple{Vararg{String}}, extension, func)
+function extension_error_hinter(packages::Tuple{Vararg{String}}, extension, func)
     pkg_list = join((p * ".jl" for p in packages), " and ")
     using_expr = "using " * join(packages, ", ")
     noun = length(packages) == 1 ? "package" : "packages"
-    return function _dump_error_hinter(io, exc, argtypes, kwargs)
+    return function print_extension_hint(io, exc, argtypes, kwargs)
         if isnothing(Base.get_extension(HarmonicSteadyState, extension)) && exc.f == func
             print(
                 io,
@@ -25,9 +25,10 @@ function _error_hinter(packages::Tuple{Vararg{String}}, extension, func)
             println(
                 io, " in your REPL, \nor otherwise loading $pkg_list via using or import."
             )
-        else # this is a more general error
-            nothing
         end
+        return nothing
     end
 end
-_error_hinter(package::String, extension, func) = _error_hinter((package,), extension, func)
+function extension_error_hinter(package::String, extension, func)
+    return extension_error_hinter((package,), extension, func)
+end

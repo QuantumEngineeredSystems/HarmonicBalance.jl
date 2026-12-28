@@ -60,7 +60,7 @@ function group_variables_into_sites(
     eom = source(problem)
     if eom isa HarmonicEquation && length(eom.variables) == nvars
         hvars = eom.variables
-        wt = _wirtinger_transform(problem, WirtingerCoordinates())
+        wt = wirtinger_transform(problem, WirtingerCoordinates())
         used = falses(nvars)
         groups = Vector{Vector{Int}}()
         for (i, j) in wt.pairs
@@ -114,9 +114,9 @@ function parse_user_domain(
         fill(IntervalF64(NaN), nvars)
     end
     if has_bnds
-        var_syms = Symbol[_slp_var_symbol(v) for v in get_variables(problem)]
+        var_syms = Symbol[slp_variable_symbol(v) for v in get_variables(problem)]
         for (var_num, (lo, hi)) in method.bounds
-            sv = _slp_var_symbol(var_num)
+            sv = slp_variable_symbol(var_num)
             idx = 0
             for k in eachindex(var_syms)
                 if var_syms[k] == sv

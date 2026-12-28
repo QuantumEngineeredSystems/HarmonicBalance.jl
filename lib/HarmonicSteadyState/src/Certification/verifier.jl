@@ -8,11 +8,28 @@ solutions of differential equations: the radii polynomial approach", Math. Comp.
 Mech. Anal. 20 (1965), 120-152.
 """
 
-const _EMPTY_SLP_SEQ = SLP.build_instruction_sequence_from_expressions(
+const PointFloat = Union{Float64,ComplexF64}
+
+# Dense LAPACK LU inversion into preallocated `inv_mat` (overwrites `lu_buf`).
+function invert_lu!(
+    inv_mat::AbstractMatrix{T}, lu_buf::Matrix{T}, ipiv::Vector{BlasInt}
+)::Bool where {T<:PointFloat}
+    n = size(lu_buf, 1)
+    _, _, info = LAPACK.getrf!(lu_buf, ipiv; check=false)
+    info == 0 || return false
+    fill!(inv_mat, zero(T))
+    @inbounds for i in 1:n
+        inv_mat[i, i] = one(T)
+    end
+    LAPACK.getrs!('N', lu_buf, ipiv, inv_mat)
+    return all(isfinite, inv_mat)
+end
+
+const EMPTY_SLP_SEQUENCE = SLP.build_instruction_sequence_from_expressions(
     SLP.Expression[SLP.Expression(0.0)], SLP.Expression[], SLP.Expression[], false
 )
 
-struct _ODEVerifier
+struct ODEVerifier
     n::Int
     has_velocity_nonlinearity::Bool
     linear_time_dep::Bool
@@ -40,7 +57,7 @@ end
 
 # Precompute real/imag DFT matrices E_re[k+1, m+1] + i*E_im[k+1, m+1] = (1/N) * exp(-2πi k m / N)
 # for k in 0:Kmax so the DFT uses real BLAS `dgemm` directly on `Float64` grids.
-function _dft_matrices(Kmax::Int, N::Int)
+function dft_matrices(Kmax::Int, N::Int)
     E_re = Matrix{Float64}(undef, Kmax + 1, N)
     E_im = Matrix{Float64}(undef, Kmax + 1, N)
     invN = 1.0 / N
@@ -60,7 +77,7 @@ function _dft_matrices(Kmax::Int, N::Int)
     return E_re, E_im
 end
 
-function _base_frequency(freqs::Vector{Float64}; tol=1e-9, max_den=1000)
+function base_frequency(freqs::Vector{Float64}; tol=1e-9, max_den=1000)
     ref = 0.0
     for f in freqs
         if abs(f) > tol
@@ -86,84 +103,62 @@ function _base_frequency(freqs::Vector{Float64}; tol=1e-9, max_den=1000)
     return ref * float(g)
 end
 
-function _try_eval_const(expr, rules_vals::Dict{Symbol,Float64})::Union{Nothing,Float64}
+const CONST_UNARY_OPS = (sin, cos, tan, exp, log, sqrt, sinh, cosh, tanh)
+
+function try_evaluate_constant(expr, rules_vals::Dict{Symbol,Float64})::Tuple{Bool,Float64}
     val = unwrap(expr)
-    val isa Number && return Float64(real(val))
+    val isa Number && return (true, Float64(real(val)))
     if SymbolicUtils.isconst(val)
         c = SymbolicUtils.unwrap_const(val)
-        return c isa Number ? Float64(real(c)) : nothing
+        return c isa Number ? (true, Float64(real(c))) : (false, 0.0)
     end
     if !SymbolicUtils.iscall(val)
         s = Symbol(val)
-        return haskey(rules_vals, s) ? rules_vals[s] : nothing
+        return haskey(rules_vals, s) ? (true, rules_vals[s]) : (false, 0.0)
     end
     op = SymbolicUtils.operation(val)
     args = SymbolicUtils.arguments(val)
     if op === (+)
         acc = 0.0
         for a in args
-            v = _try_eval_const(a, rules_vals)
-            isnothing(v) && return nothing
+            ok, v = try_evaluate_constant(a, rules_vals)
+            ok || return (false, 0.0)
             acc += v
         end
-        return acc
+        return (true, acc)
     elseif op === (*)
         acc = 1.0
         for a in args
-            v = _try_eval_const(a, rules_vals)
-            isnothing(v) && return nothing
+            ok, v = try_evaluate_constant(a, rules_vals)
+            ok || return (false, 0.0)
             acc *= v
         end
-        return acc
+        return (true, acc)
     elseif op === (-)
-        a1 = _try_eval_const(args[1], rules_vals)
-        isnothing(a1) && return nothing
-        length(args) == 1 && return -a1
-        a2 = _try_eval_const(args[2], rules_vals)
-        isnothing(a2) && return nothing
-        return a1 - a2
+        ok1, a1 = try_evaluate_constant(args[1], rules_vals)
+        ok1 || return (false, 0.0)
+        length(args) == 1 && return (true, -a1)
+        ok2, a2 = try_evaluate_constant(args[2], rules_vals)
+        ok2 || return (false, 0.0)
+        return (true, a1 - a2)
     elseif op === (/)
-        a1 = _try_eval_const(args[1], rules_vals)
-        a2 = _try_eval_const(args[2], rules_vals)
-        (isnothing(a1) || isnothing(a2)) && return nothing
-        return a1 / a2
+        ok1, a1 = try_evaluate_constant(args[1], rules_vals)
+        ok2, a2 = try_evaluate_constant(args[2], rules_vals)
+        (ok1 && ok2) || return (false, 0.0)
+        return (true, a1 / a2)
     elseif op === (^)
-        a1 = _try_eval_const(args[1], rules_vals)
-        a2 = _try_eval_const(args[2], rules_vals)
-        (isnothing(a1) || isnothing(a2)) && return nothing
-        return a1^a2
-    elseif op === sin
-        a1 = _try_eval_const(args[1], rules_vals)
-        return isnothing(a1) ? nothing : sin(a1)
-    elseif op === cos
-        a1 = _try_eval_const(args[1], rules_vals)
-        return isnothing(a1) ? nothing : cos(a1)
-    elseif op === tan
-        a1 = _try_eval_const(args[1], rules_vals)
-        return isnothing(a1) ? nothing : tan(a1)
-    elseif op === exp
-        a1 = _try_eval_const(args[1], rules_vals)
-        return isnothing(a1) ? nothing : exp(a1)
-    elseif op === log
-        a1 = _try_eval_const(args[1], rules_vals)
-        return isnothing(a1) ? nothing : log(a1)
-    elseif op === sqrt
-        a1 = _try_eval_const(args[1], rules_vals)
-        return isnothing(a1) ? nothing : sqrt(a1)
-    elseif op === sinh
-        a1 = _try_eval_const(args[1], rules_vals)
-        return isnothing(a1) ? nothing : sinh(a1)
-    elseif op === cosh
-        a1 = _try_eval_const(args[1], rules_vals)
-        return isnothing(a1) ? nothing : cosh(a1)
-    elseif op === tanh
-        a1 = _try_eval_const(args[1], rules_vals)
-        return isnothing(a1) ? nothing : tanh(a1)
+        ok1, a1 = try_evaluate_constant(args[1], rules_vals)
+        ok2, a2 = try_evaluate_constant(args[2], rules_vals)
+        (ok1 && ok2) || return (false, 0.0)
+        return (true, a1^a2)
+    elseif op in CONST_UNARY_OPS
+        ok1, a1 = try_evaluate_constant(args[1], rules_vals)
+        return ok1 ? (true, Float64(op(a1))) : (false, 0.0)
     end
-    return nothing
+    return (false, 0.0)
 end
 
-function _is_symbolic_one(x)::Bool
+function is_symbolic_one(x)::Bool
     u = unwrap(x)
     u isa Number && return isone(u)
     if SymbolicUtils.isconst(u)
@@ -173,7 +168,7 @@ function _is_symbolic_one(x)::Bool
     return false
 end
 
-function _ode_needs_expand_derivatives(expr, state_idx::Dict{Any,Int})::Bool
+function ode_needs_expand_derivatives(expr, state_idx::Dict{Any,Int})::Bool
     val = unwrap(expr)
     SymbolicUtils.iscall(val) || return false
     haskey(state_idx, val) && return false
@@ -182,16 +177,16 @@ function _ode_needs_expand_derivatives(expr, state_idx::Dict{Any,Int})::Bool
         return true
     end
     for a in SymbolicUtils.arguments(val)
-        _ode_needs_expand_derivatives(a, state_idx) && return true
+        ode_needs_expand_derivatives(a, state_idx) && return true
     end
     return false
 end
 
-function _try_parse_linear_freq(
+function try_parse_linear_frequency(
     expr, swept_idx_map::Dict{Symbol,Int}, rules_vals::Dict{Symbol,Float64}
 )::Tuple{Bool,Int,Float64}
-    cval = _try_eval_const(expr, rules_vals)
-    if !isnothing(cval)
+    ok_c, cval = try_evaluate_constant(expr, rules_vals)
+    if ok_c
         return (true, 0, cval)
     end
     val = unwrap(expr)
@@ -205,8 +200,8 @@ function _try_parse_linear_freq(
         scale = 1.0
         s_idx = 0
         for a in SymbolicUtils.arguments(val)
-            ca = _try_eval_const(a, rules_vals)
-            if !isnothing(ca)
+            ok_a, ca = try_evaluate_constant(a, rules_vals)
+            if ok_a
                 scale *= ca
             elseif !SymbolicUtils.iscall(a)
                 idx = get(swept_idx_map, Symbol(a), 0)
@@ -221,7 +216,7 @@ function _try_parse_linear_freq(
     return (false, 0, 0.0)
 end
 
-function _add_sig_power!(sig_buf::Vector{Pair{Int,Int}}, idx::Int, p::Int)
+function add_signature_power!(sig_buf::Vector{Pair{Int,Int}}, idx::Int, p::Int)
     for k in eachindex(sig_buf)
         if sig_buf[k].first == idx
             sig_buf[k] = idx => (sig_buf[k].second + p)
@@ -232,7 +227,7 @@ function _add_sig_power!(sig_buf::Vector{Pair{Int,Int}}, idx::Int, p::Int)
     return nothing
 end
 
-function _build_ode_verifier(res::Result)
+function build_ode_verifier(res::Result)
     eom = source(res)
     eom isa HarmonicEquation{DifferentialEquation} || throw(
         ArgumentError(
@@ -257,7 +252,7 @@ function _build_ode_verifier(res::Result)
     rules = res.fixed_parameters
     rules_vals = Dict{Symbol,Float64}()
     for (k, v) in pairs(rules)
-        sk = _slp_var_symbol(k)
+        sk = slp_variable_symbol(k)
         uv = unwrap(v)
         if uv isa Number
             rules_vals[sk] = Float64(real(uv))
@@ -266,7 +261,7 @@ function _build_ode_verifier(res::Result)
         end
     end
     swept_syms = collect(keys(res.swept_parameters))
-    free_syms = _free_symbols(res)
+    free_syms = free_symbols(res)
     swept_set = Set{Any}(unwrap(x) for x in swept_syms)
 
     # Map original natural variables and their 1st/2nd time derivatives directly:
@@ -318,17 +313,17 @@ function _build_ode_verifier(res::Result)
     coeff_buf = Any[]
 
     tp_params = Num[t_sym, swept_syms...]
-    sym_map_N, _, slp_tp_N = _build_slp_sym_map(Num[], tp_params, rules)
+    sym_map_N, _, slp_tp_N = build_slp_symbol_map(Num[], tp_params, rules)
     N_exprs = Vector{SLP.Expression}(undef, n)
 
     for i in 1:n
         eq = diff_eq.equations[nvars[i]]
         eq_diff = eq.lhs - eq.rhs
-        if _ode_needs_expand_derivatives(eq.lhs, state_idx) ||
-            _ode_needs_expand_derivatives(eq.rhs, state_idx)
+        if ode_needs_expand_derivatives(eq.lhs, state_idx) ||
+            ode_needs_expand_derivatives(eq.rhs, state_idx)
             eq_diff = Symbolics.expand_derivatives(eq_diff)
         end
-        N_exprs[i] = _symbolic_to_slp(eq_diff, sym_map_N, deriv_map_N)
+        N_exprs[i] = symbolic_to_slp(eq_diff, sym_map_N, deriv_map_N)
 
         empty!(sig_map)
         empty!(group_degs)
@@ -336,7 +331,7 @@ function _build_ode_verifier(res::Result)
         empty!(group_coeffs)
 
         for term in QuestBase.expanded_terms(unwrap(eq_diff))
-            has_denom = !_is_symbolic_one(term.denominator)
+            has_denom = !is_symbolic_one(term.denominator)
             if has_denom && QuestBase.contains_variable(term.denominator, state_idx)
                 throw(
                     ArgumentError(
@@ -358,7 +353,7 @@ function _build_ode_verifier(res::Result)
                 elseif sidx > 0
                     deg += 1
                     sidx > n && (has_dx = true)
-                    _add_sig_power!(sig_buf, sidx, 1)
+                    add_signature_power!(sig_buf, sidx, 1)
                 elseif SymbolicUtils.iscall(factor) &&
                     SymbolicUtils.operation(factor) === (^)
                     base, expo = SymbolicUtils.arguments(factor)
@@ -383,13 +378,13 @@ function _build_ode_verifier(res::Result)
                         else
                             deg += p
                             bidx > n && (has_dx = true)
-                            _add_sig_power!(sig_buf, bidx, p)
+                            add_signature_power!(sig_buf, bidx, p)
                         end
                     else
-                        _is_symbolic_one(factor) || push!(coeff_buf, factor)
+                        is_symbolic_one(factor) || push!(coeff_buf, factor)
                     end
                 else
-                    _is_symbolic_one(factor) || push!(coeff_buf, factor)
+                    is_symbolic_one(factor) || push!(coeff_buf, factor)
                 end
             end
 
@@ -414,8 +409,8 @@ function _build_ode_verifier(res::Result)
                         ),
                     )
                 end
-                cval = _try_eval_const(coeff, rules_vals)
-                if !isnothing(cval)
+                ok_c, cval = try_evaluate_constant(coeff, rules_vals)
+                if ok_c
                     M_const[i, ddx_col] += cval
                     M_sym[i, ddx_col] = M_sym[i, ddx_col] + coeff
                 else
@@ -438,8 +433,8 @@ function _build_ode_verifier(res::Result)
                     M_sym[i, ddx_col] = M_sym[i, ddx_col] + coeff
                 end
             elseif deg >= 2
-                cval = _try_eval_const(coeff, rules_vals)
-                if isnothing(cval) && QuestBase.contains_variable(unwrap(coeff), state_idx)
+                ok_c, _ = try_evaluate_constant(coeff, rules_vals)
+                if !ok_c && QuestBase.contains_variable(unwrap(coeff), state_idx)
                     throw(
                         ArgumentError(
                             "certify_solutions! requires polynomial nonlinearities in the state variables.",
@@ -457,8 +452,8 @@ function _build_ode_verifier(res::Result)
                     group_coeffs[gi] = group_coeffs[gi] + coeff
                 end
             else
-                cval = _try_eval_const(coeff, rules_vals)
-                if isnothing(cval)
+                ok_c, _ = try_evaluate_constant(coeff, rules_vals)
+                if !ok_c
                     ucoeff = unwrap(coeff)
                     if QuestBase.contains_variable(ucoeff, state_idx)
                         throw(
@@ -478,8 +473,8 @@ function _build_ode_verifier(res::Result)
 
         for gi in eachindex(group_degs)
             coeff = group_coeffs[gi]
-            cval = _try_eval_const(coeff, rules_vals)
-            if !isnothing(cval)
+            ok_c, cval = try_evaluate_constant(coeff, rules_vals)
+            if ok_c
                 iszero(cval) && continue
                 push!(monomial_deg, group_degs[gi])
                 push!(monomial_time_dep, false)
@@ -497,17 +492,17 @@ function _build_ode_verifier(res::Result)
     end
 
     M_seq = if M_is_const && M_const_direct_ok
-        _EMPTY_SLP_SEQ
+        EMPTY_SLP_SEQUENCE
     else
-        sym_map_M, slp_swept_M, _ = _build_slp_sym_map(swept_syms, Num[], rules)
-        M_exprs = SLP.Expression[_symbolic_to_slp(e, sym_map_M) for e in vec(M_sym)]
+        sym_map_M, slp_swept_M, _ = build_slp_symbol_map(swept_syms, Num[], rules)
+        M_exprs = SLP.Expression[symbolic_to_slp(e, sym_map_M) for e in vec(M_sym)]
         seq = SLP.build_instruction_sequence_from_expressions(
             M_exprs, slp_swept_M, SLP.Expression[], false
         )
         if M_is_const
             m_interp = SLP.Interpreter(Vector{Float64}, seq)
             SLP.execute!(vec(M_const), m_interp, zeros(Float64, length(swept_syms)))
-            _EMPTY_SLP_SEQ
+            EMPTY_SLP_SEQUENCE
         else
             seq
         end
@@ -521,7 +516,7 @@ function _build_ode_verifier(res::Result)
     max_deg = maximum(monomial_deg; init=1)
     const_deg_coeffs = Pair{Int,Float64}[]
     monomial_seq = if isempty(monomial_coeffs)
-        _EMPTY_SLP_SEQ
+        EMPTY_SLP_SEQUENCE
     elseif monomial_all_const
         deg_map = Dict{Int,Float64}()
         for idx in eachindex(monomial_deg)
@@ -532,12 +527,10 @@ function _build_ode_verifier(res::Result)
             push!(const_deg_coeffs, kv)
         end
         sort!(const_deg_coeffs; by=first)
-        _EMPTY_SLP_SEQ
+        EMPTY_SLP_SEQUENCE
     else
-        sym_map_mon, slp_tp_mon, _ = _build_slp_sym_map(tp_params, Num[], rules)
-        mon_exprs = SLP.Expression[
-            _symbolic_to_slp(c, sym_map_mon) for c in monomial_coeffs
-        ]
+        sym_map_mon, slp_tp_mon, _ = build_slp_symbol_map(tp_params, Num[], rules)
+        mon_exprs = SLP.Expression[symbolic_to_slp(c, sym_map_mon) for c in monomial_coeffs]
         SLP.build_instruction_sequence_from_expressions(
             mon_exprs, slp_tp_mon, SLP.Expression[], false
         )
@@ -560,13 +553,13 @@ function _build_ode_verifier(res::Result)
 
     swept_idx_map = Dict{Symbol,Int}()
     for (i, s) in enumerate(swept_syms)
-        swept_idx_map[_slp_var_symbol(s)] = i
+        swept_idx_map[slp_variable_symbol(s)] = i
     end
     freq_direct = true
     freq_swept_idx = Vector{Int}(undef, length(freq_nums))
     freq_scale = Vector{Float64}(undef, length(freq_nums))
     for (i, fn) in enumerate(freq_nums)
-        ok, sidx, sc = _try_parse_linear_freq(fn, swept_idx_map, rules_vals)
+        ok, sidx, sc = try_parse_linear_frequency(fn, swept_idx_map, rules_vals)
         if ok
             freq_swept_idx[i] = sidx
             freq_scale[i] = sc
@@ -576,10 +569,10 @@ function _build_ode_verifier(res::Result)
         end
     end
     ansatz_freq_seq = if freq_direct
-        _EMPTY_SLP_SEQ
+        EMPTY_SLP_SEQUENCE
     else
-        sym_map_f, slp_swept_f, _ = _build_slp_sym_map(swept_syms, Num[], rules)
-        freq_exprs = SLP.Expression[_symbolic_to_slp(e, sym_map_f) for e in freq_nums]
+        sym_map_f, slp_swept_f, _ = build_slp_symbol_map(swept_syms, Num[], rules)
+        freq_exprs = SLP.Expression[symbolic_to_slp(e, sym_map_f) for e in freq_nums]
         SLP.build_instruction_sequence_from_expressions(
             freq_exprs, slp_swept_f, SLP.Expression[], false
         )
@@ -587,12 +580,12 @@ function _build_ode_verifier(res::Result)
 
     free_idx_map = Dict{Symbol,Int}()
     for (i, s) in enumerate(free_syms)
-        free_idx_map[_slp_var_symbol(s)] = i
+        free_idx_map[slp_variable_symbol(s)] = i
     end
     cs_direct = true
     cs_direct_idx = Vector{Int}(undef, length(cs_nums))
     for (i, cn) in enumerate(cs_nums)
-        if _is_symbolic_zero(cn)
+        if is_symbolic_zero(cn)
             cs_direct_idx[i] = 0
         else
             u = unwrap(cn)
@@ -620,16 +613,16 @@ function _build_ode_verifier(res::Result)
         end
     end
     ansatz_cs_seq = if cs_direct
-        _EMPTY_SLP_SEQ
+        EMPTY_SLP_SEQUENCE
     else
-        sym_map_cs, slp_free_cs, _ = _build_slp_sym_map(free_syms, Num[], rules)
-        cs_exprs = SLP.Expression[_symbolic_to_slp(e, sym_map_cs) for e in cs_nums]
+        sym_map_cs, slp_free_cs, _ = build_slp_symbol_map(free_syms, Num[], rules)
+        cs_exprs = SLP.Expression[symbolic_to_slp(e, sym_map_cs) for e in cs_nums]
         SLP.build_instruction_sequence_from_expressions(
             cs_exprs, slp_free_cs, SLP.Expression[], false
         )
     end
 
-    return _ODEVerifier(
+    return ODEVerifier(
         n,
         has_vel_nl,
         linear_time_dep,

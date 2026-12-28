@@ -116,49 +116,131 @@ function bath_index_layout(net::ContractiveNetwork, U::Vector{Int})
     return u_off, u_dim, u_map, nU
 end
 
-# O(nnz) matrix-free application `y = W^{-1/2} S_UU W^{-1/2} x` (used by Lanczos for `nU > 80`).
-function apply_weighted_symmetric!(
-    y::Vector{Float64},
-    x::AbstractVector{Float64},
+struct WeightedBathOperator
+    u_off::Vector{Int}
+    u_dim::Vector{Int}
+    self_blocks::Vector{Matrix{Float64}}
+    edge_src::Vector{Int}
+    edge_dst::Vector{Int}
+    edge_blocks::Vector{Matrix{Float64}}
+    inv_sqrt_w::Vector{Float64}
+    z_buf::Vector{Float64}
+end
+
+function build_weighted_bath_operator(
     net::ContractiveNetwork,
     U::Vector{Int},
     u_off::Vector{Int},
     u_dim::Vector{Int},
     u_map::Dict{Int,Int},
+    inv_sqrt_w::Vector{Float64},
+    nU::Int,
+)
+    mU = length(U)
+    self_blocks = [Matrix{Float64}(undef, u_dim[iu], u_dim[iu]) for iu in 1:mU]
+    edge_src = Int[]
+    edge_dst = Int[]
+    edge_raw = Matrix{Float64}[]
+    edge_blocks = Matrix{Float64}[]
+    for (iu, s) in enumerate(U)
+        d1 = u_dim[iu]
+        for (s2, L_off) in net.off_blocks[s]
+            ju = get(u_map, s2, 0)
+            ju == 0 && continue
+            push!(edge_src, iu)
+            push!(edge_dst, ju)
+            push!(edge_raw, L_off)
+            push!(edge_blocks, Matrix{Float64}(undef, d1, u_dim[ju]))
+        end
+    end
+    op = WeightedBathOperator(
+        u_off,
+        u_dim,
+        self_blocks,
+        edge_src,
+        edge_dst,
+        edge_blocks,
+        inv_sqrt_w,
+        Vector{Float64}(undef, nU),
+    )
+    return op, edge_raw
+end
+
+function update_weighted_bath_operator!(
+    op::WeightedBathOperator,
+    net::ContractiveNetwork,
+    U::Vector{Int},
+    edge_raw::Vector{Matrix{Float64}},
     w_U::Vector{Float64},
     φ_U::Vector{Float64},
-    inv_sqrt_w::Vector{Float64},
-    z_buf::Vector{Float64},
+)
+    mU = length(U)
+    wr_list = Vector{Matrix{Float64}}(undef, mU)
+    for (iu, s) in enumerate(U)
+        st = net.sites[s]
+        d = op.u_dim[iu]
+        wd = site_weight_diagonal(st, w_U[iu])
+        WR = LinearAlgebra.Diagonal(wd) * site_rotation_matrix(Float64, st, φ_U[iu])
+        wr_list[iu] = WR
+        shift = site_nonlinear_shift(Float64, st, φ_U[iu])
+        B_self = WR * st.L_self
+        S_self = op.self_blocks[iu]
+        @inbounds for c in 1:d, r in 1:d
+            S_self[r, c] = 0.5 * (B_self[r, c] + B_self[c, r])
+        end
+        @inbounds for r in 1:d
+            S_self[r, r] -= shift * wd[r]
+        end
+    end
+    for e in eachindex(edge_raw)
+        mul!(op.edge_blocks[e], wr_list[op.edge_src[e]], edge_raw[e], 0.5, 0.0)
+    end
+    return op
+end
+
+# O(nnz) zero-allocation matrix-free application `y = W^{-1/2} S_UU W^{-1/2} x`
+# (used by Lanczos for `nU > 80`).
+function apply_weighted_symmetric!(
+    y::Vector{Float64}, x::AbstractVector{Float64}, op::WeightedBathOperator
 )
     nU = length(x)
+    inv_sqrt_w = op.inv_sqrt_w
+    z_buf = op.z_buf
     @inbounds for i in 1:nU
         z_buf[i] = inv_sqrt_w[i] * x[i]
         y[i] = 0.0
     end
-    for (iu, s) in enumerate(U)
-        st = net.sites[s]
+    u_off = op.u_off
+    u_dim = op.u_dim
+    self_blocks = op.self_blocks
+    @inbounds for iu in eachindex(self_blocks)
         d, o = u_dim[iu], u_off[iu]
-        wd = site_weight_diagonal(st, w_U[iu])
-        WR = LinearAlgebra.Diagonal(wd) * site_rotation_matrix(Float64, st, φ_U[iu])
-        shift = site_nonlinear_shift(Float64, st, φ_U[iu])
-        B_self = WR * st.L_self
-        @inbounds for r in 1:d
-            acc = -shift * wd[r] * z_buf[o + r]
-            for c in 1:d
-                acc += 0.5 * (B_self[r, c] + B_self[c, r]) * z_buf[o + c]
+        S_self = self_blocks[iu]
+        for c in 1:d
+            zc = z_buf[o + c]
+            for r in 1:d
+                y[o + r] += S_self[r, c] * zc
             end
-            y[o + r] += acc
         end
-        for (s2, L_off) in net.off_blocks[s]
-            ju = get(u_map, s2, 0)
-            ju == 0 && continue
-            d2, o2 = u_dim[ju], u_off[ju]
-            B_off = 0.5 * (WR * L_off)
-            @inbounds for c in 1:d2, r in 1:d
+    end
+    edge_src = op.edge_src
+    edge_dst = op.edge_dst
+    edge_blocks = op.edge_blocks
+    @inbounds for e in eachindex(edge_blocks)
+        iu = edge_src[e]
+        ju = edge_dst[e]
+        d1, o1 = u_dim[iu], u_off[iu]
+        d2, o2 = u_dim[ju], u_off[ju]
+        B_off = edge_blocks[e]
+        for c in 1:d2
+            z2 = z_buf[o2 + c]
+            acc = 0.0
+            for r in 1:d1
                 v = B_off[r, c]
-                y[o + r] += v * z_buf[o2 + c]
-                y[o2 + c] += v * z_buf[o + r]
+                y[o1 + r] += v * z2
+                acc += v * z_buf[o1 + r]
             end
+            y[o2 + c] += acc
         end
     end
     @inbounds for i in 1:nU
@@ -268,42 +350,13 @@ function verify_rump_lmi(
     end
 
     u_off, u_dim, u_map, nU = bath_index_layout(net, U)
-    M_mid = zeros(Float64, nU, nU)
+    M_base = zeros(Float64, nU, nU)
     col_rad = zeros(Float64, nU)
     w_diag = Vector{Float64}(undef, nU)
-
-    # First estimate float margin via dense eigmin (nU <= 80) or Gershgorin lower bound
-    assemble_weighted_symmetric!(M_mid, net, U, u_off, u_dim, u_map, w_U, φ_U)
     inv_sqrt_w = Vector{Float64}(undef, nU)
-    for (iu, s) in enumerate(U)
-        wd = site_weight_diagonal(net.sites[s], w_U[iu])
-        o = u_off[iu]
-        @inbounds for r in eachindex(wd)
-            w_diag[o + r] = wd[r]
-            inv_sqrt_w[o + r] = 1.0 / sqrt(wd[r])
-        end
-    end
-    μ_est = if nU <= 80
-        Dinv = LinearAlgebra.Diagonal(inv_sqrt_w)
-        LinearAlgebra.eigmin(LinearAlgebra.Symmetric(Dinv * M_mid * Dinv))
-    else
-        g_min = Inf
-        @inbounds for j in 1:nU
-            d_jj = M_mid[j, j] * inv_sqrt_w[j] * inv_sqrt_w[j]
-            off = 0.0
-            for i in 1:nU
-                i == j && continue
-                off += abs(M_mid[i, j]) * inv_sqrt_w[i] * inv_sqrt_w[j]
-            end
-            g_min = min(g_min, d_jj - off)
-        end
-        g_min > 0.0 ? g_min : 0.05
-    end
-    μ_est <= 1e-11 && return -1.0
 
     # Accumulate outward-rounded interval entries directly into (M_base, col_rad)
-    M_base = zeros(Float64, nU, nU)
-    @inline function add_sym_iv!(r::Int, c::Int, v::IntervalF64)
+    @inline function accumulate_interval_entry!(r::Int, c::Int, v::IntervalF64)
         isbounded(v) || return false
         m, rd = mid(v), rad(v)
         old = M_base[r, c]
@@ -318,6 +371,10 @@ function verify_rump_lmi(
         st = net.sites[s]
         d, o = u_dim[iu], u_off[iu]
         wd = site_weight_diagonal(st, w_U[iu])
+        @inbounds for r in 1:d
+            w_diag[o + r] = wd[r]
+            inv_sqrt_w[o + r] = 1.0 / sqrt(wd[r])
+        end
         R_iv = site_rotation_matrix(IntervalF64, st, φ_U[iu])
         WR_iv = Matrix{IntervalF64}(undef, d, d)
         @inbounds for c in 1:d, r in 1:d
@@ -330,7 +387,7 @@ function verify_rump_lmi(
         for c in 1:d, r in 1:d
             v = 0.5 * (B_self[r, c] + B_self[c, r])
             r == c && (v = v - sh_iv * IntervalF64(wd[r]))
-            add_sym_iv!(o + r, o + c, v) || return -1.0
+            accumulate_interval_entry!(o + r, o + c, v) || return -1.0
         end
         for (s2, L_off) in net.off_blocks[s]
             ju = get(u_map, s2, 0)
@@ -340,13 +397,33 @@ function verify_rump_lmi(
             sqr_mul!(B_off, WR_iv, L_off)
             for c in 1:d2, r in 1:d
                 v = 0.5 * B_off[r, c]
-                add_sym_iv!(o + r, o2 + c, v) || return -1.0
-                add_sym_iv!(o2 + c, o + r, v) || return -1.0
+                accumulate_interval_entry!(o + r, o2 + c, v) || return -1.0
+                accumulate_interval_entry!(o2 + c, o + r, v) || return -1.0
             end
         end
     end
 
+    # Estimate float margin directly from M_base via dense eigmin (nU <= 80) or Gershgorin bound
+    μ_est = if nU <= 80
+        Dinv = LinearAlgebra.Diagonal(inv_sqrt_w)
+        LinearAlgebra.eigmin(LinearAlgebra.Symmetric(Dinv * M_base * Dinv))
+    else
+        g_min = Inf
+        @inbounds for j in 1:nU
+            d_jj = M_base[j, j] * inv_sqrt_w[j] * inv_sqrt_w[j]
+            off = 0.0
+            for i in 1:nU
+                i == j && continue
+                off += abs(M_base[i, j]) * inv_sqrt_w[i] * inv_sqrt_w[j]
+            end
+            g_min = min(g_min, d_jj - off)
+        end
+        g_min > 0.0 ? g_min : 0.05
+    end
+    μ_est <= 1e-11 && return -1.0
+
     # Try certifying μ_try = 0.5 * μ_est (with backoff for Gershgorin underestimate)
+    M_mid = Matrix{Float64}(undef, nU, nU)
     μ_try = 0.5 * μ_est
     n_tries = nU <= 80 ? 1 : 5
     for _ in 1:n_tries
@@ -416,7 +493,23 @@ function optimize_and_certify_bath(
     use_lanczos = nU > 80
     S_mat = use_lanczos ? Matrix{Float64}(undef, 0, 0) : Matrix{Float64}(undef, nU, nU)
     inv_sqrt_w = Vector{Float64}(undef, nU)
-    z_buf = use_lanczos ? Vector{Float64}(undef, nU) : Float64[]
+    bath_op, edge_raw = if use_lanczos
+        build_weighted_bath_operator(net, U, u_off, u_dim, u_map, inv_sqrt_w, nU)
+    else
+        (
+            WeightedBathOperator(
+                Int[],
+                Int[],
+                Matrix{Float64}[],
+                Int[],
+                Int[],
+                Matrix{Float64}[],
+                Float64[],
+                Float64[],
+            ),
+            Matrix{Float64}[],
+        )
+    end
     prev_v = Float64[]
 
     for step in 1:18
@@ -428,20 +521,8 @@ function optimize_and_certify_bath(
             end
         end
         μ_cur, v_raw = if use_lanczos
-            mv! =
-                (y, x) -> apply_weighted_symmetric!(
-                    y,
-                    x,
-                    net,
-                    U,
-                    u_off,
-                    u_dim,
-                    u_map,
-                    w_cur,
-                    φ_cur,
-                    inv_sqrt_w,
-                    z_buf,
-                )
+            update_weighted_bath_operator!(bath_op, net, U, edge_raw, w_cur, φ_cur)
+            mv! = (y, x) -> apply_weighted_symmetric!(y, x, bath_op)
             lanczos_min_eigenvalue(mv!, nU, seed; m_steps=18, initial_vec=prev_v)
         else
             assemble_weighted_symmetric!(S_mat, net, U, u_off, u_dim, u_map, w_cur, φ_cur)
@@ -470,7 +551,7 @@ function optimize_and_certify_bath(
                 ju = get(u_map, s2, 0)
                 ju == 0 && continue
                 o2, d2 = u_off[ju], u_dim[ju]
-                lv .+= L_off * @view(v[(o2 + 1):(o2 + d2)])
+                mul!(lv, L_off, @view(v[(o2 + 1):(o2 + d2)]), 1.0, 1.0)
             end
             vu = @view(v[(o + 1):(o + d)])
             wd_unit = site_weight_diagonal(st, 1.0)

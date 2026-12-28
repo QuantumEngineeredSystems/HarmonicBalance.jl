@@ -22,28 +22,28 @@ magnitude, and LLVM then needs ten minutes on the first call. The implicit route
 dense solve per call instead, which costs about a microsecond on the systems where the
 rearranged Jacobian was cheap and wins outright everywhere else.
 """
-function _compile_Jacobian(
+function compile_jacobian(
     eom::HarmonicEquation,
     ::Type{SolT},
     swept::OrderedDict,
     fixed::OrderedDict,
     ::ImplicitJacobian,
 ) where {SolT}
-    sym_order = _free_symbols(eom, swept)
+    sym_order = free_symbols(eom, swept)
     if any(hv -> hv.kind == LimitCycleFrequency, eom.variables)
         return JacobianFunction(SolT)(eom.jacobian) # already a compiled gauge-fixed function, see LimitCycles
     end
     return get_implicit_Jacobian(eom; sym_order, rules=fixed)
 end
 
-function _compile_Jacobian(
+function compile_jacobian(
     eom::HarmonicEquation,
     ::Type{SolT},
     swept::OrderedDict,
     fixed::OrderedDict,
     jac::ADJacobian,
 ) where {SolT}
-    sym_order = _free_symbols(eom, swept)
+    sym_order = free_symbols(eom, swept)
     if any(hv -> hv.kind == LimitCycleFrequency, eom.variables)
         return JacobianFunction(SolT)(eom.jacobian)
     end
@@ -60,13 +60,13 @@ Substitute the values according to `fixed_parameters` and build a zero-LLVM-comp
 function compile_matrix(
     mat::Matrix{Num}, variables::Vector{Num}; rules=Dict()
 )::CompiledMatrix
-    return _build_slp_matrix(mat, variables; rules)
+    return build_slp_matrix(mat, variables; rules)
 end
 
-function _compile_matrix_wrapped(
+function compile_matrix_wrapped(
     mat::Matrix{Num}, variables::Vector{Num}; rules=Dict()
 )::JacobianFunction(ComplexF64)
-    m = _build_slp_matrix(mat, variables; rules)
+    m = build_slp_matrix(mat, variables; rules)
     return JacobianFunction(ComplexF64)(m)
 end
 
@@ -77,20 +77,11 @@ function compute_and_compile_Jacobian(
     swept::AbstractDict,
     fixed::AbstractDict,
 )
-    return _build_slp_direct_jacobian(equations, variables, swept, fixed)
+    return build_slp_direct_jacobian(equations, variables, swept, fixed)
 end
 
-function _declare_eom_variables(eom::HarmonicEquation)::Vector{Num}
-    vars = get_variables(eom)
-    out = Vector{Num}(undef, length(vars))
-    for i in eachindex(vars)
-        out[i] = declare_variable(var_name(vars[i]))
-    end
-    return out
-end
-
-function _free_symbols(eom::HarmonicEquation, swept::OrderedDict)::Vector{Num}
-    return vcat(_declare_eom_variables(eom), collect(keys(swept)))
+function free_symbols(eom::HarmonicEquation, swept::OrderedDict)::Vector{Num}
+    return vcat(declare_variables(eom), collect(keys(swept)))
 end
 
 """
@@ -112,11 +103,11 @@ avoiding huge symbolic operations.
 Returns a function `f(soln::OrderedDict{Num,T})::Matrix{T}`.
 """
 function get_implicit_Jacobian(eom::HarmonicEquation; sym_order, rules=Dict())
-    return _build_slp_implicit_jacobian(eom, sym_order, rules)
+    return build_slp_implicit_jacobian(eom, sym_order, rules)
 end
 
 "Compile the harmonic equations as `f([u..., u̇..., swept...])`, the residual the Jacobian blocks are the derivatives of."
-function _compile_residual(eom::HarmonicEquation, sym_order::Vector{Num}; rules=Dict())
+function compile_residual(eom::HarmonicEquation, sym_order::Vector{Num}; rules=Dict())
     T = get_independent_variables(eom)[1]
     vars = get_variables(eom)
     n = length(vars)
@@ -137,7 +128,7 @@ function _compile_residual(eom::HarmonicEquation, sym_order::Vector{Num}; rules=
     return (f isa Tuple ? f[1] : f), n
 end
 
-_split(o) = vcat(real.(o), imag.(o))
+split_real_imag(o) = vcat(real.(o), imag.(o))
 
 """
 $(TYPEDSIGNATURES)
@@ -152,25 +143,33 @@ derivatives only once the parameters have values, so they agree at every steady 
 Returns a function `f(vals::Vector)::Matrix`.
 """
 function get_ad_Jacobian(eom::HarmonicEquation; sym_order, rules=Dict(), backend)
-    f, n = _compile_residual(eom, sym_order; rules)
+    f, n = compile_residual(eom, sym_order; rules)
 
     # The harmonic equations are polynomial, hence holomorphic, so a perturbation along the
     # real axis already carries the full complex derivative. Differentiating that and splitting
     # the result into real and imaginary parts keeps every backend on the real inputs they all
     # accept, while still admitting the complex solutions the Jacobian is evaluated at.
-    gu(a, c) = _split(f(vcat(complex.(a, c[1]), zeros(Complex{eltype(a)}, n), c[2])))
-    gd(b, c) = _split(f(vcat(c[1], complex.(b, zeros(length(b))), c[2])))
+    function residual_wrt_state(a, c)
+        return split_real_imag(
+            f(vcat(complex.(a, c[1]), zeros(Complex{eltype(a)}, n), c[2]))
+        )
+    end
+    function residual_wrt_deriv(b, c)
+        return split_real_imag(f(vcat(c[1], complex.(b, zeros(length(b))), c[2])))
+    end
 
     # No `prepare_jacobian`: `classify_solutions` evaluates the Jacobian under `Threads.@threads`,
     # and a preparation object holds buffers the backend writes into, so sharing one across
     # threads races and silently misclassifies the odd solution.
-    function jacfunc(vals::Vector)
+    function evaluate_ad_jacobian(vals::Vector)
         u = ComplexF64.(vals[1:n])
         rest = ComplexF64.(vals[(n + 1):end])
         M0 = DifferentiationInterface.jacobian(
-            gu, backend, real.(u), Constant((imag.(u), rest))
+            residual_wrt_state, backend, real.(u), Constant((imag.(u), rest))
         )
-        M1 = DifferentiationInterface.jacobian(gd, backend, zeros(n), Constant((u, rest)))
+        M1 = DifferentiationInterface.jacobian(
+            residual_wrt_deriv, backend, zeros(n), Constant((u, rest))
+        )
         J0 = complex.(M0[1:n, :], M0[(n + 1):(2n), :])
         J1 = complex.(M1[1:n, :], M1[(n + 1):(2n), :])
         # `check=false` to match the implicit route: solution arrays are NaN-padded, and a
@@ -178,12 +177,7 @@ function get_ad_Jacobian(eom::HarmonicEquation; sym_order, rules=Dict(), backend
         ldiv!(lu!(J1; check=false), J0)
         return J0 .= .-J0
     end
-    return jacfunc
-end
-
-function get_implicit_Jacobian(p::SteadyStateProblem)
-    eom = _harmonic_equation(p, "compile an implicit Jacobian")
-    return get_implicit_Jacobian(eom; sym_order=_free_symbols(p), rules=p.fixed_parameters)
+    return evaluate_ad_jacobian
 end
 
 # for implicit evaluation, the numerical values precede the rearrangement
@@ -192,7 +186,7 @@ end
 # `order=k` is the coefficient of the `k`-th slow-time derivatives, which the harmonic
 # equations keep for an unrotated variable up to its order, and for a rotated one below the
 # `degree` of the slow flow
-function _get_J_matrix(eom::HarmonicEquation; order=0)
+function derivative_jacobian_matrix(eom::HarmonicEquation; order=0)
     vars_simp = Dict([var => remove_brackets(var) for var in get_variables(eom)])
     T = get_independent_variables(eom)[1]
     J = get_Jacobian(eom.equations, d(get_variables(eom), T, order))

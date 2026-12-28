@@ -1,6 +1,7 @@
 using HarmonicSteadyState
 using HarmonicSteadyState: OrderedDict
 using HomotopyContinuation: System, @var, evaluate
+using QuestBase: NoSource
 using Symbolics: Num, @variables
 using Test
 
@@ -17,16 +18,18 @@ using Test
         F,
         HarmonicSteadyState.JacobianFunction(ComplexF64)(x -> x),
     )
-    @test isnothing(HarmonicSteadyState.source(prob))
-    @test HarmonicSteadyState.source_type(prob) == Nothing
-    @test_throws ErrorException HarmonicSteadyState._harmonic_equation(prob, "do a thing")
+    @test HarmonicSteadyState.source(prob) === NoSource()
+    @test HarmonicSteadyState.source_type(prob) === NoSource
+    @test_throws ErrorException HarmonicSteadyState.require_harmonic_equation(
+        prob, "do a thing"
+    )
 
     prob = HarmonicSteadyState.HomotopyContinuationProblem(
         [x, y], Num[], OrderedDict{Num,Vector{Float64}}(), OrderedDict{Num,Float64}(), F
     )
     @test_throws UndefRefError prob.jacobian
-    @test isnothing(HarmonicSteadyState.source(prob))
-    @test HarmonicSteadyState.source_type(prob) == Nothing
+    @test HarmonicSteadyState.source(prob) === NoSource()
+    @test HarmonicSteadyState.source_type(prob) === NoSource
 
     custom_J = HarmonicSteadyState.JacobianFunction(ComplexF64)(
         v -> ComplexF64[-1.0 0.0; 0.0 -1.0]

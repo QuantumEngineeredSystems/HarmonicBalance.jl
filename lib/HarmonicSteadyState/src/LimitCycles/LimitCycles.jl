@@ -1,7 +1,6 @@
 module LimitCycles
 
 using QuestBase:
-    QuestBase,
     LimitCycleFrequency,
     add_pairs!,
     is_in_phase,
@@ -12,12 +11,13 @@ using QuestBase:
     HarmonicVariable,
     get_independent_variables,
     declare_variable,
+    declare_variables,
     remove_brackets
 
 using DocStringExtensions: TYPEDSIGNATURES
 
 using HomotopyContinuation: HomotopyContinuation
-using Symbolics: Symbolics, Num, expand_derivatives
+using Symbolics: Num, expand_derivatives
 
 using HarmonicSteadyState:
     HarmonicSteadyState,
@@ -34,10 +34,10 @@ using HarmonicSteadyState:
     order_branches!,
     find_branch_order,
     classify_solutions,
-    _is_physical,
+    is_physical_solution,
     var_name,
     get_implicit_Jacobian,
-    _free_symbols,
+    free_symbols,
     OrderedDict,
     promote_types,
     filter_duplicate_parameters,

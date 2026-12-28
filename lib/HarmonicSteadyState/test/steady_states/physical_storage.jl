@@ -80,7 +80,7 @@ using Test
     # Exact gated Hungarian matching (dummy cost = 0.5 * gate_sq)
     g = 1.0
     C_gate = [0.7g 0.9g; 0.9g 10.0g]
-    @test HarmonicSteadyState._min_weight_assign_gated(C_gate, g) == [2, 1]
+    @test HarmonicSteadyState.min_weight_assignment_gated(C_gate, g) == [2, 1]
 
     # Public sort_solutions, phase_diagram with class="all" + not_class, classify_solutions!, filter_result!
     @test HarmonicSteadyState.sort_solutions(
@@ -100,13 +100,13 @@ using Test
         ps = res_phys.solutions[i]
         for s in 1:length(ps)
             res_phys.classes["stable"][i][s] &&
-                push!(stable_ids, HarmonicSteadyState._branch_id_at_slot(ps, s))
+                push!(stable_ids, HarmonicSteadyState.branch_id_at_slot(ps, s))
         end
     end
     for i in eachindex(res_filt.solutions)
         ps = res_filt.solutions[i]
         for s in 1:length(ps)
-            @test HarmonicSteadyState._branch_id_at_slot(ps, s) in stable_ids
+            @test HarmonicSteadyState.branch_id_at_slot(ps, s) in stable_ids
         end
     end
 

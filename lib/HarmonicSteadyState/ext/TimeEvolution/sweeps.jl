@@ -1,7 +1,6 @@
 using HarmonicSteadyState: AdiabaticSweep
 
 function HarmonicSteadyState.AdiabaticSweep(functions::Dict, timespan::Tuple)
-    t0, t1 = timespan[1], timespan[2]
     sweep_func = Dict{Num,Any}([])
     for swept_p in keys(functions)
         bounds = functions[swept_p]
@@ -38,8 +37,4 @@ function Base.:+(s1::AdiabaticSweep, s2::AdiabaticSweep)
     common_params = intersect(keys(s1), keys(s2))
     !isempty(common_params) && error("cannot combine sweeps of the same parameter")
     return AdiabaticSweep(merge(s1.functions, s2.functions))
-
-    # combine sweeps of the same parameter
-    #interval_overlap(s1.timespan, s2.timespan) && error("cannot combine sweeps with overlapping timespans")
-    #new_funcs = filter(x -> !in(x.first, common_params), all_params)
 end

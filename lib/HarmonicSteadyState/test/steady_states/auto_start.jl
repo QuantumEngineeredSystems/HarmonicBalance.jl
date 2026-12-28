@@ -33,7 +33,7 @@ function _extract_real_all_auto(
             push!(out, Float64[real(c) for c in s])
         end
     end
-    return HarmonicSteadyState._dedup_real_solutions!(out; tol=1e-5)
+    return HarmonicSteadyState.deduplicate_real_solutions!(out; tol=1e-5)
 end
 
 function _extract_real_phys_auto(res, idx::Int)::Vector{Vector{Float64}}
@@ -197,7 +197,7 @@ end
         prob = HarmonicSteadyState.HomotopyContinuationProblem(
             heq, OrderedDict(μ => [0.5]), OrderedDict(ω0 => 1.0, ω_lc => 1.0)
         )
-        wcache = HarmonicSteadyState._build_wirtinger_cache(
+        wcache = HarmonicSteadyState.build_wirtinger_cache(
             prob, AutoCoordinates(), ComplexF64[0.5 + 0.1im, 1.0 + 0.1im, 1.0 + 0.1im]
         )
         @test !isempty(wcache.u1_charges)
@@ -289,13 +289,13 @@ end
             variables=collect(HC.variables(prob_ch.system)),
             parameters=collect(HC.parameters(prob_ch.system)),
         )
-        wt_ch = HarmonicSteadyState._wirtinger_transform(prob_ch, AutoCoordinates())
+        wt_ch = HarmonicSteadyState.wirtinger_transform(prob_ch, AutoCoordinates())
         fixed_p = HC.fix_parameters(sys_perm, ComplexF64[1.1, 0.05, 1.0, 0.15, 0.12])
-        zw_p, used_p = HarmonicSteadyState._apply_wirtinger(
+        zw_p, used_p = HarmonicSteadyState.apply_wirtinger(
             fixed_p, wt_ch, AutoCoordinates()
         )
         @test used_p
-        sccs_perm = HarmonicSteadyState._atom_contracted_sccs(zw_p, wt_ch)
+        sccs_perm = HarmonicSteadyState.atom_contracted_sccs(zw_p, wt_ch)
         @test length(sccs_perm) == 4
     end
 
@@ -506,8 +506,8 @@ end
             OrderedDict(γ => 0.02, α => 1.0, J => 0.05, F => 0.03),
         )
         p_pc = ComplexF64[1.05, 0.02, 1.0, 0.05, 0.03]
-        wc_pc = HarmonicSteadyState._build_wirtinger_cache(prob_pc, AutoCoordinates(), p_pc)
-        is_cl, _, _, k_max = HarmonicSteadyState._detect_clique_collapse(
+        wc_pc = HarmonicSteadyState.build_wirtinger_cache(prob_pc, AutoCoordinates(), p_pc)
+        is_cl, _, _, k_max = HarmonicSteadyState.detect_clique_collapse(
             prob_pc, wc_pc.transform, [real.(p_pc)], wc_pc.system_zw
         )
         @test is_cl && k_max == 5
@@ -526,18 +526,18 @@ end
             heq_ud, OrderedDict(ω => [1.12]), OrderedDict(α => 1.0, J => 0.003, F => 0.035)
         )
         p_ud = ComplexF64[1.12, 1.0, 0.003, 0.035]
-        wc_ud = HarmonicSteadyState._build_wirtinger_cache(prob_ud, AutoCoordinates(), p_ud)
-        is_cl_ud, _, _, _ = HarmonicSteadyState._detect_clique_collapse(
+        wc_ud = HarmonicSteadyState.build_wirtinger_cache(prob_ud, AutoCoordinates(), p_ud)
+        is_cl_ud, _, _, _ = HarmonicSteadyState.detect_clique_collapse(
             prob_ud, wc_ud.transform, [real.(p_ud)], wc_ud.system_zw
         )
         @test !is_cl_ud
 
-        # 4. _safe_only_torus ignores 1e-16 cancellation dust on constant term
+        # 4. safe_only_torus ignores 1e-16 cancellation dust on constant term
         sup_dust = [Int32[1 0; 0 0], Int32[0 0; 1 0]]
         coef_dust = [ComplexF64[1.0, 1e-16], ComplexF64[1.0, 1e-16]]
-        @test !HarmonicSteadyState._safe_only_torus(sup_dust, coef_dust, 2)
+        @test !HarmonicSteadyState.safe_only_torus(sup_dust, coef_dust, 2)
         coef_real = [ComplexF64[1.0, 1.0], ComplexF64[1.0, 1.0]]
-        @test HarmonicSteadyState._safe_only_torus(sup_dust, coef_real, 2)
+        @test HarmonicSteadyState.safe_only_torus(sup_dust, coef_real, 2)
 
         # 5. Explicit start_parameters with a zero coupling entry does not corrupt AutoStart
         @variables t ω γ α J F

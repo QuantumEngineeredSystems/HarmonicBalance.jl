@@ -94,7 +94,7 @@ using QuantumCumulants: QuantumCumulants
     @test all_concrete(HarmonicSteadyState.CompiledComparison)
     @test all_concrete(HarmonicSteadyState.CompiledImplicitJacobian)
     @test all_concrete(HarmonicSteadyState.CompiledDirectJacobian)
-    @test all_concrete(HarmonicSteadyState._ODEVerifier)
+    @test all_concrete(HarmonicSteadyState.ODEVerifier)
 end
 
 @testset "Load-time method invalidations" begin

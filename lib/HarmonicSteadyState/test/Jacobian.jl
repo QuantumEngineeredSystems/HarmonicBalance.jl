@@ -1,7 +1,7 @@
 using HarmonicSteadyState
 using HarmonicBalance
 using HarmonicSteadyState.QuestBase: substitute_all
-using HarmonicSteadyState: OrderedDict, HomotopyContinuationProblem, _free_symbols
+using HarmonicSteadyState: OrderedDict, HomotopyContinuationProblem, free_symbols
 using Test, TestExtras
 
 @variables α, ω, ω0, F, γ, t, x(t);
@@ -24,7 +24,7 @@ prob = HomotopyContinuationProblem(eom, varied, fixed)
     float_vars = [1.0, 1.0, 1.0]
 
     J = substitute_all.(eom.jacobian, Ref(fixed))
-    jacfunc = build_function(J, _free_symbols(prob); expression=Val(false))[1]
+    jacfunc = build_function(J, free_symbols(prob); expression=Val(false))[1]
     wrapped_jac = FunctionWrapper{Matrix{ComplexF64},Tuple{Vector{ComplexF64}}}(jacfunc)
     @test all(isfinite, wrapped_jac(complex_vars))
     @test wrapped_jac(complex_vars) isa Matrix{ComplexF64}
@@ -32,8 +32,8 @@ prob = HomotopyContinuationProblem(eom, varied, fixed)
     @constinferred wrapped_jac(complex_vars)
     @constinferred wrapped_jac(float_vars)
 
-    jacfunc = build_function(J, _free_symbols(prob); expression=Val(false))[1]
-    jacfunc′ = build_function(J, _free_symbols(prob)...; expression=Val(false))[1]
+    jacfunc = build_function(J, free_symbols(prob); expression=Val(false))[1]
+    jacfunc′ = build_function(J, free_symbols(prob)...; expression=Val(false))[1]
     @test jacfunc(complex_vars) isa Matrix{ComplexF64}
     @test jacfunc(float_vars) isa Matrix{Float64}
     @constinferred jacfunc(complex_vars)

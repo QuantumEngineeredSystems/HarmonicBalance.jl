@@ -15,7 +15,7 @@ end
     For limit cycles, we always use an 'implicit' Jacobian - a function which only returns the numerical Jacobian when a numerical solution
     is inserted. Finding the analytical Jacobian is usually extremely time-consuming.
 """
-function _gaugefixed_Jacobian(
+function gaugefixed_jacobian(
     eom::HarmonicEquation, fixed_var::HarmonicVariable, soltype::DataType; sym_order, rules
 )
     rules = Dict{Num,Any}(rules)
@@ -23,7 +23,7 @@ function _gaugefixed_Jacobian(
     return get_implicit_Jacobian(eom; rules, sym_order=sym_order)
 end
 
-function _choose_fixed(eom, ω_lc)
+function choose_fixed_variable(eom, ω_lc)
     vars = get_cycle_variables(eom, ω_lc)
     # any variable fixes the phase; fixing a cosine quadrature or real part to zero leaves the
     # ansatz `v sin(ωt)` or `i v e^{-iωt}`
@@ -45,14 +45,14 @@ function limit_cycle_problem(
     any(isequal.(eom.parameters, ω_lc)) ||
         error(ω_lc, " is not a parameter of the harmonic equation!")
 
-    fixed_var = _choose_fixed(eom, ω_lc)
+    fixed_var = choose_fixed_variable(eom, ω_lc)
     gauge_fixed_eom = copy(eom)
-    _fix_gauge!(gauge_fixed_eom, ω_lc, _choose_fixed(gauge_fixed_eom, ω_lc))
+    fix_gauge!(gauge_fixed_eom, ω_lc, choose_fixed_variable(gauge_fixed_eom, ω_lc))
 
     system = HomotopyContinuation.System(gauge_fixed_eom)
-    vars_new = HarmonicSteadyState._declare_eom_variables(gauge_fixed_eom)
+    vars_new = declare_variables(gauge_fixed_eom)
     sym_order = Num[vars_new; collect(keys(swept))]
-    jacobian = _gaugefixed_Jacobian(
+    jacobian = gaugefixed_jacobian(
         eom, # this is not gauge_fixed
         fixed_var,
         ComplexF64; # HC.jl only supports F64
@@ -127,9 +127,7 @@ function get_limit_cycles(
     sorting::AbstractSorting=NearestSorting(),
     classification::AbstractClassification=DefaultClassification(),
 )
-    swept = filter(x -> length(x[2]) > 1, pairs)
-    fixed = filter(x -> length(x[2]) == 1, pairs)
-    return get_limit_cycles(eom, swept, fixed, ω_lc; sorting, classification)
+    return get_limit_cycles(eom, WarmUp(), pairs, ω_lc; sorting, classification)
 end
 function get_limit_cycles(
     eom::HarmonicEquation,
@@ -170,7 +168,7 @@ function get_limit_cycles(
     classification::AbstractClassification=DefaultClassification(),
 )
     result = get_steady_states(prob, method; sorting, classification)
-    classification isa NoClassification || _classify_limit_cycles!(result, ω_lc)
+    classification isa NoClassification || classify_limit_cycles!(result, ω_lc)
     return result
 end
 
@@ -179,7 +177,7 @@ $(TYPEDSIGNATURES)
 
 Fix the gauge in `eom` where `ω_lc` is the limit cycle frequency by constraining `fixed_var` to zero and promoting `ω_lc` to a variable.
 """
-function _fix_gauge!(eom::HarmonicEquation, ω_lc::Num, fixed_var::HarmonicVariable)
+function fix_gauge!(eom::HarmonicEquation, ω_lc::Num, fixed_var::HarmonicVariable)
     new_symbol = declare_variable(string(ω_lc), first(get_independent_variables(eom)))
     rules = Dict(ω_lc => new_symbol, fixed_var.symbol => Num(0))
     eom.equations = expand_derivatives.(substitute_all(eom.equations, rules))
@@ -195,5 +193,3 @@ function _fix_gauge!(eom::HarmonicEquation, ω_lc::Num, fixed_var::HarmonicVaria
     fixed_var.symbol = new_symbol
     return fixed_var.name = var_name(new_symbol)
 end
-
-_fix_gauge!(x::Num, fixed_var) = substitute_all(x, remove_brackets(fixed_var) => 0)

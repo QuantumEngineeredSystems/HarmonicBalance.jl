@@ -177,8 +177,8 @@ struct Response{R,P,T,J}
 end
 
 function Response(res::Result, var, frame::ResponseFrame)
-    hvs = var_harmonics(res)
-    eom = HarmonicSteadyState._harmonic_equation(res, "compute a linear response")
+    hvs = variable_harmonics(res)
+    eom = HarmonicSteadyState.require_harmonic_equation(res, "compute a linear response")
     # the probe may depend on the steady state, whose variables compile without brackets
     brackets = Dict(hv.symbol => remove_brackets(hv.symbol) for hv in eom.variables)
     coupling = Num[QuestBase.substitute_all(f, brackets) for f in eom.probe]
@@ -256,7 +256,7 @@ function frame_detunings(::LabFrame, res, eom, outputs, var)
     harmonics = compiled(res, reshape(frequencies, :, 1))
     return function (vals, Ω_range)
         ωs = real.(vec(harmonics(vals)))
-        ks = [argmin(abs.(Ω .- ωs)) for Ω in Ω_range]
+        ks = [argmin(k -> abs(Ω - ωs[k]), eachindex(ωs)) for Ω in Ω_range]
         return collect(Ω_range) .- ωs[ks], ks
     end
 end
@@ -283,6 +283,7 @@ function amplitudes(resp::Response, res::Result, branch, i, Ω_range)
     A = zeros(ComplexF64, length(Ω_range), size(probe, 2))
     M = zeros(ComplexF64, n, n)
     response = zeros(ComplexF64, size(probe))
+    row_buf = Vector{ComplexF64}(undef, size(probe, 2))
     for j in eachindex(δs)
         δ = δs[j]
         # a perturbation `e^{-iδT}` turns the `k`-th slow-time derivative into `(-iδ)ᵏ`
@@ -291,8 +292,11 @@ function amplitudes(resp::Response, res::Result, branch, i, Ω_range)
             M .+= (-im * δ)^(k - 1) .* blocks[k]
         end
         ldiv!(response, lu!(M), probe)
-        A[j, :] =
-            transpose(response) * view(readout, ks[j], 1:n) + view(feedthrough, ks[j], :)
+        kj = ks[j]
+        mul!(row_buf, transpose(response), view(readout, kj, 1:n))
+        @inbounds for c in axes(A, 2)
+            A[j, c] = row_buf[c] + feedthrough[kj, c]
+        end
     end
     return A, ks
 end
@@ -308,7 +312,7 @@ function selected_points(res::Result, branch, class::String)
             $(size(res.solutions)).")
     points = filter(CartesianIndices(res.solutions)) do i
         b = branch isa Integer ? branch : branch[i]
-        slot = HarmonicSteadyState._branch_slot(res.solutions[i], b)
+        slot = HarmonicSteadyState.branch_slot(res.solutions[i], b)
         return slot != 0 && res.classes[class][i][slot]
     end
     isempty(points) && error("No point of the branch is in the class \"$class\".")
@@ -316,8 +320,8 @@ function selected_points(res::Result, branch, class::String)
 end
 
 "The harmonic variables of `res`, in the order of its variables."
-function var_harmonics(res::Result)
-    eom = HarmonicSteadyState._harmonic_equation(res, "compute a linear response")
+function variable_harmonics(res::Result)
+    eom = HarmonicSteadyState.require_harmonic_equation(res, "compute a linear response")
     any(hv -> hv.kind == LimitCycleFrequency, eom.variables) &&
         error("The linear response of a limit cycle is not implemented.")
     n = length(eom.variables)
@@ -360,24 +364,16 @@ function harmonics_of(hvs::Vector{HarmonicVariable}, x::Num)
         if kind == ZeroHarmonic
             push!(harmonics, [i])
         elseif kind in (CosineQuadrature, RealPart)
-            partner = filter(own) do j
-                return partner_of(hvs[i], hvs[j])
-            end
-            length(partner) == 1 || error("No single partner of $(hvs[i].symbol).")
-            push!(harmonics, [i, only(partner)])
+            partner = QuestBase.harmonic_partner(hvs, hvs[i])
+            iszero(partner) && error("No single partner of $(hvs[i].symbol).")
+            push!(harmonics, [i, partner])
         elseif !(kind in (SineQuadrature, ImaginaryPart))
             error("$x has a harmonic variable of kind $kind.")
         end
     end
-    sum(length, harmonics) == length(own) ||
+    sum(length, harmonics) == length(own) && allunique(Iterators.flatten(harmonics)) ||
         error("A quadrature of $x has no partner quadrature.")
     return harmonics
-end
-
-"Whether `b` is the second quadrature of the pair whose first quadrature is `a`."
-function partner_of(a::HarmonicVariable, b::HarmonicVariable)
-    a.kind == RealPart && return b.kind == ImaginaryPart
-    return b.kind == SineQuadrature && isequal(a.ω, b.ω)
 end
 
 """
@@ -428,7 +424,7 @@ side by side and compiled as a function of
 derivative_matrices(res::Result) = derivative_matrices(res, res.spectrum)
 derivative_matrices(res::Result, s::HarmonicSteadyState.PolynomialSpectrum) = s.coefficients
 function derivative_matrices(res::Result, ::HarmonicSteadyState.FirstOrderSpectrum)
-    eom = HarmonicSteadyState._harmonic_equation(res, "compute a linear response")
+    eom = HarmonicSteadyState.require_harmonic_equation(res, "compute a linear response")
     p = HarmonicSteadyState.slow_order(eom)
     p > 0 || throw(
         ArgumentError(
@@ -436,14 +432,18 @@ function derivative_matrices(res::Result, ::HarmonicSteadyState.FirstOrderSpectr
         ),
     )
     return compiled(
-        res, reduce(hcat, [HarmonicSteadyState._get_J_matrix(eom; order) for order in 0:p])
+        res,
+        reduce(
+            hcat,
+            [HarmonicSteadyState.derivative_jacobian_matrix(eom; order) for order in 0:p],
+        ),
     )
 end
 
 "`M` compiled as a function of `[variables..., swept parameters...]` of `res`."
 function compiled(res::Result, M::Matrix{Num})
-    return HarmonicSteadyState._compile_matrix_wrapped(
-        M, HarmonicSteadyState._free_symbols(res); rules=res.fixed_parameters
+    return HarmonicSteadyState.compile_matrix_wrapped(
+        M, HarmonicSteadyState.free_symbols(res); rules=res.fixed_parameters
     )
 end
 
