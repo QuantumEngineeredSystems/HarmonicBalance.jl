@@ -1006,7 +1006,8 @@ function _solve_sweep(
 
         if method_lbl == "exceeds_max_paths"
             @warn "AutoStart estimated $n_prod_paths homotopy paths (> max_paths=$(alg.max_paths)). " *
-                "Returning an INCOMPLETE certificate; raise `AutoStart(; max_paths=...)` to track anyway."
+                "Returning an INCOMPLETE certificate; consider `ContractiveReduction()` for " *
+                "certified real solutions at large N, or raise `AutoStart(; max_paths=...)`."
             cert = CompletenessCertificate(;
                 level=CompletenessLevel.INCOMPLETE,
                 method="auto_exceeds_max_paths",

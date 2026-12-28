@@ -35,6 +35,7 @@ HarmonicSteadyState.CompletenessLevel
 HarmonicSteadyState.CompletenessCertificate
 HarmonicSteadyState.certificate
 is_complete
+is_box_complete
 HarmonicSteadyState.AbstractCoordinates
 AutoCoordinates
 WirtingerCoordinates
@@ -49,14 +50,30 @@ NoSorting
 HarmonicSteadyState.AbstractClassification
 DefaultClassification
 NoClassification
-HarmonicSteadyState.AbstractCertifier
-RadiiPolynomial
-certify_solutions!
 HarmonicSteadyState.sort_solutions
 HarmonicSteadyState.sort_solutions!
 ```
 
 `TotalDegree` and `Polyhedral` are re-exported from `HomotopyContinuation`.
+
+### Contractive Reduction and Adaptive Continuation
+
+```@docs
+ContractiveReduction
+AdaptiveSweep
+```
+
+### Certification
+
+```@docs
+HarmonicSteadyState.AbstractCertifier
+RadiiPolynomial
+AlgebraicKrawczyk
+certify_solutions!
+certify_sweep!
+HarmonicSteadyState.SlabStatus
+HarmonicSteadyState.SweepCertificate
+```
 
 ## Analyze solutions
 

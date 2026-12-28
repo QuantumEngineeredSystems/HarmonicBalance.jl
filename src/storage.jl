@@ -44,8 +44,10 @@ PhysicalOnly(; verify::Bool=true) = PhysicalOnly(verify)
 
 Scoped enum indicating the epistemic completeness status recorded in a
 [`HarmonicSteadyState.CompletenessCertificate`](@ref):
-- `CompletenessLevel.CERTIFIED_CAP`: unconditional computer-assisted proof via
-  outward-rounded interval arithmetic and weighted rotated LMI contraction.
+- `CompletenessLevel.CERTIFIED_CAP`: unconditional global ``\\mathbb{R}^n`` computer-assisted
+  proof via outward-rounded interval arithmetic and contraction.
+- `CompletenessLevel.CERTIFIED_BOX`: rigorous computer-assisted proof on a specified finite
+  physical domain `B` (not global ``\\mathbb{R}^n``).
 - `CompletenessLevel.PROVEN_HOMOTOPY`: complete algebraic homotopy tracking with zero
   failed paths and zero unresolved collisions.
 - `CompletenessLevel.INCOMPLETE`: solver hit a certified complexity ceiling, unverified
@@ -56,9 +58,10 @@ Scoped enum indicating the epistemic completeness status recorded in a
 module CompletenessLevel
 @enum T::UInt8 begin
     CERTIFIED_CAP = 0
-    PROVEN_HOMOTOPY = 1
-    INCOMPLETE = 2
-    HEURISTIC = 3
+    CERTIFIED_BOX = 1
+    PROVEN_HOMOTOPY = 2
+    INCOMPLETE = 3
+    HEURISTIC = 4
 end
 end
 
@@ -79,7 +82,7 @@ struct CompletenessCertificate
     method::String
     """Total homotopy paths tracked (0 for non-homotopy solvers)."""
     paths_tracked::Int64
-    """Unique finite solutions recovered."""
+    """Unique finite solutions recovered (or certified real roots for `ContractiveReduction`)."""
     unique_finite::Int64
     """Paths classified as diverging to infinity."""
     at_infinity::Int64
@@ -89,7 +92,7 @@ struct CompletenessCertificate
     unresolved_collisions::Int64
     """Number of unverified interval boxes remaining at termination."""
     boxes_unverified::Int64
-    """Certified contraction margin for certified real-root solvers, or `NaN` for homotopy solvers."""
+    """Certified LMI contraction margin `mu_cert` for `ContractiveReduction`, or `NaN` for `WarmUp`."""
     margin::Float64
 end
 
@@ -152,6 +155,23 @@ function is_complete(c::CompletenessCertificate)::Bool
            c.boxes_unverified == 0
 end
 
+"""
+    is_box_complete(c::CompletenessCertificate) -> Bool
+    is_box_complete(res::Result) -> Bool
+
+Return `true` if `c` (or `certificate(res)`) records a rigorous computer-assisted proof on a
+bounded domain (`CERTIFIED_BOX`) or globally (`CERTIFIED_CAP`) with zero unverified boxes.
+"""
+function is_box_complete(c::CompletenessCertificate)::Bool
+    ok_level =
+        c.level == CompletenessLevel.CERTIFIED_CAP ||
+        c.level == CompletenessLevel.CERTIFIED_BOX
+    return ok_level &&
+           c.failed == 0 &&
+           c.unresolved_collisions == 0 &&
+           c.boxes_unverified == 0
+end
+
 function Base.show(io::IO, c::CompletenessCertificate)
     print(
         io,
@@ -164,6 +184,7 @@ function Base.show(io::IO, c::CompletenessCertificate)
     )
     is_cap =
         c.level == CompletenessLevel.CERTIFIED_CAP ||
+        c.level == CompletenessLevel.CERTIFIED_BOX ||
         c.boxes_unverified > 0 ||
         isfinite(c.margin)
     if !is_cap
@@ -203,6 +224,10 @@ struct PhysicalPointSolutions <: AbstractVector{_ColView}
     data::Matrix{Float64}
     branch_ids::Vector{Int}
     orbit_sizes::Vector{Int}
+end
+
+function PhysicalPointSolutions(data::Matrix{Float64})
+    return PhysicalPointSolutions(data, Int[], Int[])
 end
 
 function PhysicalPointSolutions(nvars::Int)

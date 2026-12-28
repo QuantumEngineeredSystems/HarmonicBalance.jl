@@ -146,6 +146,7 @@ Return the [`CompletenessCertificate`](@ref) recording the solver audit for `res
 """
 certificate(res::Result)::CompletenessCertificate = res.certificate
 is_complete(res::Result)::Bool = is_complete(res.certificate)
+is_box_complete(res::Result)::Bool = is_box_complete(res.certificate)
 
 Symbolics.get_variables(res::Result) = get_variables(res.problem)
 

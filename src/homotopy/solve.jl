@@ -15,7 +15,8 @@
     )
 
 Solve `prob` (or `eom` over `swept` with `fixed` parameters held constant) using `method`
-([`WarmUp`](@ref) or [`Pointwise`](@ref)).
+([`WarmUp`](@ref), [`Pointwise`](@ref), [`ContractiveReduction`](@ref), or
+[`AdaptiveSweep`](@ref)).
 
 Solver execution and coordinate options (`coordinates`, `executor`, `seed`, `show_progress`,
 `compile`, `verbose`, `storage`) live on `method`; Jacobian evaluation strategy
@@ -29,7 +30,7 @@ Solver execution and coordinate options (`coordinates`, `executor`, `seed`, `sho
 """
 function get_steady_states(
     prob::HomotopyContinuationProblem,
-    method::HomotopyContinuationMethod=WarmUp();
+    method::SteadyStateMethod=WarmUp();
     sorting::AbstractSorting=NearestSorting(),
     classification::AbstractClassification=DefaultClassification(),
 )
@@ -38,10 +39,14 @@ end
 
 _result_im_tol(c::DefaultClassification) = c.im_tol
 _result_im_tol(::AbstractClassification) = DEFAULT_IM_TOL
+_method_run(m::SteadyStateMethod) = m.run
+_method_run(m::AdaptiveSweep) = _method_run(m.method)
+_method_verbose(m::SteadyStateMethod) = m.verbose
+_method_verbose(m::AdaptiveSweep) = _method_verbose(m.method)
 
 function _get_steady_states(
     prob::HomotopyContinuationProblem,
-    method::HomotopyContinuationMethod,
+    method::SteadyStateMethod,
     sorting::AbstractSorting,
     classification::AbstractClassification,
 )
@@ -55,7 +60,9 @@ function _get_steady_states(
         prob, swept_parameters, fixed_parameters
     )
     im_tol = _result_im_tol(classification)
-    method.verbose && @info "Find solutions"
+    run = _method_run(method)
+    verbose = _method_verbose(method)
+    verbose && @info "Find solutions"
     solutions, cert = _solve_solutions(prob, method, input_array, im_tol)
 
     result = Result(
@@ -66,15 +73,15 @@ function _get_steady_states(
         Dict{String,Array{BitVector,ndims(solutions)}}(),
         zeros(Int64, size(solutions)...),
         prob.jacobian,
-        HC.seed(method.run),
+        HC.seed(run),
         im_tol,
         cert,
     )
 
-    method.verbose && @info "Sort solutions"
-    _sort_solutions!(result, sorting, HC.show_progress(method.run))
+    verbose && @info "Sort solutions"
+    _sort_solutions!(result, sorting, HC.show_progress(run))
 
-    method.verbose && @info "Classify solutions"
+    verbose && @info "Classify solutions"
     classify_solutions!(result, classification)
 
     return result
@@ -82,7 +89,7 @@ end
 
 function _solve_eom_steady_states(
     eom::HarmonicEquation,
-    method::HomotopyContinuationMethod,
+    method::SteadyStateMethod,
     swept::OrderedDict{Num,Vector{T}},
     fixed::OrderedDict{Num,T},
     sorting::AbstractSorting,
@@ -94,7 +101,7 @@ end
 
 function get_steady_states(
     eom::HarmonicEquation,
-    method::HomotopyContinuationMethod,
+    method::SteadyStateMethod,
     @nospecialize(swept),
     @nospecialize(fixed);
     sorting::AbstractSorting=NearestSorting(),
@@ -165,4 +172,22 @@ function _solve_solutions(
         return raw, cert
     end
     return pad_solutions(raw), cert
+end
+
+function _solve_solutions(
+    prob::HomotopyContinuationProblem,
+    method::ContractiveReduction,
+    input_array,
+    ::Float64=DEFAULT_IM_TOL,
+)
+    return solve_contractive_sweep(prob, method, input_array)
+end
+
+function _solve_solutions(
+    prob::HomotopyContinuationProblem,
+    method::AdaptiveSweep,
+    input_array,
+    im_tol::Float64=DEFAULT_IM_TOL,
+)
+    return solve_adaptive_sweep(prob, method, input_array, im_tol)
 end

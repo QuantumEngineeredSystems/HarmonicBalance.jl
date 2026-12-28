@@ -28,11 +28,48 @@ using Latexify: Latexify
             HarmonicSteadyState.PhysicalOnly,
         },
     )
+    @test all_concrete(
+        HarmonicSteadyState.ContractiveReduction{
+            HarmonicSteadyState.HomotopyContinuation.ThreadedExecutor
+        },
+    )
+    @test all_concrete(
+        HarmonicSteadyState.AdaptiveSweep{
+            HarmonicSteadyState.WarmUp{
+                HarmonicSteadyState.AutoStart,
+                HarmonicSteadyState.AutoCoordinates,
+                HarmonicSteadyState.HomotopyContinuation.ThreadedExecutor,
+                HarmonicSteadyState.AllSolutions,
+            },
+        },
+    )
+    @test all_concrete(
+        HarmonicSteadyState.AlgebraicKrawczyk{
+            HarmonicSteadyState.HomotopyContinuation.ThreadedExecutor
+        },
+    )
+    @test all_concrete(HarmonicSteadyState.SweepCertificate{1})
+    @test all_concrete(HarmonicSteadyState.SweepCertificate{2})
     @test all_concrete(HarmonicSteadyState.AutoStart)
     @test all_concrete(HarmonicSteadyState.AllSolutions)
     @test all_concrete(HarmonicSteadyState.PhysicalOnly)
     @test all_concrete(HarmonicSteadyState.CompletenessCertificate)
     @test all_concrete(HarmonicSteadyState.PhysicalPointSolutions)
+    @test all_concrete(HarmonicSteadyState.SiteSpec)
+    @test all_concrete(HarmonicSteadyState.ContractiveNetwork)
+    @test all_concrete(HarmonicSteadyState.ContractiveSLPModel)
+    @test all_concrete(HarmonicSteadyState.LMICertificate)
+    @test all_concrete(HarmonicSteadyState.SchurEvalContext)
+    @test all_concrete(HarmonicSteadyState.ContractiveTaskWorkspace)
+    @test all_concrete(HarmonicSteadyState.JointSlabSLP)
+    @test all_concrete(HarmonicSteadyState.SlabRealWorkspace)
+    @test all_concrete(HarmonicSteadyState.SlabComplexWorkspace)
+    @test all_concrete(HarmonicSteadyState.NoStabilityCheck)
+    @test all_concrete(HarmonicSteadyState.LyapunovStabilityWorkspace)
+    @test all_concrete(HarmonicSteadyState.NoSwapAnchor)
+    @test all_concrete(HarmonicSteadyState.SwapAnchor)
+    @test all_concrete(HarmonicSteadyState.AlgebraicCertifierRealWorkspace)
+    @test all_concrete(HarmonicSteadyState.AlgebraicCertifierComplexWorkspace)
     @test all_concrete(
         HarmonicSteadyState.Pointwise{
             HarmonicSteadyState.TotalDegree,

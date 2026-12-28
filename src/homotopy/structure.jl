@@ -1795,7 +1795,11 @@ function _detect_fill_safe_linear_schur(
         end
 
         n_iface = count(u -> is_interface[u], comp)
-        if n_iface >= count(nl_nbrs)
+        n_nl_nbrs = count(nl_nbrs)
+        # Eliminate when interface-dominated OR a small rank-r linear hub (1-2 linear cavity
+        # modes, <= 4 vars) coupled to <= 10 nonlinear oscillators (<= 20 vars): the Schur
+        # complement adds strictly linear coupling and immediately unlocks ProductStart.
+        if n_iface >= n_nl_nbrs || (length(comp) <= 4 && n_nl_nbrs <= 20)
             append!(elim_vars, lin_vars[comp])
             append!(pivot_eqs, comp_eqs)
         elseif length(comp) > n_iface
@@ -1863,6 +1867,41 @@ function _pack_schur_params(
         out[np + ns + k] = c_vec[i]
     end
     return out
+end
+
+# Drop Float64 cancellation residuals (e.g. ~1e-16 * w_j from numerical Schur blocks
+# under Wirtinger (ei +/- im*ej)) so Polyhedral mixed-volume sees the true support.
+function prune_wirtinger_noise(sys::HC.System; rel_tol::Float64=1e-14)::HC.System
+    vars = collect(HC.variables(sys))
+    exprs = collect(HC.expressions(sys))
+    nvars = length(vars)
+    supports, coeffs = SLP.support_coefficients(exprs, vars)
+    pruned = Vector{HC.Expression}(undef, length(exprs))
+    dropped_any = false
+    for eq in eachindex(exprs)
+        exps = supports[eq]
+        cs = coeffs[eq]
+        max_c = maximum(abs, cs; init=0.0)
+        thresh = rel_tol * max_c
+        keep = Int[col for col in eachindex(cs) if abs(cs[col]) > thresh]
+        if length(keep) == length(cs)
+            pruned[eq] = exprs[eq]
+        else
+            dropped_any = true
+            acc = HC.Expression(0)
+            for col in keep
+                term = HC.Expression(cs[col])
+                for v in 1:nvars
+                    e = Int(exps[v, col])
+                    e == 0 && continue
+                    term = e == 1 ? term * vars[v] : term * vars[v]^e
+                end
+                acc = acc + term
+            end
+            pruned[eq] = acc
+        end
+    end
+    return dropped_any ? HC.System(pruned; variables=vars) : sys
 end
 
 """
@@ -1979,8 +2018,14 @@ function _try_linear_schur_solve(
     # Solve reduced system via Wirtinger Polyhedral / ProductStart + ParameterSweep
     fixed_red_start = HC.fix_parameters(red_sys, p_red_start)
     red_zw, used_w = _apply_wirtinger(fixed_red_start, wt_red, AutoCoordinates())
+    if used_w
+        red_zw = prune_wirtinger_noise(red_zw)
+    end
     rng = Random.MersenneTwister(HC.seed(run))
-    prod_s, prod_lbl, n_prod, _ = if used_w
+    # For <= 4 remaining oscillators (nN <= 8), Wirtinger Polyhedral hits the exact BKK root
+    # count with zero paths to infinity on rank-deficient Schur complements (avoiding 5^N
+    # diverging-path overhead); use ProductStart for larger reduced cores (nN >= 10).
+    prod_s, prod_lbl, n_prod, _ = if used_w && nN >= 10
         _try_build_product_start(
             red_zw,
             red_pairs,

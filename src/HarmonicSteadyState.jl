@@ -45,6 +45,28 @@ using NearestNeighbors: KDTree, nn
 using BijectiveHilbert: BijectiveHilbert, Simple2D, encode_hilbert
 using HomotopyContinuation: HomotopyContinuation
 using StraightLinePrograms: StraightLinePrograms
+using CertifiedIntervals:
+    IntervalF64,
+    IComplexF64,
+    round_up,
+    round_down,
+    mid,
+    diam,
+    rad,
+    mag,
+    sqr,
+    isinterior,
+    isbounded,
+    inf_norm_bound,
+    RumpRealWorkspace,
+    RumpComplexWorkspace,
+    sqr_mul!,
+    sqr_mul_rump!,
+    SolutionRelation,
+    KrawczykStatus,
+    hull,
+    box_overlaps,
+    box_relation
 using Symbolics: Symbolics, wrap, Num, get_variables
 using SymbolicUtils: SymbolicUtils, unwrap
 
@@ -67,13 +89,19 @@ include("homotopy/wirtinger.jl")
 include("homotopy/structure.jl")
 include("homotopy/monodromy.jl")
 include("homotopy/sweep.jl")
-include("homotopy/solve.jl")
-include("sorting.jl")
-include("classification.jl")
 include("Certification/verifier.jl")
 include("Certification/radii_polynomial.jl")
 include("Certification/fourier_newton.jl")
 include("Certification/api.jl")
+include("Certification/algebraic_krawczyk.jl")
+include("Certification/sweep_cert.jl")
+include("homotopy/adaptive_sweep.jl")
+include("contractive/model.jl")
+include("contractive/lmi.jl")
+include("contractive/solver.jl")
+include("homotopy/solve.jl")
+include("sorting.jl")
+include("classification.jl")
 include("transform_solutions.jl")
 
 include("LinearResponse/LinearResponse.jl")
@@ -90,6 +118,8 @@ export HarmonicEquation # for Meanfield equations
 export WarmUp
 export Pointwise
 export AutoStart
+export ContractiveReduction
+export AdaptiveSweep
 export AllSolutions, PhysicalOnly
 export TotalDegree
 export Polyhedral
@@ -99,12 +129,15 @@ export ImplicitJacobian, ADJacobian
 export NearestSorting, HilbertSorting, NoSorting
 export DefaultClassification, NoClassification
 export RadiiPolynomial
+export AlgebraicKrawczyk
 
 # handle solutions
 export get_steady_states
 export is_complete
+export is_box_complete
 export classify_solutions!
 export certify_solutions!
+export certify_sweep!
 export get_class
 export filter_result!
 export get_single_solution
@@ -133,6 +166,8 @@ public SteadyStateMethod,
     AbstractStoragePolicy,
     CompletenessLevel,
     CompletenessCertificate,
+    SlabStatus,
+    SweepCertificate,
     PhysicalPointSolutions,
     certificate,
     AbstractCoordinates,

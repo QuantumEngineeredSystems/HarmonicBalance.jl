@@ -143,10 +143,35 @@ struct NoClassification <: AbstractClassification end
 """
     AbstractCertifier
 
-Abstract supertype for rigorous periodic-orbit certification strategies passed to
-[`certify_solutions!`](@ref). Concrete strategy: [`RadiiPolynomial`](@ref).
+Abstract supertype for rigorous certification strategies passed to
+[`certify_solutions!`](@ref). Concrete strategies: [`RadiiPolynomial`](@ref) and
+[`AlgebraicKrawczyk`](@ref).
 """
 abstract type AbstractCertifier end
+
+"""
+    AlgebraicKrawczyk(; im_tol=NaN, verify_complex=false,
+                        executor=HomotopyContinuation.ThreadedExecutor())
+
+Zero-Arblib outward-rounded Float64 Krawczyk certifier for algebraic steady-state roots
+discovered by any solver ([`WarmUp`](@ref), [`Pointwise`](@ref), [`Monodromy`](@ref)).
+
+Pass to [`certify_solutions!`](@ref) (`certify_solutions!(res, AlgebraicKrawczyk())`) to
+rigorously prove existence, local uniqueness, reality, and pairwise disjointness via
+sound `(I, U)` uniqueness boxes. Stores boolean flags in `res.classes["algebraically_verified"]`
+and returns `L_inf` enclosure radii (`Inf` if uncertified, `NaN` if skipped). When `im_tol`
+is `NaN`, inherits `res.im_tol`.
+"""
+struct AlgebraicKrawczyk{E<:HC.AbstractExecutor} <: AbstractCertifier
+    im_tol::Float64
+    verify_complex::Bool
+    executor::E
+end
+function AlgebraicKrawczyk(;
+    im_tol::Real=NaN, verify_complex::Bool=false, executor::E=HC.ThreadedExecutor()
+) where {E<:HC.AbstractExecutor}
+    return AlgebraicKrawczyk{E}(Float64(im_tol), verify_complex, executor)
+end
 
 """
     RadiiPolynomial(; max_harmonic=nothing, refine=true, im_tol=nothing)
@@ -458,6 +483,108 @@ end
 WarmUp(; start_method=AutoStart(), kwargs...) = WarmUp(start_method; kwargs...)
 
 """
+    ContractiveReduction(; max_active = 4, max_boxes = 200_000, tol = 1e-10,
+                           radius = Inf, bounds = Pair{Num,Tuple{Float64,Float64}}[],
+                           executor = HomotopyContinuation.ThreadedExecutor(),
+                           seed = DEFAULT_SEED, show_progress = true, verbose = false)
+
+Graph-agnostic, computer-assisted proof (CAP) steady-state solver for large real nonlinear
+oscillator networks (`N = 20..1000`) and general polynomial/smooth steady-state systems.
+Partitions variables into a small active set `A` (`|A| <= max_active`) and a contractive
+passive bath `U` certified via outward-rounded weighted rotated LMI (Sinkhorn + Lanczos +
+Rump Cholesky), eliminates `U` via the exact nonlinear Schur complement, and proves every
+real steady state in `A` using outward-rounded Krawczyk branch-and-bound.
+
+- With finite `radius` or explicit `bounds` (any iterable of `var => (lo, hi)` pairs, such
+  as a `Dict`, `OrderedDict`, or `Vector{Pair}`), certifies completeness over the requested
+  finite box and reports `CompletenessLevel.CERTIFIED_BOX` (`is_box_complete(res) == true`)
+  for any polynomial/smooth system (including multi-harmonic, cross-Kerr, or optomechanics).
+- Without user bounds (`radius = Inf`) on Tier A monotone-cone networks, derives a
+  rigorous global a priori box and reports `CompletenessLevel.CERTIFIED_CAP`
+  (`is_complete(res) == true`).
+- Compose with [`AdaptiveSweep`](@ref) (`AdaptiveSweep(ContractiveReduction(...))`) for
+  continuous-slab-skipping continuation along 1D/2D sweeps.
+
+# Fields
+$(TYPEDFIELDS)
+"""
+struct ContractiveReduction{E<:HC.AbstractExecutor} <: SteadyStateMethod
+    """Maximum number of active variable blocks (`2 * max_active`-D Krawczyk ceiling; 0 for pure LMI)."""
+    max_active::Int
+    """Maximum Krawczyk branch-and-bound boxes before returning `INCOMPLETE`."""
+    max_boxes::Int
+    """Tolerance for Newton polishing and Krawczyk box separation."""
+    tol::Float64
+    """Finite uniform domain `[-radius, radius]^n` when finite (`Inf` triggers global box certification)."""
+    radius::Float64
+    """Optional per-variable physical bounds (`var => (lo, hi)`); emits `CompletenessLevel.CERTIFIED_BOX`."""
+    bounds::Vector{Pair{Num,Tuple{Float64,Float64}}}
+    """Execution settings (`executor`, `seed`, `show_progress`)."""
+    run::HC.RunSettings{E}
+    """Emit informational progress messages during the solve pipeline."""
+    verbose::Bool
+
+    function ContractiveReduction(;
+        max_active::Int=4,
+        max_boxes::Int=200_000,
+        tol::Real=1e-10,
+        radius::Real=Inf,
+        bounds=Pair{Num,Tuple{Float64,Float64}}[],
+        executor::E=HC.ThreadedExecutor(),
+        seed::Integer=DEFAULT_SEED,
+        show_progress::Bool=true,
+        verbose::Bool=false,
+    ) where {E<:HC.AbstractExecutor}
+        max_active >= 0 || throw(ArgumentError("`max_active` must be >= 0."))
+        max_boxes >= 1 || throw(ArgumentError("`max_boxes` must be >= 1."))
+        tol > 0 || throw(ArgumentError("`tol` must be positive."))
+        rad_f = Float64(radius)
+        (isnan(rad_f) || rad_f > 0) ||
+            throw(ArgumentError("`radius` must be positive or `Inf`."))
+        parsed_bounds = Pair{Num,Tuple{Float64,Float64}}[]
+        for pair in bounds
+            k, v = pair
+            lo, hi = Float64(v[1]), Float64(v[2])
+            (isfinite(lo) && isfinite(hi) && lo <= hi) ||
+                throw(ArgumentError("Invalid bound ($lo, $hi) for variable $k."))
+            push!(parsed_bounds, Num(k) => (lo, hi))
+        end
+        run = HC.RunSettings(; executor, seed, show_progress)
+        return new{E}(
+            max_active, max_boxes, Float64(tol), rad_f, parsed_bounds, run, verbose
+        )
+    end
+end
+
+"""
+    AdaptiveSweep(method=WarmUp(AutoStart()); param_tol=1e-3, check_stability=false)
+
+Adaptive 1D binary-tree / 2D quadtree slab-skipping continuation wrapper around any
+[`SteadyStateMethod`](@ref). Evaluates `method` at coarse anchor points, certifies smooth
+parameter slabs with 1st-order Mean-Value Parametric Krawczyk, fills interior grid points
+via linear prediction plus 2-step Newton, and bisects only around bifurcation loci down to
+`param_tol`.
+
+# Fields
+$(TYPEDFIELDS)
+"""
+struct AdaptiveSweep{M<:SteadyStateMethod} <: SteadyStateMethod
+    """Anchor and bifurcation-leaf solver (e.g. `WarmUp(AutoStart())` or `ContractiveReduction()`)."""
+    method::M
+    """Minimum relative/absolute parameter slab width before falling back at bifurcation brackets."""
+    param_tol::Float64
+    """Also bisect slabs where outward-rounded interval Lyapunov cannot rule out a Hopf crossing."""
+    check_stability::Bool
+
+    function AdaptiveSweep(
+        method::M=WarmUp(AutoStart()); param_tol::Real=1e-3, check_stability::Bool=false
+    ) where {M<:SteadyStateMethod}
+        param_tol > 0 || throw(ArgumentError("`param_tol` must be positive."))
+        return new{M}(method, Float64(param_tol), check_stability)
+    end
+end
+
+"""
     Pointwise(start_method=TotalDegree();
               coordinates=AutoCoordinates(),
               executor=HomotopyContinuation.ThreadedExecutor(),
@@ -536,6 +663,23 @@ function Base.show(io::IO, m::WarmUp)
     println(io, "Coordinates:    ", m.coordinates)
     println(io, "Storage:        ", m.storage)
     return println(io, "Check zero:     ", m.check_zero)
+end
+
+function Base.show(io::IO, m::ContractiveReduction)
+    println(io, "$(typeof(m)) method:")
+    println(io, "Max active:     ", m.max_active)
+    println(io, "Max boxes:      ", m.max_boxes)
+    if isfinite(m.radius) || !isempty(m.bounds)
+        println(io, "Domain:         bounded (CERTIFIED_BOX)")
+    end
+    return println(io, "Tolerance:      ", m.tol)
+end
+
+function Base.show(io::IO, m::AdaptiveSweep)
+    println(io, "$(typeof(m)) method:")
+    println(io, "Base method:    ", typeof(m.method))
+    println(io, "Param tol:      ", m.param_tol)
+    return println(io, "Check stability: ", m.check_stability)
 end
 
 function Base.show(io::IO, m::Pointwise)

@@ -113,18 +113,24 @@ _parse_expression(x::Expr)::Num = Symbolics.parse_expr_to_symbolic(x, @__MODULE_
 _parse_expression(x::Symbol)::Num = Symbolics.parse_expr_to_symbolic(x, @__MODULE__)
 _parse_expression(x::String)::Num = _parse_expression(Meta.parse(x))
 
-@inline function _run_chunks!(f::F, n_pts::Int) where {F}
+@inline function _run_chunks!(
+    f::F, n_pts::Int; nt::Int=min(Threads.nthreads(), n_pts), single_thread_blas::Bool=false
+) where {F}
     n_pts <= 0 && return nothing
-    nt = min(Threads.nthreads(), n_pts)
-    if nt <= 1
+    if nt <= 1 || n_pts == 1
         f(1, n_pts)
-    else
-        chunk = cld(n_pts, nt)
+        return nothing
+    end
+    old_blas = single_thread_blas ? BLAS.get_num_threads() : 0
+    single_thread_blas && BLAS.set_num_threads(1)
+    try
         Threads.@threads for tid in 1:nt
-            lo = (tid - 1) * chunk + 1
-            hi = min(tid * chunk, n_pts)
+            lo = div((tid - 1) * n_pts, nt) + 1
+            hi = div(tid * n_pts, nt)
             lo <= hi && f(lo, hi)
         end
+    finally
+        single_thread_blas && BLAS.set_num_threads(old_blas)
     end
     return nothing
 end
