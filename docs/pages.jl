@@ -39,6 +39,10 @@ pages = [
         "Time Evolution" => "manual/time_dependent.md",
         "Linear Response" => "manual/linear_response.md",
         "SciML Extension" => "manual/SciMLExt.md",
-        ]
+        ],
+        "Developer Docs" => [
+        "QuestBase Internals" => "dev/internals.md",
+        "Symbolic Rewriting" => "dev/symbolic_rewriting.md",
+        ],
     ],
 ]

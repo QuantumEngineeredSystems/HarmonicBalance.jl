@@ -8,13 +8,21 @@ function lower_slow_derivatives(eom::HarmonicEquation)
     time = only(get_independent_variables(eom))
     vars = get_variables(eom)
     orders = collect(values(derivative_orders(eom)))
+    for i in eachindex(vars)
+        orders[i] == 0 && throw(
+            ArgumentError(
+                "Variable $(vars[i]) has no time derivative in `eom`; cannot lower to a \
+                first-order flow.",
+            ),
+        )
+    end
     lower = Tuple{Int,Int,Num}[
         (i, k, Symbolics.variable(Symbol(var_name(vars[i]), "ˍT", k))) for
         i in eachindex(vars) for k in 1:(orders[i] - 1)
     ]
     states = Num[vars; last.(lower)]
     derivatives = Dict{Num,Num}(d(vars[i], time, k) => s for (i, k, s) in lower)
-    highest = substitute_all(Num.(getfield.(eom.equations, :lhs)), derivatives)
+    highest = substitute_all(Num[Num(eq.lhs) for eq in eom.equations], derivatives)
     # the `k`-th derivative of `u` changes at the rate of the next, the highest by its equation
     rate(i, k) = k + 1 == orders[i] ? highest[i] : derivatives[d(vars[i], time, k + 1)]
     rates = vcat(

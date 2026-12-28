@@ -21,13 +21,11 @@ env:
 jobs:
   changes:
     runs-on: ubuntu-latest
+    permissions:
+      pull-requests: read
     outputs:
       matrix: ${{ steps.set-matrix.outputs.matrix }}
     steps:
-      - uses: actions/checkout@v7
-        if: github.event_name == 'pull_request'
-        with:
-          persist-credentials: false
       - uses: dorny/paths-filter@v3
         id: filter
         if: github.event_name == 'pull_request'
@@ -39,7 +37,6 @@ jobs:
               - '.github/workflows/Tests.yml'
             harmonicbalance:
               - 'src/**'
-              - 'ext/**'
               - 'test/**'
               - 'Project.toml'
               - '.github/workflows/Tests.yml'

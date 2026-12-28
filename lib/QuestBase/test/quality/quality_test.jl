@@ -16,8 +16,10 @@ end
 @testset "Load-time method invalidations" begin
     probe = """
     proj = Base.parsed_toml(joinpath($(repr(dirname(dirname(@__DIR__)))), "Project.toml"))
-    for (name, uuid) in sort!(collect(proj["deps"]); by=first)
-        Base.require(Base.PkgId(Base.UUID(uuid), name))
+    for section in ("deps", "weakdeps")
+        for (name, uuid) in sort!(collect(get(proj, section, Dict())); by=first)
+            Base.require(Base.PkgId(Base.UUID(uuid), name))
+        end
     end
     raw = ccall(:jl_debug_method_invalidation, Any, (Cint,), 1)
     try

@@ -1,20 +1,17 @@
 # HarmonicSteadyState.jl
 
-[![docsdev](https://img.shields.io/badge/docs-dev-lightblue.svg)](https://quantumengineeredsystems.github.io/HarmonicBalance/dev
-)
-[![docsstable](https://img.shields.io/badge/docs-stable-blue.svg)](https://quantumengineeredsystems.github.io/HarmonicBalance/stable
-)
-[![codecov](https://codecov.io/gh/QuantumEngineeredSystems/HarmonicSteadyState.jl/branch/main/graph/badge.svg)](https://codecov.io/gh/QuantumEngineeredSystems/HarmonicSteadyState.jl)
+[![docsdev](https://img.shields.io/badge/docs-dev-lightblue.svg)](https://quantumengineeredsystems.github.io/HarmonicBalance.jl/dev)
+[![docsstable](https://img.shields.io/badge/docs-stable-blue.svg)](https://quantumengineeredsystems.github.io/HarmonicBalance.jl/stable)
+[![codecov](https://codecov.io/gh/QuantumEngineeredSystems/HarmonicBalance.jl/branch/main/graph/badge.svg?flag=HarmonicSteadyState)](https://codecov.io/gh/QuantumEngineeredSystems/HarmonicBalance.jl)
 
 [![Code Style: Blue](https://img.shields.io/badge/code%20style-blue-4495d1.svg)](https://github.com/invenia/BlueStyle)
 [![Aqua QA](https://raw.githubusercontent.com/JuliaTesting/Aqua.jl/master/badge.svg)](https://github.com/JuliaTesting/Aqua.jl)
 [![JET](https://img.shields.io/badge/%E2%9C%88%EF%B8%8F%20tested%20with%20-%20JET.jl%20-%20red)](https://github.com/aviatesk/JET.jl)
 
-A package for computing the classical steady state of the effective stroboscopic dynamical systems. Given one has the autonomous equations of motion of the system in the rotating frame of the characteristic response frequencies, it collect steady states methods to find and describe the stationary responses of the system. It supports the following methods:
+`HarmonicSteadyState.jl` is an independently registered Julia package hosted in the [`HarmonicBalance.jl`](https://github.com/QuantumEngineeredSystems/HarmonicBalance.jl) monorepo (`lib/HarmonicSteadyState`). Given autonomous equations of motion in a rotating frame, it provides steady-state solvers and analysis tools:
 
-- fixed point steady states with Homotopy Continuation
-- Finding Limit-cycle with Homotopy Continuation
-- Stability analysis
-- Linear response of the steady state in the (non-)rotating frame
-- Parameter sweeps
-- Plotting utilities
+- Fixed-point steady states with Homotopy Continuation (`WarmUp`, `Pointwise`, `AutoStart`, `ContractiveReduction`, `AdaptiveSweep`)
+- Certified solution verification (`RadiiPolynomial`, `AlgebraicKrawczyk`, `certify_sweep!`)
+- Limit-cycle finding with Homotopy Continuation
+- Stability analysis and linear response in the rotating and lab frames
+- Parameter sweeps and plotting utilities

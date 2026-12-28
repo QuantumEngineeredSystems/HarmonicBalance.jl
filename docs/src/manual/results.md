@@ -39,9 +39,11 @@ propertynames(result), get_variables(result), size(result)
 | `classes` | Classification masks such as `"physical"` and `"stable"`, with one flag per branch at each grid point. |
 | `problem` | The problem used to compute the result. |
 | `jacobian` | The compiled stability Jacobian. |
+| `spectrum` | The spectrum representation used to compute stability eigenvalues. |
 | `binary_labels` | Integer labels encoding the stable-branch pattern at each grid point. |
 | `seed` | The solver seed used for this result. |
 | `im_tol` | Imaginary-part tolerance used to classify real/physical solutions. |
+| `certificate` | Completeness audit ([`CompletenessCertificate`](@ref HarmonicSteadyState.CompletenessCertificate)) recorded for this solve. |
 
 For a one-dimensional sweep, `result.solutions[i][branch][variable]` selects a
 coordinate. For two dimensions, use

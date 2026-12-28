@@ -24,5 +24,6 @@ using Test
     @test eom isa QuestBase.HarmonicEquation
     @test length(eom.variables) == 2
     @test length(eom.equations) == 2
-    @test eom.jacobian !== nothing
+    @test size(eom.jacobian) == (2, 2)
+    @test !QuestBase.hasnan(eom.jacobian)
 end

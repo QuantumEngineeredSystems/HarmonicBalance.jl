@@ -10,15 +10,28 @@
 d
 DifferentialEquation
 QuestBase.HarmonicVariable
+QuestBase.HarmonicKind
+QuestBase.kind_label
 HarmonicEquation
+QuestBase.source
+QuestBase.source_type
 ```
 
 ```@docs
 rearrange_standard
 rearrange_standard!
+QuestBase.rearrange
+QuestBase.rearrange!
 first_order_transform!
 is_rearranged_standard
+QuestBase.is_rearranged
 get_equations
+QuestBase.derivative_order
+QuestBase.derivative_orders
+QuestBase.natural_variables
+QuestBase.natural_variable
+QuestBase.parts
+QuestBase.substitute_all
 ```
 
 ```@docs
@@ -33,33 +46,53 @@ get_independent_variables
 get_variables
 ```
 
+### Symbolic utilities (`QuestBase`)
+
+```@docs
+QuestBase.is_polynomial
+QuestBase.nonpolynomial_terms
+QuestBase.trig_reduce
+QuestBase.is_trig
+QuestBase.fourier_terms
+QuestBase.fourier_series
+QuestBase.FourierComponent
+```
+
 ## Solving and transforming solutions
 
 ```@docs
 get_steady_states
+HarmonicSteadyState.SteadyStateProblem
+HarmonicSteadyState.HomotopyContinuationProblem
+HarmonicSteadyState.SteadyStateMethod
+HarmonicSteadyState.HomotopyContinuationMethod
 ```
 
 ### Homotopy Continuation
 
 ```@docs
-HarmonicSteadyState.SteadyStateMethod
 WarmUp
 Pointwise
 AutoStart
 Monodromy
-AutoCoordinates
-WirtingerCoordinates
-QuadratureCoordinates
-ImplicitJacobian
-ADJacobian
-NearestSorting
-HilbertSorting
-NoSorting
-DefaultClassification
-NoClassification
+HarmonicSteadyState.AbstractStoragePolicy
 AllSolutions
 PhysicalOnly
 HarmonicSteadyState.PhysicalPointSolutions
+HarmonicSteadyState.AbstractCoordinates
+AutoCoordinates
+WirtingerCoordinates
+QuadratureCoordinates
+HarmonicSteadyState.AbstractJacobianMethod
+ImplicitJacobian
+ADJacobian
+HarmonicSteadyState.AbstractSorting
+NearestSorting
+HilbertSorting
+NoSorting
+HarmonicSteadyState.AbstractClassification
+DefaultClassification
+NoClassification
 ```
 
 `TotalDegree` and `Polyhedral` are re-exported from `HomotopyContinuation`.
@@ -93,6 +126,7 @@ HarmonicSteadyState.sort_solutions!
 classify_solutions!
 certify_solutions!
 certify_sweep!
+HarmonicSteadyState.AbstractCertifier
 RadiiPolynomial
 AlgebraicKrawczyk
 is_complete
@@ -135,6 +169,7 @@ Order = [:type, :function]
 
 ```@docs
 QuestBase.get_Jacobian
+HarmonicSteadyState.to_lab_frame
 ```
 
 ## Extensions

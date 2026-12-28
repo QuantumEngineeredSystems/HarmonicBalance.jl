@@ -1,11 +1,10 @@
 module QuantumCumulantsExt
 
-using QuantumCumulants: QuantumCumulants, average, meanfield, MeanfieldEquations
+using QuantumCumulants: average, meanfield, MeanfieldEquations
 using QuantumCumulants.SecondQuantizedAlgebra: QField, QAdd
 using Symbolics: Symbolics, Num, expand, @variables
 using SymbolicUtils: SymbolicUtils
 using QuestBase: QuestBase
-using OrderedCollections: OrderedDict
 
 function find_conjugate_pairs(ops)
     pairs = Tuple{Int,Int}[]
@@ -206,35 +205,6 @@ function real_parameters(parameters)
         parts[imag(p)] = i
     end
     return reals, parts
-end
-
-"""
-The parameter values `pairs` for the real parameters with the rules `parts` of
-[`real_parameters`](@ref): a complex parameter `η => z` gives `ηᵣ => real(z)` and
-`ηᵢ => imag(z)`, and `real(η)` and `imag(η)` stand for `ηᵣ` and `ηᵢ`. A swept complex
-parameter would give a grid, so a sweep takes its real or imaginary part.
-"""
-function real_parameter_values(pairs, parts; swept::Bool)
-    values = OrderedDict{Num,Any}()
-    for (k, v) in pairs
-        if is_complex(k)
-            swept && throw(
-                ArgumentError(
-                    "The complex parameter $k cannot be swept as a whole; sweep real($k) \
-                    or imag($k).",
-                ),
-            )
-            values[parts[real(k)]] = real(v)
-            values[parts[imag(k)]] = imag(v)
-        else
-            values[get(parts, real(k), real(k))] = v
-        end
-    end
-    return values
-end
-
-function real_parameter_values(pair::Pair, parts; swept::Bool)
-    return real_parameter_values((pair,), parts; swept)
 end
 
 """

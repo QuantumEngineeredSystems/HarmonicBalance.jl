@@ -9,6 +9,7 @@ using OrdinaryDiffEqTsit5: OrdinaryDiffEqTsit5
 using SteadyStateDiffEq: SteadyStateDiffEq
 using Plots: Plots
 using Latexify: Latexify
+using QuantumCumulants: QuantumCumulants
 
 @testset "Concretely typed" begin
     @test all_concrete(
@@ -136,6 +137,7 @@ end
     SteadyStateDiffEqExt = Base.get_extension(HarmonicSteadyState, :SteadyStateDiffEqExt)
     PlotsExt = Base.get_extension(HarmonicSteadyState, :PlotsExt)
     PlotsTimeEvolutionExt = Base.get_extension(HarmonicSteadyState, :PlotsTimeEvolutionExt)
+    QuantumCumulantsExt = Base.get_extension(HarmonicSteadyState, :QuantumCumulantsExt)
 
     Aqua.test_ambiguities([HarmonicSteadyState])
     Aqua.test_all(
@@ -144,8 +146,14 @@ end
         ambiguities=false,
         persistent_tasks=false,
     )
-    for mod in
-        [TimeEvolution, SciMLBaseExt, SteadyStateDiffEqExt, PlotsExt, PlotsTimeEvolutionExt]
+    for mod in [
+        TimeEvolution,
+        SciMLBaseExt,
+        SteadyStateDiffEqExt,
+        PlotsExt,
+        PlotsTimeEvolutionExt,
+        QuantumCumulantsExt,
+    ]
         @test check_no_stale_explicit_imports(mod) == nothing
         @test check_all_explicit_imports_via_owners(mod) == nothing
         # Aqua.test_ambiguities(mod)

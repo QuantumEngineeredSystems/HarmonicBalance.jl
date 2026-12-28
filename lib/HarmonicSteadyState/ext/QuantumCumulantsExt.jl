@@ -2,8 +2,11 @@ module QuantumCumulantsExt
 
 using QuantumCumulants: MeanfieldEquations
 using QuantumCumulants.SecondQuantizedAlgebra: QField
+using OrderedCollections: OrderedDict
 using Symbolics: Symbolics, Num
-using HarmonicSteadyState: HarmonicSteadyState, Result, ResponseFrame
+using SymbolicUtils: SymbolicUtils
+using HarmonicSteadyState: HarmonicSteadyState, Result
+using HarmonicSteadyState.LinearResponse: ResponseFrame
 using QuestBase: QuestBase
 
 # the mean-field equations are of first order
@@ -15,6 +18,34 @@ function questbase_qc_ext()
     return ext
 end
 
+function is_complex_parameter(p::Union{Num,SymbolicUtils.BasicSymbolic})
+    return !(SymbolicUtils.symtype(Symbolics.unwrap(p)) <: Real)
+end
+is_complex_parameter(p::Complex{Num}) = !iszero(imag(p))
+
+function real_parameter_values(pairs, parts; swept::Bool)
+    values = OrderedDict{Num,Any}()
+    for (k, v) in pairs
+        if is_complex_parameter(k)
+            swept && throw(
+                ArgumentError(
+                    "The complex parameter $k cannot be swept as a whole; sweep real($k) \
+                    or imag($k).",
+                ),
+            )
+            values[parts[real(k)]] = real(v)
+            values[parts[imag(k)]] = imag(v)
+        else
+            values[get(parts, real(k), real(k))] = v
+        end
+    end
+    return values
+end
+
+function real_parameter_values(pair::Pair, parts; swept::Bool)
+    return real_parameter_values((pair,), parts; swept)
+end
+
 function HarmonicSteadyState.HomotopyContinuationProblem(
     MFeqs::MeanfieldEquations, parameters, swept, fixed; frequencies=Dict()
 )
@@ -23,8 +54,8 @@ function HarmonicSteadyState.HomotopyContinuationProblem(
     # through the harmonic equations, so the problem retains the quadratures of the averages
     return HarmonicSteadyState.HomotopyContinuationProblem(
         QuestBase.HarmonicEquation(MFeqs, parameters; frequencies),
-        qc_ext.real_parameter_values(swept, parts; swept=true),
-        qc_ext.real_parameter_values(fixed, parts; swept=false),
+        real_parameter_values(swept, parts; swept=true),
+        real_parameter_values(fixed, parts; swept=false),
     )
 end
 
