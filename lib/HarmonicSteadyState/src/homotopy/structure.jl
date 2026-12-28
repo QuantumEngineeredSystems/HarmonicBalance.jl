@@ -1494,28 +1494,8 @@ function _solve_clique_collapse(
         end
         cl_sys = HC.System(cl_exprs; variables=cl_vars, parameters=cl_pars)
 
-        m_start = [
-            complex(Float64(n_big) / k, 0.0) *
-            (1.0 + 0.35 * (0.5 + 0.5 * rand(rng)) * cis(2π * rand(rng))) for _ in 1:k
-        ]
-        p_cl_start = vcat(p_start, m_start)
-        fixed_cl = HC.fix_parameters(cl_sys, p_cl_start)
         n_cl_pairs = n_core + k
         wt_cl = WirtingerTransform([(2c - 1, 2c) for c in 1:n_cl_pairs])
-        poly_cl, used_w = _apply_wirtinger(fixed_cl, wt_cl, AutoCoordinates())
-        res0 = HC.solve(
-            poly_cl,
-            HC.Polyhedral(; tracker_options=tracker_opts, endgame_options=endgame_opts);
-            executor=HC.executor(run),
-            seed=HC.seed(run),
-            show_progress=false,
-        )
-        starts_k = HC.solutions(res0)
-        used_w && _from_wirtinger!(starts_k, wt_cl)
-        total_paths += length(starts_k) * length(parts_k) * n_pts
-        total_failed += HC.statistics(res0).failed
-        total_col += Int64(HC.statistics(res0).coincident_paths)
-        isempty(starts_k) && continue
 
         sweep_targets = Vector{Vector{ComplexF64}}(undef, n_pts * length(parts_k))
         t_idx = 0
@@ -1531,23 +1511,81 @@ function _solve_clique_collapse(
             sweep_targets[t_idx] = vec_p
         end
 
-        collector = _SweepResultCollector(Threads.Atomic{Int}(0), Threads.Atomic{Int}(0))
-        sweep_alg = HC.ParameterSweep(
-            starts_k,
-            p_cl_start => sweep_targets;
-            transform_result=collector,
-            tracker_options=tracker_opts,
-            endgame_options=endgame_opts,
-        )
-        raw_k = HC.solve(
-            cl_sys,
-            sweep_alg;
-            executor=HC.executor(run),
-            seed=HC.seed(run),
-            show_progress=false,
-        )
-        total_failed += Int64(collector.failed[])
-        total_col += Int64(collector.coincident[])
+        best_raw = Vector{Vector{Vector{ComplexF64}}}()
+        best_paths = Int64(0)
+        best_failed = typemax(Int64)
+        best_col = typemax(Int64)
+        base_seed = UInt64(HC.seed(run))
+
+        for attempt in 1:3
+            m_start = [
+                complex(Float64(n_big) / k, 0.0) *
+                (1.0 + 0.35 * (0.5 + 0.5 * rand(rng)) * cis(2π * rand(rng))) for _ in 1:k
+            ]
+            p_cl_start = vcat(p_start, m_start)
+            fixed_cl = HC.fix_parameters(cl_sys, p_cl_start)
+            poly_cl, used_w = _apply_wirtinger(fixed_cl, wt_cl, AutoCoordinates())
+            attempt_seed = UInt32(
+                mod(base_seed + UInt64(attempt - 1) * UInt64(2654435761), UInt64(1) << 32)
+            )
+            res0 = HC.solve(
+                poly_cl,
+                HC.Polyhedral(; tracker_options=tracker_opts, endgame_options=endgame_opts);
+                executor=HC.executor(run),
+                seed=attempt_seed,
+                show_progress=false,
+            )
+            starts_k = HC.solutions(res0)
+            used_w && _from_wirtinger!(starts_k, wt_cl)
+            paths_k = Int64(length(starts_k)) * Int64(length(parts_k)) * Int64(n_pts)
+            failed_k = Int64(HC.statistics(res0).failed)
+            col_k = Int64(HC.statistics(res0).coincident_paths)
+
+            if isempty(starts_k)
+                if attempt == 1 || failed_k + col_k < best_failed + best_col
+                    best_raw = Vector{Vector{Vector{ComplexF64}}}()
+                    best_paths = paths_k
+                    best_failed = failed_k
+                    best_col = col_k
+                end
+                failed_k == 0 && col_k == 0 && break
+                continue
+            end
+
+            collector = _SweepResultCollector(
+                Threads.Atomic{Int}(0), Threads.Atomic{Int}(0)
+            )
+            sweep_alg = HC.ParameterSweep(
+                starts_k,
+                p_cl_start => sweep_targets;
+                transform_result=collector,
+                tracker_options=tracker_opts,
+                endgame_options=endgame_opts,
+            )
+            raw_attempt = HC.solve(
+                cl_sys,
+                sweep_alg;
+                executor=HC.executor(run),
+                seed=attempt_seed,
+                show_progress=false,
+            )
+            failed_k += Int64(collector.failed[])
+            col_k += Int64(collector.coincident[])
+
+            if attempt == 1 || failed_k + col_k < best_failed + best_col
+                best_raw = raw_attempt
+                best_paths = paths_k
+                best_failed = failed_k
+                best_col = col_k
+            end
+            failed_k == 0 && col_k == 0 && break
+        end
+
+        total_paths += best_paths
+        total_failed += best_failed
+        total_col += best_col
+        isempty(best_raw) && continue
+        raw_k = best_raw
 
         c_off = 2 * n_core
         t_idx = 0

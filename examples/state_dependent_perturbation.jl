@@ -254,7 +254,6 @@ function solve_perturbed_system(prob, input)
         Dict{String,Array{BitVector,ndims(solutions)}}(),
         zeros(Int64, size(solutions)...),
         compiled_J,
-        HSS.FirstOrderSpectrum(compiled_J),
         HSS.DEFAULT_SEED,
         HSS.DEFAULT_IM_TOL,
     )
