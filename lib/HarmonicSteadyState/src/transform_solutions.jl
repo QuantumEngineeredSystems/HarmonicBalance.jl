@@ -139,6 +139,52 @@ function transform_slp_chunk!(
     return nothing
 end
 
+function dispatch_slp_chunk!(
+    use_complex::Bool,
+    transformed::Array{VT,D},
+    solutions::Store,
+    func::F,
+    pars::Vector{Vector{P}},
+    n_vars::Int,
+    n_pars::Int,
+    branches::B,
+    realify::Bool,
+    phys_mask::M,
+    lo::Int,
+    hi::Int,
+) where {VT,D,Store<:AbstractArray,F<:Union{CompiledScalar,CompiledComparison},P,B,M}
+    if use_complex
+        return transform_slp_chunk!(
+            ComplexF64,
+            transformed,
+            solutions,
+            func,
+            pars,
+            n_vars,
+            n_pars,
+            branches,
+            realify,
+            phys_mask,
+            lo,
+            hi,
+        )
+    end
+    return transform_slp_chunk!(
+        Float64,
+        transformed,
+        solutions,
+        func,
+        pars,
+        n_vars,
+        n_pars,
+        branches,
+        realify,
+        phys_mask,
+        lo,
+        hi,
+    )
+end
+
 function classify_slp_comparison_physical(
     res::Result{D,S}, func::CompiledComparison, phys::Array{BitVector,D}
 ) where {D,S}
@@ -149,37 +195,20 @@ function classify_slp_comparison_physical(
     transformed = similar_branch_array(BitVector, res; branches)
     sols = res.solutions
     run_chunks!(length(sols)) do lo, hi
-        if func.is_complex
-            transform_slp_chunk!(
-                ComplexF64,
-                transformed,
-                sols,
-                func,
-                pars,
-                n_vars,
-                n_pars,
-                branches,
-                true,
-                phys,
-                lo,
-                hi,
-            )
-        else
-            transform_slp_chunk!(
-                Float64,
-                transformed,
-                sols,
-                func,
-                pars,
-                n_vars,
-                n_pars,
-                branches,
-                true,
-                phys,
-                lo,
-                hi,
-            )
-        end
+        return dispatch_slp_chunk!(
+            func.is_complex,
+            transformed,
+            sols,
+            func,
+            pars,
+            n_vars,
+            n_pars,
+            branches,
+            true,
+            phys,
+            lo,
+            hi,
+        )
     end
     return transformed
 end
@@ -243,37 +272,21 @@ function transform_solutions_chunk!(
 ) where {VT,D,Store<:AbstractArray,F,P}
     S = solution_type(solutions)
     if func isa CompiledScalar || (func isa CompiledComparison && VT === BitVector)
-        if func.is_complex || (!realify && S <: Complex)
-            return transform_slp_chunk!(
-                ComplexF64,
-                transformed,
-                solutions,
-                func,
-                pars,
-                n_vars,
-                n_pars,
-                branches,
-                realify,
-                Unmasked(),
-                lo,
-                hi,
-            )
-        else
-            return transform_slp_chunk!(
-                Float64,
-                transformed,
-                solutions,
-                func,
-                pars,
-                n_vars,
-                n_pars,
-                branches,
-                realify,
-                Unmasked(),
-                lo,
-                hi,
-            )
-        end
+        use_complex = func.is_complex || (!realify && S <: Complex)
+        return dispatch_slp_chunk!(
+            use_complex,
+            transformed,
+            solutions,
+            func,
+            pars,
+            n_vars,
+            n_pars,
+            branches,
+            realify,
+            Unmasked(),
+            lo,
+            hi,
+        )
     end
     if realify
         return transform_generic_chunk!(
@@ -510,9 +523,6 @@ end
 @noinline Base.@nospecializeinfer function build_substituted_symbolics_fallback(
     @nospecialize(expr::String), @nospecialize(rules), @nospecialize(free_syms)
 )
-    for s in free_syms
-        declare_variable(string(s))
-    end
     parsed = parse_expression(expr)
     subbed = has_nonconstant_rule(rules) ? substitute_all(parsed, rules) : parsed
     sym_map, slp_vars, _ = build_slp_symbol_map(free_syms, Num[], rules)
@@ -650,13 +660,22 @@ function apply_mask(solns::Array{Vector{T}}, booleans) where {T}
     factors = replace.(booleans, 0 => NaN)
     return map(.*, solns, factors)
 end
-function apply_mask(solns::Vector{Vector{Vector{T}}}, booleans) where {T}
-    Nan_vector = NaN .* similar(solns[1][1])
-    new_solns = [
-        Vector{T}[booleans[i][j] ? solns[i][j] : Nan_vector for j in eachindex(solns[i])]
-        for i in eachindex(solns)
-    ]
-    return new_solns
+function apply_mask(
+    solns::Array{Vector{Vector{T}},D}, booleans::Array{BitVector,D}, branches, nvars::Int
+) where {T,D}
+    br_vec = collect(branches)
+    nan_vec = fill(T(NaN), nvars)
+    out = Array{Vector{Vector{T}},D}(undef, size(solns))
+    @inbounds for i in eachindex(solns)
+        pt = solns[i]
+        mask = booleans[i]
+        row = Vector{Vector{T}}(undef, length(br_vec))
+        for (k, b) in enumerate(br_vec)
+            row[k] = mask[k] ? pt[b] : nan_vec
+        end
+        out[i] = row
+    end
+    return out
 end
 
 function apply_mask_physical(
@@ -687,14 +706,17 @@ end
 
 """
     get_solutions(
-        res::Result, x::String;
-        branches=1:branch_count(res), realify=false, class=["stable"], not_class=[]
-        )
-    get_solutions(res::Result; branches=1:branch_count(res), class=["stable"], not_class=[])
+        res::Result, y::String;
+        branches=1:branch_count(res), realify=false, class=["physical", "stable"], not_class=[]
+    )
+    get_solutions(
+        res::Result;
+        branches=1:branch_count(res), class=["physical", "stable"], not_class=[]
+    )
 
 Extract solution vectors from a `Result` object based on specified filtering criteria given
-by the `class` keywords. The first method allows extracting a specific solution component by
-name `x`. The second method returns complete solution vectors.
+by the `class` keywords. The first method evaluates a symbolic expression `y` on each
+solution. The second method returns complete solution vectors.
 
 # Keyword arguments
 - `branches=1:branch_count(res)`: Range of branches to include in the output
@@ -722,24 +744,21 @@ function get_solutions(
     res::Result; branches=1:branch_count(res), class=["physical", "stable"], not_class=[]
 )
     mask = class_mask(res, class, not_class; branches)
+    nvars = length(res.problem.variables)
     if res.solutions isa Array{PhysicalPointSolutions}
-        return apply_mask_physical(
-            res.solutions, mask, branches, length(res.problem.variables)
-        )
+        return apply_mask_physical(res.solutions, mask, branches, nvars)
     end
-    return apply_mask(res.solutions, mask)
+    return apply_mask(res.solutions, mask, branches, nvars)
 end
 
 """
     get_branches(
-        res::Result, x::String;
-        branches=1:branch_count(res), realify=false, class=["stable"], not_class=[]
-        )
-    get_solutions(res::Result; branches=1:branch_count(res), class=["stable"], not_class=[])
+        res::Result, y::String;
+        branches=1:branch_count(res), realify=true, class=["physical", "stable"], not_class=[]
+    )
 
-Extract solution vectors from a `Result` object based on specified filtering criteria given
-by the `class` keywords. It allows extracting a specific solution component by
-name `x`.
+Extract per-branch solution arrays from a `Result` object based on specified filtering
+criteria given by the `class` keywords, evaluating the symbolic expression `y` on each branch.
 
 # Keyword arguments
 - `branches=1:branch_count(res)`: Range of branches to include in the output

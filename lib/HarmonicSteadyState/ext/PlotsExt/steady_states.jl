@@ -274,19 +274,19 @@ function plot2D_cut(
     X = swept_parameter(res, other_par)
 
     branch_data = [
-        realify(getindex.(branches, i); warning="branch " * string(k)) for
-        (i, k) in enumerate(1:branch_count(res))
+        realify(getindex.(branches, k); warning="branch " * string(k)) for
+        k in 1:branch_count(res)
     ]
 
     # start a new plot if needed
     p = add ? plot!() : plot()
 
     # colouring is matched to branch index - matched across plots
-    for k in findall(branch -> !all(isnan.(branch)), branch_data) # skip NaN branches but keep indices
+    for k in findall(branch -> !all(isnan, branch), branch_data) # skip NaN branches but keep indices
         l = is_branch_labeled(p, k) ? nothing : k
         Plots.plot!(
             real.(X),
-            realify(getindex.(branches, k));
+            branch_data[k];
             color=k,
             label=l,
             xlabel=latexify(string(other_par)),
@@ -409,7 +409,7 @@ end
 $(TYPEDSIGNATURES)
 
 Plot a three dimension line plot of a `Result` object as a function of the parameters.
-Works with 1D and 2D datasets.
+Works with 1D datasets.
 
 Class selection done by passing `String` or `Vector{String}` as kwarg:
 
@@ -428,7 +428,7 @@ function HarmonicSteadyState.plot_spaghetti(
     add=false,
     kwargs...,
 )::Plots.Plot where {D}
-    if D == 2
+    if D != 1
         error("Data dimension ", D, " not supported")
     end
 
@@ -449,15 +449,14 @@ function HarmonicSteadyState.plot_spaghetti(
     p = add ? Plots.plot!() : Plots.plot()
 
     branch_data = [
-        realify(getindex.(X, i); warning="branch " * string(k)) for
-        (i, k) in enumerate(1:branch_count(res))
+        realify(getindex.(X, k); warning="branch " * string(k)) for k in 1:branch_count(res)
     ]
 
     # colouring is matched to branch index - matched across plots
-    for k in findall(x -> !all(isnan.(x)), branch_data) # skip NaN branches but keep indices
+    for k in findall(x -> !all(isnan, x), branch_data) # skip NaN branches but keep indices
         l = is_branch_labeled(p, k) ? nothing : k
         Plots.plot!(
-            realify(getindex.(X, k)),
+            branch_data[k],
             realify(getindex.(Y, k)),
             real.(Z);
             DEFAULT_PLOT_OPTIONS...,

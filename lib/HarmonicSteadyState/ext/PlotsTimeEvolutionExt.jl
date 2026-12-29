@@ -4,15 +4,7 @@ using Plots: Plots, plot, plot!
 using Latexify: latexify
 using SciMLBase: SciMLBase
 using QuestBase: QuestBase
-using HarmonicSteadyState: transform_solutions
-
-const DEFAULT_PLOT_OPTIONS = Dict{Symbol,Any}([
-    :fontfamily => "computer modern",
-    :titlefont => "computer modern",
-    :tickfont => "computer modern",
-    :linewidth => 2,
-    :legend_position => :outerright,
-])
+using HarmonicSteadyState: DEFAULT_PLOT_OPTIONS, transform_solutions
 
 """
     plot(soln::ODESolution, f::String, harm_eq::HarmonicEquation; kwargs...)
@@ -43,13 +35,14 @@ function Plots.plot(
     p = add ? plot!() : plot()
 
     if funcs isa String || length(funcs) == 1
+        f = funcs isa String ? funcs : only(funcs)
         return plot!(
             p,
             soln.t,
-            transform_solutions(soln, funcs, harm_eq);
+            transform_solutions(soln, f, harm_eq);
             DEFAULT_PLOT_OPTIONS...,
             xlabel="time",
-            ylabel=latexify(funcs),
+            ylabel=latexify(f),
             legend=false,
             kwargs...,
         )

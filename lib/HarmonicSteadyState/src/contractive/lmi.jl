@@ -77,7 +77,7 @@ function optimize_site_angle_and_margin(site::SiteSpec)::Tuple{Float64,Float64}
         φ0 = project_cone_angle(site, atan(Γ, δ))
         if site.kind == SiteNonlinearKind.QUINTIC_CQ && site.β3 * site.β5 < 0.0
             best_φ, best_m = site.cone_center, -Inf
-            max_d = acos(site.cone_cos_min)
+            max_d = max(0.0, acos(clamp(site.cone_cos_min, -1.0, 1.0)) - 1e-9)
             for k in -16:16
                 φ = site.cone_center + (k / 16.0) * max_d
                 m = δ * cos(φ) + Γ * sin(φ) - λ_abs - site_nonlinear_shift(Float64, site, φ)
@@ -449,19 +449,19 @@ function sinkhorn_weights(net::ContractiveNetwork, U::Vector{Int})::Vector{Float
     w = ones(Float64, mU)
     mU <= 1 && return w
     u_map = Dict{Int,Int}(U[iu] => iu for iu in 1:mU)
-    row_nbrs = [Tuple{Int,Float64}[] for _ in 1:mU]
+    row_sum = zeros(Float64, mU)
     col_nbrs = [Tuple{Int,Float64}[] for _ in 1:mU]
     for (iu, s) in enumerate(U), (s2, L_off) in net.off_blocks[s]
         ju = get(u_map, s2, 0)
         ju == 0 && continue
         nrm = LinearAlgebra.norm(L_off)
         nrm > 0.0 || continue
-        push!(row_nbrs[iu], (ju, nrm))
+        row_sum[iu] += nrm
         push!(col_nbrs[ju], (iu, nrm))
     end
     for _ in 1:6
         for iu in 1:mU
-            r_sum = sum(w[iu] * a for (_, a) in row_nbrs[iu]; init=0.0)
+            r_sum = w[iu] * row_sum[iu]
             c_sum = sum(w[ku] * a for (ku, a) in col_nbrs[iu]; init=0.0)
             (r_sum > 1e-12 && c_sum > 1e-12) && (w[iu] *= sqrt(c_sum / r_sum))
         end

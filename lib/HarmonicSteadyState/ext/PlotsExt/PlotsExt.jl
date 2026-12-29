@@ -16,7 +16,8 @@ using HarmonicSteadyState:
     is_swept_parameter,
     swept_parameter,
     swept_parameters,
-    class_mask
+    class_mask,
+    DEFAULT_PLOT_OPTIONS
 
 using Symbolics: get_variables
 
@@ -24,14 +25,6 @@ using HarmonicSteadyState.LinearResponse: ResponseFrame, get_noise_spectrum
 
 using Latexify: latexify
 using Latexify.LaTeXStrings: @L_str
-
-const DEFAULT_PLOT_OPTIONS = Dict{Symbol,Any}([
-    :fontfamily => "computer modern",
-    :titlefont => "computer modern",
-    :tickfont => "computer modern",
-    :linewidth => 2,
-    :legend_position => :outerright,
-])
 
 function get_labels(res::Result{D}) where {D}
     if D == 1

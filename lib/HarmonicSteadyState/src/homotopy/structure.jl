@@ -326,11 +326,9 @@ function analyze_oscillator_support(
         return OscillatorSupportInfo(n_osc, false, false, Int[], falses(0), Vector{Int}[])
     end
     var_to_osc = zeros(Int, nvars)
-    is_z = falses(nvars)
     for (o, (idx_z, iw)) in enumerate(pairs)
         var_to_osc[idx_z] = o
         var_to_osc[iw] = o
-        is_z[idx_z] = true
     end
 
     local_p = zeros(Int, n_osc)
@@ -1692,29 +1690,23 @@ function solve_clique_collapse(
             failed_k = Int64(HC.statistics(res0).failed)
             col_k = Int64(HC.statistics(res0).coincident_paths)
 
-            if isempty(starts_k)
-                if attempt == 1 || failed_k + col_k < best_failed + best_col
-                    best_raw = Vector{Vector{Vector{ComplexF64}}}()
-                    best_paths = paths_k
-                    best_failed = failed_k
-                    best_col = col_k
-                end
-                failed_k == 0 && col_k == 0 && break
-                continue
+            raw_attempt = if isempty(starts_k)
+                Vector{Vector{Vector{ComplexF64}}}()
+            else
+                raw_k_try, sweep_failed, sweep_col = run_parameter_sweep(
+                    cl_sys,
+                    starts_k,
+                    p_cl_start,
+                    sweep_targets;
+                    executor=HC.executor(run),
+                    seed=attempt_seed,
+                    tracker_options=tracker_opts,
+                    endgame_options=endgame_opts,
+                )
+                failed_k += sweep_failed
+                col_k += sweep_col
+                raw_k_try
             end
-
-            raw_attempt, sweep_failed, sweep_col = run_parameter_sweep(
-                cl_sys,
-                starts_k,
-                p_cl_start,
-                sweep_targets;
-                executor=HC.executor(run),
-                seed=attempt_seed,
-                tracker_options=tracker_opts,
-                endgame_options=endgame_opts,
-            )
-            failed_k += sweep_failed
-            col_k += sweep_col
 
             if attempt == 1 || failed_k + col_k < best_failed + best_col
                 best_raw = raw_attempt

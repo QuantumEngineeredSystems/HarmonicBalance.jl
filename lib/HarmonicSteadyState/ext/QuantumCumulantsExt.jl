@@ -92,7 +92,7 @@ function HarmonicSteadyState.to_lab_frame(
         "The frame frequency of $op is unknown, so its average has no lab frame. Give it to \
         the harmonic equations, as `HarmonicEquation(eqs, parameters; frequencies)`.",
     )
-    solution = res[index][branch]
+    solution = HarmonicSteadyState.get_single_solution(res; index, branch)
     value(x) = ComplexF64(Symbolics.value(QuestBase.substitute_all(x, solution)))
     amplitude = sum(zip(parts, (1, im))) do (hv, unit)
         return unit * value(QuestBase.remove_brackets(hv.symbol))

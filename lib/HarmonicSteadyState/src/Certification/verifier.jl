@@ -1,12 +1,10 @@
-"""
-Rigorous a posteriori certification of periodic orbits in Fourier space via the
-radii-polynomial (Urabe / Newton-Kantorovich) theorem in the Banach algebra ``\\ell^1``.
-
-Reference: A. Hungria, J.-P. Lessard, J. D. Mireles James, "Rigorous numerics for analytic
-solutions of differential equations: the radii polynomial approach", Math. Comp. 85 (2016),
-1427-1459; M. Urabe, "Galerkin's procedure for nonlinear periodic systems", Arch. Rational
-Mech. Anal. 20 (1965), 120-152.
-"""
+# Rigorous a posteriori certification of periodic orbits in Fourier space via the
+# radii-polynomial (Urabe / Newton-Kantorovich) theorem in the Banach algebra \ell^1.
+#
+# Reference: A. Hungria, J.-P. Lessard, J. D. Mireles James, "Rigorous numerics for analytic
+# solutions of differential equations: the radii polynomial approach", Math. Comp. 85 (2016),
+# 1427-1459; M. Urabe, "Galerkin's procedure for nonlinear periodic systems", Arch. Rational
+# Mech. Anal. 20 (1965), 120-152.
 
 const PointFloat = Union{Float64,ComplexF64}
 
@@ -103,8 +101,6 @@ function base_frequency(freqs::Vector{Float64}; tol=1e-9, max_den=1000)
     return ref * float(g)
 end
 
-const CONST_UNARY_OPS = (sin, cos, tan, exp, log, sqrt, sinh, cosh, tanh)
-
 function try_evaluate_constant(expr, rules_vals::Dict{Symbol,Float64})::Tuple{Bool,Float64}
     val = unwrap(expr)
     val isa Number && return (true, Float64(real(val)))
@@ -151,7 +147,7 @@ function try_evaluate_constant(expr, rules_vals::Dict{Symbol,Float64})::Tuple{Bo
         ok2, a2 = try_evaluate_constant(args[2], rules_vals)
         (ok1 && ok2) || return (false, 0.0)
         return (true, a1^a2)
-    elseif op in CONST_UNARY_OPS
+    elseif length(args) == 1 && is_slp_unary_op(op)
         ok1, a1 = try_evaluate_constant(args[1], rules_vals)
         return ok1 ? (true, Float64(op(a1))) : (false, 0.0)
     end

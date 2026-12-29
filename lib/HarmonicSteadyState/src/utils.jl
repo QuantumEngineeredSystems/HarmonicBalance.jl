@@ -68,11 +68,26 @@ function promote_types_typed(
     return promoted_sweeps, promoted_fixed
 end
 
+function with_promoted_parameters(
+    f::F, @nospecialize(swept), @nospecialize(fixed)
+) where {F}
+    raw_sw = to_ordered_dict(swept)
+    raw_fx = to_ordered_dict(fixed)
+    T = parameter_type(raw_sw, raw_fx)
+    if T === Float64
+        swept_p, fixed_p = promote_types_typed(Float64, raw_sw, raw_fx)
+        return f(swept_p, fixed_p)
+    elseif T === ComplexF64
+        swept_p, fixed_p = promote_types_typed(ComplexF64, raw_sw, raw_fx)
+        return f(swept_p, fixed_p)
+    else
+        swept_p, fixed_p = promote_types_typed(T, raw_sw, raw_fx)
+        return f(swept_p, fixed_p)
+    end
+end
+
 function promote_types(sweeps::AbstractDict, fixed_parameters::AbstractDict)
-    T = parameter_type(sweeps, fixed_parameters)
-    T === Float64 && return promote_types_typed(Float64, sweeps, fixed_parameters)
-    T === ComplexF64 && return promote_types_typed(ComplexF64, sweeps, fixed_parameters)
-    return promote_types_typed(T, sweeps, fixed_parameters)
+    return with_promoted_parameters(tuple, sweeps, fixed_parameters)
 end
 
 "Remove occurrences of `sweeps` elements from `fixed_parameters`."
@@ -87,7 +102,7 @@ end
 """ Project the array `a` into the real axis, warning if its contents are complex. """
 function realify(a::Array{T}; warning="", im_tol::Float64=DEFAULT_IM_TOL) where {T<:Number}
     warned = false
-    a_real = similar(a, typeof(real(a[1])))
+    a_real = similar(a, real(T))
     for i in eachindex(a)
         if !isnan(a[i]) && !warned && !is_real(a[i]; im_tol)
             @warn "Values with non-negligible complex parts have
@@ -104,7 +119,6 @@ realify(a::Array{<:Real}; warning="", im_tol::Float64=DEFAULT_IM_TOL) = a
 function is_real(x; im_tol::Float64=DEFAULT_IM_TOL)
     return abs(imag(x)) / abs(real(x)) < im_tol || abs(x) < 1e-70
 end
-is_real(x::Array; im_tol::Float64=DEFAULT_IM_TOL) = is_real.(x; im_tol)
 
 ensure_string_vector(s::Vector) = s
 ensure_string_vector(s) = [s]

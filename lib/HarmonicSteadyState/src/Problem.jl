@@ -140,17 +140,7 @@ function HomotopyContinuationProblem(
     compile_jacobian::Bool=true,
     jacobian::AbstractJacobianMethod=ImplicitJacobian(),
 )
-    raw_sw = to_ordered_dict(swept)
-    raw_fx = to_ordered_dict(fixed)
-    T = parameter_type(raw_sw, raw_fx)
-    if T === Float64
-        swept_p, fixed_p = promote_types_typed(Float64, raw_sw, raw_fx)
-        return build_problem(eom, swept_p, fixed_p, compile_jacobian, jacobian)
-    elseif T === ComplexF64
-        swept_p, fixed_p = promote_types_typed(ComplexF64, raw_sw, raw_fx)
-        return build_problem(eom, swept_p, fixed_p, compile_jacobian, jacobian)
-    else
-        swept_p, fixed_p = promote_types_typed(T, raw_sw, raw_fx)
+    return with_promoted_parameters(swept, fixed) do swept_p, fixed_p
         return build_problem(eom, swept_p, fixed_p, compile_jacobian, jacobian)
     end
 end
@@ -168,7 +158,7 @@ function HomotopyContinuationProblem(
     pars_new = Num[declare_variable(string(par)) for par in parameters]
 
     system = HomotopyContinuation.System(equations, vars_new, pars_new)
-    J = compute_and_compile_Jacobian(equations, vars_new, ComplexF64, swept, fixed)
+    J = build_slp_direct_jacobian(equations, vars_new, swept, fixed)
     return HomotopyContinuationProblem(vars_new, pars_new, swept, fixed, system, J)
 end
 
