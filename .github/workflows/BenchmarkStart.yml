@@ -1,0 +1,28 @@
+name: Benchmark tracking, start
+# Dispatches BenchmarkTracking.yml when `main` receives a commit that changes a package
+# or benchmarks, so every commit in a merged stack is recorded in order on `gh-pages`.
+
+on:
+  push:
+    branches:
+      - 'main'
+    paths:
+      - '.github/workflows/BenchmarkStart.yml'
+      - '.github/workflows/BenchmarkTracking.yml'
+      - 'src/**'
+      - 'lib/*/src/**'
+      - 'lib/*/ext/**'
+      - 'benchmarks/**'
+      - 'Project.toml'
+      - 'lib/*/Project.toml'
+
+jobs:
+  start:
+    name: Start tracking run
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - run: gh workflow run BenchmarkTracking.yml --repo "$GITHUB_REPOSITORY" --ref main
+        env:
+          GH_TOKEN: ${{ github.token }}

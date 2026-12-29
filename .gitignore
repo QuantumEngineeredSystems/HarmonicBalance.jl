@@ -12,6 +12,7 @@ docs/src/examples/*.md
 !docs/src/examples/index.md
 docs/src/examples/*.png
 docs/src/examples/*.svg
+benchmarks/results/
 examples/jdp.mplstyle
 docs/node_modules/** 
 docs/package-lock.json

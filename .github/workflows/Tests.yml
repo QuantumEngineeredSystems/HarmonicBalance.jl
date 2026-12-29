@@ -18,6 +18,11 @@ on:
       - 'lib/**'
       - 'Project.toml'
       - '.github/workflows/Tests.yml'
+    types:
+      - opened
+      - reopened
+      - synchronize
+      - ready_for_review
   workflow_dispatch:
 
 concurrency:
@@ -42,7 +47,7 @@ jobs:
     outputs:
       matrix: ${{ steps.set-matrix.outputs.matrix }}
     steps:
-      - uses: dorny/paths-filter@v3
+      - uses: dorny/paths-filter@v4
         id: filter
         if: github.event_name == 'pull_request'
         with:
@@ -211,6 +216,10 @@ jobs:
       - uses: julia-actions/julia-processcoverage@v1
         with:
           directories: ${{ matrix.pkg.coverage_dirs }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: coverage-lcov-${{ matrix.pkg.id }}
+          path: lcov.info
       - uses: codecov/codecov-action@v7
         env:
           CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}

@@ -2,12 +2,14 @@
 BenchmarkTools = "6e4b80f9-dd63-53aa-95a3-0cdb28fa8baf"
 HarmonicBalance = "e13b9ff6-59c3-11ec-14b1-f3d2cc6c135e"
 HarmonicSteadyState = "1158f75c-a779-4b85-8bfb-8fcf6bf02ced"
+JSON = "682c06a0-de6a-54ab-a142-c8b1cf79cde6"
 QuestBase = "7e80f742-43d6-403d-a9ea-981410111d43"
 
 [compat]
 BenchmarkTools = "1"
 HarmonicBalance = "0.19"
 HarmonicSteadyState = "0.7"
+JSON = "0.21, 1"
 QuestBase = "0.6"
 julia = "~1.13"
 
