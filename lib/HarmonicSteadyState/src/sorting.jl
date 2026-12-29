@@ -502,10 +502,12 @@ function order_branches!(res::Result, order::Vector{Int})
     end
 end
 
-function order_branches!(
-    ::Result{D,Float64,P,F,Sp,Pr,Array{PhysicalPointSolutions,D}}, ::Vector{Int}
-) where {D,P,F,Sp,Pr}
-    return nothing
+for OrderT in (Vector{Int}, Vector{String}, String)
+    @eval function order_branches!(
+        ::Result{D,Float64,P,F,Sp,Pr,Array{PhysicalPointSolutions,D}}, ::$OrderT
+    ) where {D,P,F,Sp,Pr}
+        return nothing
+    end
 end
 
 # ---------------------------------------------------------------------------

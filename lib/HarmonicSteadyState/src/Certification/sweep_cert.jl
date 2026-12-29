@@ -158,11 +158,21 @@ end
 const SlabRealWorkspace = SlabWorkspace{Float64,IntervalF64,RumpRealWorkspace}
 const SlabComplexWorkspace = SlabWorkspace{ComplexF64,IComplexF64,RumpComplexWorkspace}
 
-function build_slab_workspace(
-    p_fix::Vector{F}, p_fix_iv::Vector{IV}, rw::RW, slab_slp::JointSlabSLP
-) where {F<:PointFloat,IV<:IntervalScalar,RW<:RumpWorkspaceUnion}
+@inline function fixed_parameter_vectors(::Type{Float64}, slab_slp::JointSlabSLP)
+    p = copy(slab_slp.fixed_vals_f64)
+    return p, IntervalF64[IntervalF64(v) for v in p]
+end
+@inline function fixed_parameter_vectors(::Type{ComplexF64}, slab_slp::JointSlabSLP)
+    p = copy(slab_slp.fixed_vals_c64)
+    return p, IComplexF64[IComplexF64(v) for v in p]
+end
+
+function SlabWorkspace(::Type{F}, slab_slp::JointSlabSLP) where {F<:PointFloat}
+    IV = interval_type(F)
     n, d = slab_slp.n, slab_slp.d
-    return SlabWorkspace{F,IV,RW}(
+    p_fix, p_fix_iv = fixed_parameter_vectors(F, slab_slp)
+    rw = rump_workspace(F, n, n + d)
+    return SlabWorkspace{F,IV,typeof(rw)}(
         SLP.Interpreter(Vector{IV}, slab_slp.spec.eval_sequence),
         SLP.Interpreter(Vector{IV}, slab_slp.spec.jacobian_sequence),
         SLP.Interpreter(Vector{F}, slab_slp.spec.jacobian_sequence),
@@ -193,21 +203,6 @@ function build_slab_workspace(
         Vector{IV}(undef, n),
         Vector{IV}(undef, d),
         rw,
-    )
-end
-
-function SlabWorkspace(::Type{Float64}, slab_slp::JointSlabSLP)
-    p_fix = copy(slab_slp.fixed_vals_f64)
-    p_fix_iv = IntervalF64[IntervalF64(v) for v in p_fix]
-    return build_slab_workspace(
-        p_fix, p_fix_iv, RumpRealWorkspace(slab_slp.n, slab_slp.n + slab_slp.d), slab_slp
-    )
-end
-function SlabWorkspace(::Type{ComplexF64}, slab_slp::JointSlabSLP)
-    p_fix = copy(slab_slp.fixed_vals_c64)
-    p_fix_iv = IComplexF64[IComplexF64(v) for v in p_fix]
-    return build_slab_workspace(
-        p_fix, p_fix_iv, RumpComplexWorkspace(slab_slp.n, slab_slp.n + slab_slp.d), slab_slp
     )
 end
 
@@ -658,21 +653,13 @@ function tubes_are_disjoint(boxes::Vector{Vector{IV}})::Bool where {IV<:Interval
 end
 
 function evaluate_endpoint_box(
-    x_m::AbstractVector{F},
-    V::Matrix{F},
-    K_z::Vector{IV},
-    p_end::Vector{Float64},
-    p_m::Vector{Float64},
+    x_m::AbstractVector{F}, V::Matrix{F}, K_z::Vector{IV}, p_end::Float64, p_m::Float64
 )::Vector{IV} where {F<:PointFloat,IV<:IntervalScalar}
-    n, d = length(K_z), length(p_m)
+    n = length(K_z)
+    dp = IV(IntervalF64(p_end) - IntervalF64(p_m))
     out = Vector{IV}(undef, n)
     @inbounds for i in 1:n
-        acc = IV(x_m[i])
-        for k in 1:d
-            dp = IV(IntervalF64(p_end[k]) - IntervalF64(p_m[k]))
-            acc = muladd(V[i, k], dp, acc)
-        end
-        out[i] = acc + K_z[i]
+        out[i] = muladd(V[i, 1], dp, IV(x_m[i])) + K_z[i]
     end
     return out
 end
@@ -682,9 +669,9 @@ abstract type AbstractSwapAnchor end
 struct NoSwapAnchor <: AbstractSwapAnchor end
 
 struct SwapAnchor <: AbstractSwapAnchor
-    p_left::Vector{Float64}
-    p_right::Vector{Float64}
-    p_mid::Vector{Float64}
+    p_left::Float64
+    p_right::Float64
+    p_mid::Float64
 end
 
 @inline verify_left_anchor(::NoSwapAnchor, ws, sol, n::Int)::Bool = true
@@ -874,10 +861,11 @@ function certify_sweep_1d_with_repair!(
     endpoint_boxes = Tuple{Int,Vector{IV}}[]
     sols = res.solutions
     swaps_repaired = 0
+    P = Vector{IntervalF64}(undef, 1)
     for k in eachindex(status)
         p1, p2 = pars[1][k], pars[1][k + 1]
-        P = IntervalF64[IntervalF64(min(p1, p2), max(p1, p2))]
-        anchor = SwapAnchor(Float64[p1], Float64[p2], Float64[mid(P[1])])
+        P[1] = IntervalF64(min(p1, p2), max(p1, p2))
+        anchor = SwapAnchor(p1, p2, mid(P[1]))
         ok, all_fin, stab_ok, max_r = certify_one_slab!(
             ws,
             stability_ws,

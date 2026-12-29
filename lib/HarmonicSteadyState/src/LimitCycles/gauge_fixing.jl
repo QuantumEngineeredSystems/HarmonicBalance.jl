@@ -16,7 +16,7 @@ end
     is inserted. Finding the analytical Jacobian is usually extremely time-consuming.
 """
 function gaugefixed_jacobian(
-    eom::HarmonicEquation, fixed_var::HarmonicVariable, soltype::DataType; sym_order, rules
+    eom::HarmonicEquation, fixed_var::HarmonicVariable; sym_order, rules
 )
     rules = Dict{Num,Any}(rules)
     rules[remove_brackets(fixed_var)] = 0
@@ -54,8 +54,7 @@ function limit_cycle_problem(
     sym_order = Num[vars_new; collect(keys(swept))]
     jacobian = gaugefixed_jacobian(
         eom, # this is not gauge_fixed
-        fixed_var,
-        ComplexF64; # HC.jl only supports F64
+        fixed_var;
         sym_order,
         rules=fixed,
     )
@@ -137,8 +136,7 @@ function get_limit_cycles(
     sorting::AbstractSorting=NearestSorting(),
     classification::AbstractClassification=DefaultClassification(),
 )
-    swept = filter(x -> length(x[2]) > 1, pairs)
-    fixed = filter(x -> length(x[2]) == 1, pairs)
+    swept, fixed = HarmonicSteadyState.split_parameter_pairs(pairs)
     return get_limit_cycles(eom, method, swept, fixed, ω_lc; sorting, classification)
 end
 function get_limit_cycles(

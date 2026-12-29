@@ -38,9 +38,8 @@ mutable struct Result{
     """
     binary_labels::Array{Int64,D}
     """
-    The Jacobian function with `fixed_parameters` already substituted. Accepts a vector
-    specifying the solution. If problem.jacobian is a symbolic matrix, this holds a compiled
-    function.
+    The compiled Jacobian callable with `fixed_parameters` already substituted. Accepts a
+    vector of harmonic variables followed by swept parameters.
     """
     jacobian::F
     "The spectrum that decides the stability of the solutions, see `stability_spectrum`."
@@ -173,20 +172,20 @@ function Base.show(io::IO, r::Result)
     println(io, "A steady state result for ", length(r.solutions), " parameter points")
     n_branches = branch_count(r)
     println(io, "\nSolution branches:   ", n_branches)
-    if n_branches > 0 && haskey(r.classes, "physical")
-        if r.solutions isa Array{PhysicalPointSolutions}
-            n_phys_pts = count(any, r.classes["physical"])
-            println(io, "   pts with real:    ", n_phys_pts)
-        else
-            println(io, "   of which real:    ", count(any, get_class(r, "physical")))
-        end
-    end
-    if n_branches > 0 && haskey(r.classes, "stable")
-        if r.solutions isa Array{PhysicalPointSolutions}
-            n_stab_pts = count(any, r.classes["stable"])
-            println(io, "   pts with stable:  ", n_stab_pts)
-        else
-            println(io, "   of which stable:  ", count(any, get_class(r, "stable")))
+    if n_branches > 0
+        is_phys = r.solutions isa Array{PhysicalPointSolutions}
+        for (key, phys_label, all_label) in (
+            ("physical", "   pts with real:    ", "   of which real:    "),
+            ("stable", "   pts with stable:  ", "   of which stable:  "),
+        )
+            haskey(r.classes, key) || continue
+            cls = r.classes[key]
+            if is_phys
+                println(io, phys_label, count(any, cls))
+            else
+                n_hit = count(b -> any(bv -> bv[b], cls), 1:n_branches)
+                println(io, all_label, n_hit)
+            end
         end
     end
     println(io, "\nClasses: ", join(keys(r.classes), ", "))

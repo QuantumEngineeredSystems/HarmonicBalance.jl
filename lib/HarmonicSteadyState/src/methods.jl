@@ -538,8 +538,7 @@ struct ContractiveReduction{E<:HC.AbstractExecutor} <: SteadyStateMethod
         max_boxes >= 1 || throw(ArgumentError("`max_boxes` must be >= 1."))
         tol > 0 || throw(ArgumentError("`tol` must be positive."))
         rad_f = Float64(radius)
-        (isnan(rad_f) || rad_f > 0) ||
-            throw(ArgumentError("`radius` must be positive or `Inf`."))
+        rad_f > 0 || throw(ArgumentError("`radius` must be positive or `Inf`."))
         parsed_bounds = Pair{Num,Tuple{Float64,Float64}}[]
         for pair in bounds
             k, v = pair

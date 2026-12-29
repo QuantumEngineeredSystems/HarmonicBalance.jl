@@ -13,8 +13,6 @@ rump_workspace(::Type{ComplexF64}, n::Int, ncols::Int=n) = RumpComplexWorkspace(
 
 @inline cast_scalar(::Type{Float64}, x)::Float64 = Float64(real(x))
 @inline cast_scalar(::Type{ComplexF64}, x)::ComplexF64 = ComplexF64(x)
-@inline to_interval(x::Float64)::IntervalF64 = IntervalF64(x)
-@inline to_interval(x::ComplexF64)::IComplexF64 = IComplexF64(x)
 @inline interval_isempty(x::IntervalF64)::Bool = isempty(x)
 @inline interval_isempty(x::IComplexF64)::Bool = isempty(real(x)) || isempty(imag(x))
 
@@ -39,20 +37,16 @@ end
     return true
 end
 
-@inline function interval_box_contains_point(
-    box::AbstractVector{IntervalF64}, point::AbstractVector
-)::Bool
-    @inbounds for i in eachindex(box, point)
-        (real(point[i]) in box[i]) || return false
-    end
-    return true
+@inline interval_contains_scalar(b::IntervalF64, v::Number)::Bool = real(v) in b
+@inline function interval_contains_scalar(b::IComplexF64, v::Number)::Bool
+    return (real(v) in real(b)) && (imag(v) in imag(b))
 end
+
 @inline function interval_box_contains_point(
-    box::AbstractVector{IComplexF64}, point::AbstractVector
+    box::AbstractVector{<:IntervalScalar}, point::AbstractVector
 )::Bool
     @inbounds for i in eachindex(box, point)
-        pi = point[i]
-        (real(pi) in real(box[i]) && imag(pi) in imag(box[i])) || return false
+        interval_contains_scalar(box[i], point[i]) || return false
     end
     return true
 end
@@ -185,24 +179,36 @@ function AlgebraicCertifierWorkspace(
     )
 end
 
-# Refine preloaded `ws.x_tilde` by up to 4 SLP Newton steps and invert J(x_tilde) -> `ws.Y`.
-function refine_and_invert!(ws::AlgebraicCertifierWorkspace{F,IV,RW})::Bool where {F,IV,RW}
+# Refine preloaded `ws.x_tilde` by up to `max_iter` damped SLP Newton steps.
+function slp_newton_refine!(
+    ws::AlgebraicCertifierWorkspace{F,IV,RW};
+    max_iter::Int=4,
+    tol::Float64=1e-14,
+    max_step::Float64=Inf,
+)::Bool where {F,IV,RW}
     n = length(ws.x_tilde)
-    for _ in 1:4
+    for _ in 1:max_iter
         eval_slp_jacobian!(ws.r_pt, ws.J_pt, ws.jac_pt_interp, ws.x_tilde, ws.p_pt)
         all(isfinite, ws.r_pt) && all(isfinite, ws.J_pt) || return false
-        maximum(abs, ws.r_pt; init=0.0) <= 1e-14 && break
+        maximum(abs, ws.r_pt; init=0.0) <= tol && break
         _, _, info = LAPACK.getrf!(ws.J_pt, ws.ipiv; check=false)
         info == 0 || break
         copyto!(ws.x_step, ws.r_pt)
         LAPACK.getrs!('N', ws.J_pt, ws.ipiv, ws.x_step)
         step_norm = maximum(abs, ws.x_step; init=0.0)
         isfinite(step_norm) || break
+        damp = step_norm > max_step ? (max_step / step_norm) : 1.0
         @inbounds for i in 1:n
-            ws.x_tilde[i] -= ws.x_step[i]
+            ws.x_tilde[i] -= damp * ws.x_step[i]
         end
-        step_norm <= 1e-14 * max(1.0, maximum(abs, ws.x_tilde; init=0.0)) && break
+        step_norm <= tol * max(1.0, maximum(abs, ws.x_tilde; init=0.0)) && break
     end
+    return true
+end
+
+# Refine preloaded `ws.x_tilde` by up to 4 SLP Newton steps and invert J(x_tilde) -> `ws.Y`.
+function refine_and_invert!(ws::AlgebraicCertifierWorkspace{F,IV,RW})::Bool where {F,IV,RW}
+    slp_newton_refine!(ws) || return false
     eval_slp_jacobian!(ws.r_pt, ws.J_pt, ws.jac_pt_interp, ws.x_tilde, ws.p_pt)
     all(isfinite, ws.J_pt) || return false
     return invert_lu!(ws.Y, ws.J_pt, ws.ipiv)
@@ -332,7 +338,7 @@ function certify_algebraic_chunk!(
         @inbounds for j in 1:n_params
             pj = cast_scalar(F, p_vec[j])
             ws.p_pt[j] = pj
-            ws.ip[j] = to_interval(pj)
+            ws.ip[j] = IV(pj)
         end
         empty!(records)
         pt_sols = sols[idx]
@@ -378,7 +384,7 @@ entries). On `AllSolutions` solves with `verify_complex=true`, upgrades `res.cer
 from `PROVEN_HOMOTOPY` to `CERTIFIED_CAP` when every finite root certifies distinct with
 zero padded gaps, `at_infinity == 0`, `failed == 0`, and `unresolved_collisions == 0`.
 """
-function certify_solutions!(res::Result{D}, method::AlgebraicKrawczyk) where {D}
+function certify_solutions!(res::Result, method::AlgebraicKrawczyk)
     prob = res.problem
     sys = prob.system
     spec = SLP.SystemSpec(

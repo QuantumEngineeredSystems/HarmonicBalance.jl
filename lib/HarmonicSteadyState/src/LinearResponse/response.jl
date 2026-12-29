@@ -18,8 +18,7 @@ function HarmonicSteadyState.eigenmodes(
     res::Result{D}, branch; class=["physical"]
 ) where {D}
     D != 1 && error("For the moment only 1 dimension sweep are supported.")
-    filter = class_mask(res, class)
-    filter_branch = map(x -> getindex(x, branch), replace.(filter, 0 => NaN))
+    selected = class_mask(res, class; branches=branch:branch)
     spectrum = stability_spectrum(res)
     states = [
         get_variable_solutions(res; branch=branch, index=i) for
@@ -31,9 +30,8 @@ function HarmonicSteadyState.eigenmodes(
     template = eigenmodes(spectrum, states[solved])
     absent = Eigen(template.values .* NaN, template.vectors .* NaN)
     return map(eachindex(states)) do i
-        any(isnan, states[i]) && return absent
-        modes = eigenmodes(spectrum, states[i])
-        return Eigen(modes.values .* filter_branch[i], modes.vectors .* filter_branch[i])
+        (!selected[i][1] || any(isnan, states[i])) && return absent
+        return eigenmodes(spectrum, states[i])
     end
 end
 

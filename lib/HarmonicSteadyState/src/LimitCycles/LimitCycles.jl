@@ -34,7 +34,6 @@ using HarmonicSteadyState:
     order_branches!,
     find_branch_order,
     classify_solutions,
-    is_physical_solution,
     var_name,
     get_implicit_Jacobian,
     free_symbols,

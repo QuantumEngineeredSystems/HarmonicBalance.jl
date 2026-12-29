@@ -685,10 +685,16 @@ function filter_harmonic_balance_physical!(res::Result, verifier::ODEVerifier)
             verifier, sols, phys_class, pars, n_vars, n_pars, 1, 1, n_pts
         )
     else
-        Threads.@threads for tid in 1:nt
-            filter_harmonic_balance_physical_chunk!(
-                verifier, sols, phys_class, pars, n_vars, n_pars, tid, nt, n_pts
-            )
+        prev_blas = BLAS.get_num_threads()
+        BLAS.set_num_threads(1)
+        try
+            Threads.@threads for tid in 1:nt
+                filter_harmonic_balance_physical_chunk!(
+                    verifier, sols, phys_class, pars, n_vars, n_pars, tid, nt, n_pts
+                )
+            end
+        finally
+            BLAS.set_num_threads(prev_blas)
         end
     end
     return nothing
@@ -859,9 +865,7 @@ solution is certified with radius `r`, there exists a unique exact periodic orbi
 ``x^*(t)`` of the original ODE satisfying ``\\|x^* - \\bar{x}\\|_\\infty \\le r``.
 Uncertified physical solutions receive `Inf`, and non-physical solutions receive `NaN`.
 """
-function certify_solutions!(
-    res::Result{D,S}, method::RadiiPolynomial=RadiiPolynomial()
-) where {D,S}
+function certify_solutions!(res::Result, method::RadiiPolynomial=RadiiPolynomial())
     verifier = build_ode_verifier(res)
     pars = collect(values(res.swept_parameters))
     n_vars = length(get_variables(res))
@@ -898,7 +902,7 @@ function certify_solutions!(
             )
         end
     else
-        run_chunks!(length(sols)) do lo, hi
+        run_chunks!(length(sols); single_thread_blas=true) do lo, hi
             return certify_solutions_chunk!(
                 verifier,
                 sols,

@@ -491,22 +491,7 @@ function solve_contractive_point!(
         @inbounds for i in 1:n
             alg.x_tilde[i] = mid(box_full[i])
         end
-        for _ in 1:25
-            eval_slp_jacobian!(alg.r_pt, alg.J_pt, alg.jac_pt_interp, alg.x_tilde, alg.p_pt)
-            all(isfinite, alg.r_pt) && all(isfinite, alg.J_pt) || break
-            maximum(abs, alg.r_pt; init=0.0) <= 1e-13 && break
-            _, _, info = LAPACK.getrf!(alg.J_pt, alg.ipiv; check=false)
-            info == 0 || break
-            copyto!(alg.x_step, alg.r_pt)
-            LAPACK.getrs!('N', alg.J_pt, alg.ipiv, alg.x_step)
-            snrm = maximum(abs, alg.x_step; init=0.0)
-            isfinite(snrm) || break
-            damp = snrm > 2.0 ? (2.0 / snrm) : 1.0
-            @inbounds for i in 1:n
-                alg.x_tilde[i] -= damp * alg.x_step[i]
-            end
-            snrm <= 1e-13 * max(1.0, maximum(abs, alg.x_tilde; init=0.0)) && break
-        end
+        slp_newton_refine!(alg; max_iter=25, tol=1e-13, max_step=2.0)
         if certify_krawczyk!(alg; eps_floor=max(method.tol, 1e-12))
             if is_box_mode && any(i -> isdisjoint(alg.x1[i], box_full[i]), 1:n)
                 return PhysicalPointSolutions(n), target_level, 0, lmi.μ_cert

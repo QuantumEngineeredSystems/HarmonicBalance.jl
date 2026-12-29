@@ -21,11 +21,7 @@ function polish_solution_in_tube!(
     @inbounds for i in 1:n
         v = ws.xp_pt[i]
         box_i = IV(x_pred[i]) + K_z[i]
-        if IV === IntervalF64
-            (v in box_i) || return false
-        else
-            (real(v) in real(box_i) && imag(v) in imag(box_i)) || return false
-        end
+        interval_contains_scalar(box_i, v) || return false
         out[i] = v
     end
     return true
@@ -358,37 +354,21 @@ function solve_adaptive_sweep(
 
     stability_ws = make_stability_workspace(method.check_stability, slab_slp, prob.jacobian)
 
-    out_sols, leaf_cert, leaf_cis, n_skipped = if is_phys
-        run_adaptive_typed(
-            SlabWorkspace(Float64, slab_slp),
-            prob,
-            method,
-            input_array,
-            anchor_cis,
-            anchor_sols,
-            anchor_cert,
-            mid_ci,
-            slab_slp,
-            pars,
-            stability_ws,
-            im_tol,
-        )
-    else
-        run_adaptive_typed(
-            SlabWorkspace(ComplexF64, slab_slp),
-            prob,
-            method,
-            input_array,
-            anchor_cis,
-            anchor_sols,
-            anchor_cert,
-            mid_ci,
-            slab_slp,
-            pars,
-            stability_ws,
-            im_tol,
-        )
-    end
+    ws = is_phys ? SlabWorkspace(Float64, slab_slp) : SlabWorkspace(ComplexF64, slab_slp)
+    out_sols, leaf_cert, leaf_cis, n_skipped = run_adaptive_typed(
+        ws,
+        prob,
+        method,
+        input_array,
+        anchor_cis,
+        anchor_sols,
+        anchor_cert,
+        mid_ci,
+        slab_slp,
+        pars,
+        stability_ws,
+        im_tol,
+    )
 
     n_solved = length(anchor_cis) + length(leaf_cis)
     # Real-only tube skipping cannot rule out detached isolas born inside an interior slab,

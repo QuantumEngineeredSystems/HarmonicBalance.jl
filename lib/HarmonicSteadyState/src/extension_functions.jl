@@ -7,6 +7,14 @@ function plot_eigenvalues end
 function plot_phase_diagram end
 function plot_linear_response end
 
+const DEFAULT_PLOT_OPTIONS = (
+    fontfamily="computer modern",
+    titlefont="computer modern",
+    tickfont="computer modern",
+    linewidth=2,
+    legend_position=:outerright,
+)
+
 # ## Method error handling
 # We also inject a method error handler, which
 # prints a suggestion if the Proj extension is not loaded.

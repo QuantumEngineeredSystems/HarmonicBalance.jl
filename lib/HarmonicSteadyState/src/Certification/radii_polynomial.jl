@@ -184,19 +184,6 @@ end
     return k >= 0 ? @inbounds(A[k + 1, i, j]) : conj(@inbounds(A[-k + 1, i, j]))
 end
 
-# Matrix 1-norm: max_j sum_i |A_{ij}|
-function matrix_l1_norm(A::AbstractMatrix)
-    best = 0.0
-    @inbounds for j in axes(A, 2)
-        s = 0.0
-        for i in axes(A, 1)
-            s += abs(A[i, j])
-        end
-        s > best && (best = s)
-    end
-    return best
-end
-
 @inline function fast_hypot(x::Float64, y::Float64)::Float64
     s = muladd(x, x, y * y)
     s == 0.0 && return 0.0
@@ -227,7 +214,33 @@ function invert_tail_mode!(
     invert_lu!(dst, Lk_buf, ipiv_n) || return Inf
     need_bound || return 0.0
     w = weight_vel ? max(1.0, kw) : 1.0
-    return w * matrix_l1_norm(dst)
+    return w * opnorm(dst, 1)
+end
+
+function asymptotic_tail_bound(
+    zero_M::Bool,
+    inv_norm::Float64,
+    μ1::Float64,
+    μ0::Float64,
+    ω::Float64,
+    M_cert::Int,
+    weight_vel::Bool,
+)::Tuple{Int,Float64}
+    k_req = if zero_M
+        ceil(Int, 2.0 * μ0 / ω) + 1
+    else
+        ceil(Int, (μ1 + sqrt(μ1^2 + 2.0 * μ0)) / ω) + 1
+    end
+    K_asym = max(M_cert + 1, k_req)
+    k_next = K_asym + 1
+    kw_next = k_next * ω
+    w_asym = weight_vel ? max(1.0, kw_next) : 1.0
+    asym = if zero_M
+        weight_vel && kw_next >= 1.0 ? 2.0 * inv_norm : 2.0 * inv_norm / kw_next
+    else
+        w_asym * 2.0 * inv_norm / (kw_next^2)
+    end
+    return K_asym, asym
 end
 
 # Rigorous upper bound on sup_{|k| > M_cert} ||L(k)^{-1}||_1 (and optionally |k|ω ||L(k)^{-1}||_1).
@@ -250,7 +263,7 @@ function tail_inverse_bound_and_cache!(
             abs(c11) < 1e-13 && return Inf
             cinv = 1.0 / abs(c11)
             μ0 = abs(k11) * cinv
-            K_asym = max(M_cert + 1, ceil(Int, 2.0 * μ0 / ω) + 1)
+            K_asym, asym = asymptotic_tail_bound(true, cinv, 0.0, μ0, ω, M_cert, weight_vel)
             bound = 0.0
             for k in (M_cert + 1):K_asym
                 lk = complex(k11, k * ω * c11)
@@ -260,15 +273,13 @@ function tail_inverse_bound_and_cache!(
                 val = w / al
                 val > bound && (bound = val)
             end
-            asym = weight_vel ? 2.0 * cinv : 2.0 * cinv / ((K_asym + 1) * ω)
             return max(bound, asym)
         else
             abs(m11) < 1e-13 && return Inf
             minv = 1.0 / abs(m11)
             μ1 = abs(c11) * minv
             μ0 = abs(k11) * minv
-            k_req = ceil(Int, (μ1 + sqrt(μ1^2 + 2.0 * μ0)) / ω) + 1
-            K_asym = max(M_cert + 1, k_req)
+            K_asym, asym = asymptotic_tail_bound(false, minv, μ1, μ0, ω, M_cert, weight_vel)
             bound = 0.0
             for k in (M_cert + 1):K_asym
                 kw = k * ω
@@ -279,9 +290,6 @@ function tail_inverse_bound_and_cache!(
                 val = w / al
                 val > bound && (bound = val)
             end
-            k_next = K_asym + 1
-            w_asym = weight_vel ? max(1.0, k_next * ω) : 1.0
-            asym = w_asym * 2.0 * minv / ((k_next * ω)^2)
             return max(bound, asym)
         end
     end
@@ -305,8 +313,9 @@ function tail_inverse_bound_and_cache!(
             ck12 = ci11 * k12 + ci12 * k22
             ck22 = ci21 * k12 + ci22 * k22
             μ0 = max(abs(ck11) + abs(ck21), abs(ck12) + abs(ck22))
-            K_asym = max(M_cert + 1, ceil(Int, 2.0 * μ0 / ω) + 1)
-            asym = weight_vel ? 2.0 * Cinv_norm : 2.0 * Cinv_norm / ((K_asym + 1) * ω)
+            K_asym, asym = asymptotic_tail_bound(
+                true, Cinv_norm, 0.0, μ0, ω, M_cert, weight_vel
+            )
         else
             min_singular_value_2x2(m11, m12, m21, m22) < 1e-13 && return Inf
             inv_det = 1.0 / (m11 * m22 - m12 * m21)
@@ -323,11 +332,9 @@ function tail_inverse_bound_and_cache!(
             mk12 = mi11 * k12 + mi12 * k22
             mk22 = mi21 * k12 + mi22 * k22
             μ0 = max(abs(mk11) + abs(mk21), abs(mk12) + abs(mk22))
-            k_req = ceil(Int, (μ1 + sqrt(μ1^2 + 2.0 * μ0)) / ω) + 1
-            K_asym = max(M_cert + 1, k_req)
-            k_next = K_asym + 1
-            w_asym = weight_vel ? max(1.0, k_next * ω) : 1.0
-            asym = w_asym * 2.0 * Minv_norm / ((k_next * ω)^2)
+            K_asym, asym = asymptotic_tail_bound(
+                false, Minv_norm, μ1, μ0, ω, M_cert, weight_vel
+            )
         end
         bound = 0.0
         L_inv_mats = ws.tail_L_inv_mats
@@ -366,21 +373,20 @@ function tail_inverse_bound_and_cache!(
     if all(iszero, M)
         minimum(svdvals(C)) < 1e-13 && return Inf
         Cinv = inv(C)
-        Cinv_norm = matrix_l1_norm(Cinv)
-        μ0 = matrix_l1_norm(Cinv * K)
-        K_asym = max(M_cert + 1, ceil(Int, 2 * μ0 / ω) + 1)
-        asym = weight_vel ? 2 * Cinv_norm : 2 * Cinv_norm / ((K_asym + 1) * ω)
+        Cinv_norm = opnorm(Cinv, 1)
+        μ0 = opnorm(Cinv * K, 1)
+        K_asym, asym = asymptotic_tail_bound(
+            true, Cinv_norm, 0.0, μ0, ω, M_cert, weight_vel
+        )
     else
         minimum(svdvals(M)) < 1e-13 && return Inf
         Minv = inv(M)
-        Minv_norm = matrix_l1_norm(Minv)
-        μ1 = matrix_l1_norm(Minv * C)
-        μ0 = matrix_l1_norm(Minv * K)
-        k_req = ceil(Int, (μ1 + sqrt(μ1^2 + 2 * μ0)) / ω) + 1
-        K_asym = max(M_cert + 1, k_req)
-        k_next = K_asym + 1
-        w_asym = weight_vel ? max(1.0, k_next * ω) : 1.0
-        asym = w_asym * 2 * Minv_norm / ((k_next * ω)^2)
+        Minv_norm = opnorm(Minv, 1)
+        μ1 = opnorm(Minv * C, 1)
+        μ0 = opnorm(Minv * K, 1)
+        K_asym, asym = asymptotic_tail_bound(
+            false, Minv_norm, μ1, μ0, ω, M_cert, weight_vel
+        )
     end
 
     bound = 0.0

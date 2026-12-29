@@ -50,9 +50,6 @@ function solve_steady_states_problem(
     sorting::AbstractSorting,
     classification::AbstractClassification,
 )
-    # make sure the variables are in our namespace to make them accessible later
-    declare_variables(prob)
-
     swept_parameters = prob.swept_parameters
     fixed_parameters = prob.fixed_parameters
 
@@ -107,21 +104,7 @@ function get_steady_states(
     sorting::AbstractSorting=NearestSorting(),
     classification::AbstractClassification=DefaultClassification(),
 )
-    raw_sw = to_ordered_dict(swept)
-    raw_fx = to_ordered_dict(fixed)
-    T = parameter_type(raw_sw, raw_fx)
-    if T === Float64
-        swept_p, fixed_p = promote_types_typed(Float64, raw_sw, raw_fx)
-        return solve_eom_steady_states(
-            eom, method, swept_p, fixed_p, sorting, classification
-        )
-    elseif T === ComplexF64
-        swept_p, fixed_p = promote_types_typed(ComplexF64, raw_sw, raw_fx)
-        return solve_eom_steady_states(
-            eom, method, swept_p, fixed_p, sorting, classification
-        )
-    else
-        swept_p, fixed_p = promote_types_typed(T, raw_sw, raw_fx)
+    return with_promoted_parameters(swept, fixed) do swept_p, fixed_p
         return solve_eom_steady_states(
             eom, method, swept_p, fixed_p, sorting, classification
         )

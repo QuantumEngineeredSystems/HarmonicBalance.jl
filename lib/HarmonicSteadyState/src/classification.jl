@@ -55,8 +55,8 @@ function classify_solutions(res::Result, func; physical=true)
             if f isa CompiledComparison
                 return classify_slp_comparison_physical(res, f, phys)
             end
-            f_comp = let fn = f
-                soln -> is_physical_solution(soln) && fn(real.(soln))
+            f_comp = let fn = f, im_tol = res.im_tol
+                soln -> is_physical_solution(soln; im_tol) && fn(real.(soln))
             end
             vals = transform_solutions(res, f_comp)
             for i in eachindex(vals)
@@ -120,37 +120,20 @@ function classify_physical_solutions!(
 ) where {D,F,P,M}
     if f isa CompiledComparison
         run_chunks!(length(sols)) do lo, hi
-            if f.is_complex
-                transform_slp_chunk!(
-                    ComplexF64,
-                    out,
-                    sols,
-                    f,
-                    pars,
-                    n_vars,
-                    n_pars,
-                    AllSlots(),
-                    true,
-                    phys_mask,
-                    lo,
-                    hi,
-                )
-            else
-                transform_slp_chunk!(
-                    Float64,
-                    out,
-                    sols,
-                    f,
-                    pars,
-                    n_vars,
-                    n_pars,
-                    AllSlots(),
-                    true,
-                    phys_mask,
-                    lo,
-                    hi,
-                )
-            end
+            return dispatch_slp_chunk!(
+                f.is_complex,
+                out,
+                sols,
+                f,
+                pars,
+                n_vars,
+                n_pars,
+                AllSlots(),
+                true,
+                phys_mask,
+                lo,
+                hi,
+            )
         end
         return out
     end
@@ -671,7 +654,7 @@ function classify_stability_and_hopf!(
             im_tol,
         )
     else
-        run_chunks!(length(sols)) do lo, hi
+        run_chunks!(length(sols); single_thread_blas=true) do lo, hi
             return classify_stability_chunk!(
                 stable_cls,
                 hopf_cls,
@@ -715,7 +698,7 @@ function classify_solutions!(
     end
     filter_harmonic_balance_physical!(result)
     classify_stability_and_hopf!(result; im_tol)
-    is_phys_store || order_branches!(result, ["physical", "stable"])
+    order_branches!(result, ["physical", "stable"])
     classify_binaries!(result)
     return nothing
 end

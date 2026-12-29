@@ -1,9 +1,7 @@
 """
-Compile the Jacobian from `prob`, inserting `fixed_parameters`.
-Returns a function that takes a vector of variables and `swept_parameters` to give the Jacobian.
+Compile the Jacobian from `eom`, inserting `fixed`.
+Returns a callable that takes a vector of variables and `swept` parameters to give the Jacobian.
 The order of the vector is first the variables, then the swept parameters.
-For LC variables called "hopf", the Jacobian is already compiled.
-For Type stability the function is wrapped in a FunctionWrapper.
 
 The Jacobian is evaluated implicitly, see [`get_implicit_Jacobian`](@ref), or with `backend`
 if one is given, see [`get_ad_Jacobian`](@ref). Neither reads `eom.jacobian`, the Jacobian of
@@ -30,9 +28,6 @@ function compile_jacobian(
     ::ImplicitJacobian,
 ) where {SolT}
     sym_order = free_symbols(eom, swept)
-    if any(hv -> hv.kind == LimitCycleFrequency, eom.variables)
-        return JacobianFunction(SolT)(eom.jacobian) # already a compiled gauge-fixed function, see LimitCycles
-    end
     return get_implicit_Jacobian(eom; sym_order, rules=fixed)
 end
 
@@ -44,9 +39,6 @@ function compile_jacobian(
     jac::ADJacobian,
 ) where {SolT}
     sym_order = free_symbols(eom, swept)
-    if any(hv -> hv.kind == LimitCycleFrequency, eom.variables)
-        return JacobianFunction(SolT)(eom.jacobian)
-    end
     return JacobianFunction(SolT)(
         get_ad_Jacobian(eom; sym_order, rules=fixed, backend=jac.backend)
     )
@@ -70,16 +62,6 @@ function compile_matrix_wrapped(
     return JacobianFunction(ComplexF64)(m)
 end
 
-function compute_and_compile_Jacobian(
-    equations::Vector{Num},
-    variables::Vector{Num},
-    soltype::DataType,
-    swept::AbstractDict,
-    fixed::AbstractDict,
-)
-    return build_slp_direct_jacobian(equations, variables, swept, fixed)
-end
-
 function free_symbols(eom::HarmonicEquation, swept::OrderedDict)::Vector{Num}
     return vcat(declare_variables(eom), collect(keys(swept)))
 end
@@ -100,7 +82,8 @@ Construct a function for the Jacobian of `eom` using `rules=Dict()`.
 Necessary matrix inversions are only performed AFTER substituting numerical values at each call,
 avoiding huge symbolic operations.
 
-Returns a function `f(soln::OrderedDict{Num,T})::Matrix{T}`.
+Returns a [`CompiledImplicitJacobian`](@ref) callable as `f(vals::AbstractVector)::Matrix{ComplexF64}`
+with `vals` ordered according to `sym_order`.
 """
 function get_implicit_Jacobian(eom::HarmonicEquation; sym_order, rules=Dict())
     return build_slp_implicit_jacobian(eom, sym_order, rules)

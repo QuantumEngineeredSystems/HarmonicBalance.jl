@@ -851,7 +851,7 @@ function stream_product_start_targets!(
     nvars::Int,
     path_mask::M,
     path_range::R,
-) where {D,M,R}
+)::NTuple{6,Int64} where {D,M,R}
     exec = HC.executor(run)
     seed = HC.seed(run)
     sym_mode = prod_res.sym_mode
@@ -1061,58 +1061,30 @@ function solve_sweep(
                 problem.system, wcache.transform, WirtingerCoordinates()
             )
             compiled_zw_par = compile_homotopy_system(sys_zw_par, compile, exec)
-            tot_tr, _, tot_inf, tot_fail, tot_col, tot_uniq = if prod_res.sym_mode == 2
+            path_mask, path_range = if prod_res.sym_mode == 2
                 n_osc_cn = length(wcache.transform.pairs)
                 base_cn = size(prod_res.start.starts.block_roots[1], 2)
-                cn_mask = cyclic_necklace_mask(n_osc_cn, base_cn)
-                stream_product_start_targets!(
-                    out_phys,
-                    compiled_zw_par,
-                    sys,
-                    targets_vec,
-                    prod_res,
-                    wcache.transform,
-                    used_t,
-                    storage.verify,
-                    im_tol,
-                    run,
-                    nvars,
-                    cn_mask,
-                    AllPaths(),
-                )
+                cyclic_necklace_mask(n_osc_cn, base_cn), AllPaths()
             elseif prod_res.sym_mode == 1
-                stream_product_start_targets!(
-                    out_phys,
-                    compiled_zw_par,
-                    sys,
-                    targets_vec,
-                    prod_res,
-                    wcache.transform,
-                    used_t,
-                    storage.verify,
-                    im_tol,
-                    run,
-                    nvars,
-                    NoPathMask(),
-                    1:cld(prod_res.n_paths, 2),
-                )
+                NoPathMask(), 1:cld(prod_res.n_paths, 2)
             else
-                stream_product_start_targets!(
-                    out_phys,
-                    compiled_zw_par,
-                    sys,
-                    targets_vec,
-                    prod_res,
-                    wcache.transform,
-                    used_t,
-                    storage.verify,
-                    im_tol,
-                    run,
-                    nvars,
-                    NoPathMask(),
-                    AllPaths(),
-                )
+                NoPathMask(), AllPaths()
             end
+            tot_tr, _, tot_inf, tot_fail, tot_col, tot_uniq = stream_product_start_targets!(
+                out_phys,
+                compiled_zw_par,
+                sys,
+                targets_vec,
+                prod_res,
+                wcache.transform,
+                used_t,
+                storage.verify,
+                im_tol,
+                run,
+                nvars,
+                path_mask,
+                path_range,
+            )
             method.check_zero && check_zero_roots!(out_phys, sys, parameter_values, exec)
             cert = CompletenessCertificate(;
                 level=homotopy_completeness_level(tot_fail, tot_col),
@@ -1372,31 +1344,22 @@ function solve_sweep(
         barlen=50,
         enabled=HC.show_progress(run),
     )
-    total_paths, total_failed, total_coincident = if used_wirtinger
-        run_pointwise_loop!(
-            result_full,
-            sys,
-            alg,
-            parameter_values,
-            compile,
-            exec,
-            HC.seed(run),
-            bar,
-            WirtingerPointPolish(wt, HC.NewtonCache(problem.system)),
-        )
+    postprocess = if used_wirtinger
+        WirtingerPointPolish(wt, HC.NewtonCache(problem.system))
     else
-        run_pointwise_loop!(
-            result_full,
-            sys,
-            alg,
-            parameter_values,
-            compile,
-            exec,
-            HC.seed(run),
-            bar,
-            NoPointPolish(),
-        )
+        NoPointPolish()
     end
+    total_paths, total_failed, total_coincident = run_pointwise_loop!(
+        result_full,
+        sys,
+        alg,
+        parameter_values,
+        compile,
+        exec,
+        HC.seed(run),
+        bar,
+        postprocess,
+    )
     if total_failed > 0 || total_coincident > 0
         @warn "Pointwise $(nameof(typeof(alg))) sweep had tracking issues " *
             "(failed=$total_failed, coincident_paths=$total_coincident, seed=$(HC.seed(run)))."

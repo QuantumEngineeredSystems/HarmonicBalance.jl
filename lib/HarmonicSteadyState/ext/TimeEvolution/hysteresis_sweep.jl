@@ -10,11 +10,11 @@ function closest_branch_index(
     best_dist = Inf
     best_branch = 1
     is_phys_store = sols isa HarmonicSteadyState.PhysicalPointSolutions
-    @inbounds for s in eachindex(sols)
+    for s in eachindex(sols)
         (phys[s] && stab[s]) || continue
         sol = sols[s]
         dist = 0.0
-        for j in eachindex(sol, state)
+        for j in eachindex(sol)
             dist += abs2(sol[j] - state[j])
         end
         if dist < best_dist
