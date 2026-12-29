@@ -1,5 +1,5 @@
 using BenchmarkTools
-using HarmonicBalance, HarmonicSteadyState, QuantumCumulants
+using HarmonicBalance, HarmonicSteadyState
 
 const SUITE = BenchmarkGroup()
 

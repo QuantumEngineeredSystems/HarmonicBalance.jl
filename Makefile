@@ -15,8 +15,7 @@ test:
 	${JULIA} --project -e 'using Pkg; Pkg.resolve(); Pkg.test()'
 
 jet:
-	${JULIA} --project=test -e 'using Pkg; Pkg.develop(PackageSpec(path=pwd())); Pkg.instantiate()'
-	${JULIA} --project=test test/quality/JET.jl
+	${JULIA} --startup-file=no scripts/run_jet.jl . test/quality/JET.jl
 
 docs:
 	${JULIA} --project=docs -e 'using Pkg; Pkg.develop(PackageSpec(path=pwd())); Pkg.instantiate()'

@@ -18,6 +18,12 @@ on:
       - 'Project.toml'
       - 'lib/*/Project.toml'
       - '.github/workflows/Documentation.yml'
+    types:
+      - opened
+      - reopened
+      - synchronize
+      - ready_for_review
+  workflow_dispatch:
 
 # Sets permissions of the GITHUB_TOKEN to allow deployment to GitHub Pages
 permissions:
@@ -35,12 +41,18 @@ concurrency:
   cancel-in-progress: ${{ startsWith(github.ref, 'refs/pull/') }}
 
 env:
-  JULIA_NUM_THREADS: auto
+  JULIA_CPU_TARGET: generic;haswell,-rdrnd,clone_all
+  DOCUMENTER_LITERATE_WORKERS: 4
+  JULIA_NUM_THREADS: 1
+  OPENBLAS_NUM_THREADS: 1
+  OMP_NUM_THREADS: 1
 
 jobs:
   # Build job
   build:
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
         with:
@@ -50,14 +62,37 @@ jobs:
       - uses: julia-actions/setup-julia@v3
         with:
           version: '1.13'
-      - uses: julia-actions/cache@v3
+          arch: x64
+      - uses: actions/cache/restore@v6
+        id: depot
+        with:
+          path: |
+            ~/.julia/artifacts
+            ~/.julia/packages
+            ~/.julia/compiled
+            ~/.julia/scratchspaces
+          key: depot-docs-1.13-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Project.toml', 'lib/*/Project.toml', 'docs/Project.toml') }}-${{ github.run_id }}
+          restore-keys: |
+            depot-docs-1.13-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Project.toml', 'lib/*/Project.toml', 'docs/Project.toml') }}-
+            depot-docs-1.13-${{ runner.os }}-${{ runner.arch }}-
+            depot-tests-hss-1.13-${{ runner.os }}-${{ runner.arch }}-
+      - name: Instantiate and precompile docs environment
+        run: julia --startup-file=no --project=docs -e 'using Pkg; Pkg.instantiate(); Pkg.precompile()'
       - uses: julia-actions/julia-docdeploy@v1
         with:
           install-package: false
         env:
-          JULIA_NUM_THREADS: auto
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }} # For authentication with GitHub Actions token
           DOCUMENTER_KEY: ${{ secrets.DOCUMENTER_KEY }} # For authentication with SSH deploy key
-          JULIA_DEBUG: "Documenter"
+          JULIA_DEBUG: "Documenter,Literate"
           DATADEPS_ALWAYS_ACCEPT: true
           GKSwstype: "100" # for Plots.jl plots (if you have them)
+      - uses: actions/cache/save@v6
+        if: ${{ !cancelled() && (github.event_name != 'pull_request' || steps.depot.outputs.cache-matched-key == '') }}
+        with:
+          path: |
+            ~/.julia/artifacts
+            ~/.julia/packages
+            ~/.julia/compiled
+            ~/.julia/scratchspaces
+          key: ${{ steps.depot.outputs.cache-primary-key }}

@@ -9,8 +9,7 @@ test:
 	${JULIA} --project=. -e 'using Pkg; Pkg.test()'
 
 jet:
-	${JULIA} --project=../.. -e 'using Pkg; Pkg.instantiate()'
-	${JULIA} --project=test test/quality/JET.jl
+	${JULIA} --startup-file=no ../../scripts/run_jet.jl . test/quality/JET.jl
 
 help:
 	@echo "The following make commands are available:"
