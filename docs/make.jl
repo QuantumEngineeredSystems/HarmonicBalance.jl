@@ -1,4 +1,17 @@
-CI = get(ENV, "CI", nothing) == "true" || get(ENV, "GITHUB_TOKEN", nothing) !== nothing
+CI = get(ENV, "CI", "") == "true"
+# DOCS_DRAFT=true skips Literate example execution for fast local previews.
+DRAFT = get(ENV, "DOCS_DRAFT", "") == "true"
+
+if CI
+    ENV["JULIA_DEBUG"] = "Documenter,Literate"
+end
+
+# Plots/GR must use its headless workstation before Literate launches workers.
+get!(ENV, "GKSwstype", "100")
+
+# Generate and execute the Literate example pages in parallel before loading the
+# heavy packages needed for the remaining documentation pages and docstrings.
+DRAFT || include("make_md_examples.jl")
 
 using HarmonicBalance
 using HarmonicSteadyState
@@ -29,14 +42,30 @@ using Plots, Latexify
 PlotsExt = Base.get_extension(HarmonicSteadyState, :PlotsExt)
 PlotsTimeEvolutionExt = Base.get_extension(HarmonicSteadyState, :PlotsTimeEvolutionExt)
 default(; fmt=:png)
-# Gotta set this environment variable when using the GR run-time on CI machines.
-# This happens as examples will use Plots.jl to make plots and movies.
-# See: https://github.com/jheinen/GR.jl/issues/278
-ENV["GKSwstype"] = "100"
-
-include("make_md_examples.jl")
 
 include("pages.jl")
+
+function filter_existing_pages(entries::AbstractVector)
+    kept = Any[]
+    for entry in entries
+        if entry isa Pair
+            title, target = entry
+            if target isa AbstractVector
+                sub = filter_existing_pages(target)
+                isempty(sub) || push!(kept, title => sub)
+            elseif isfile(joinpath(@__DIR__, "src", target))
+                push!(kept, entry)
+            end
+        elseif entry isa AbstractString && isfile(joinpath(@__DIR__, "src", entry))
+            push!(kept, entry)
+        end
+    end
+    return kept
+end
+
+if DRAFT
+    pages = filter_existing_pages(pages)
+end
 
 makedocs(;
     sitename="HarmonicBalance.jl",
@@ -65,7 +94,7 @@ makedocs(;
     pages=pages,
     source="src",
     build="build",
-    draft=(!CI),
+    draft=DRAFT,
     warnonly=if CI
         [:linkcheck, :cross_references]
     else

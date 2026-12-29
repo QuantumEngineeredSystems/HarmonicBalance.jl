@@ -4,17 +4,36 @@ on:
   push:
     branches:
       - 'main'
+    paths:
+      - '.github/workflows/Format.yml'
+      - '.JuliaFormatter.toml'
   pull_request:
-    branches:
-      - 'main'
+    paths:
+      - '.github/workflows/Format.yml'
+      - '.JuliaFormatter.toml'
+      - '**.jl'
+    types:
+      - opened
+      - reopened
+      - synchronize
+      - ready_for_review
+  workflow_dispatch:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ startsWith(github.ref, 'refs/pull/') && github.ref || github.sha }}
   cancel-in-progress: ${{ startsWith(github.ref, 'refs/pull/') }}
+
+env:
+  JULIA_CPU_TARGET: generic;haswell,-rdrnd,clone_all
 
 jobs:
   build:
+    name: JuliaFormatter
     runs-on: ubuntu-latest
+    if: ${{ !github.event.pull_request.draft }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v7
         with:
@@ -23,18 +42,38 @@ jobs:
         with:
           version: '1.13'
           arch: x64
+      - uses: actions/cache/restore@v6
+        id: depot
+        with:
+          path: |
+            ~/.julia/artifacts
+            ~/.julia/packages
+            ~/.julia/compiled
+            ~/.julia/environments/juliaformatter
+          key: depot-formatter-1.13-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/workflows/Format.yml') }}
+          restore-keys: |
+            depot-formatter-1.13-${{ runner.os }}-${{ runner.arch }}-
       - name: Install JuliaFormatter and format
         run: |
-          julia -e 'using Pkg; Pkg.add(PackageSpec(name="JuliaFormatter"))'
-          julia -e 'using JuliaFormatter; format(".", verbose=true)'
+          julia --startup-file=no --project=@juliaformatter -e 'using Pkg; "JuliaFormatter" in keys(Pkg.project().dependencies) || Pkg.add("JuliaFormatter")'
+          julia --startup-file=no --project=@juliaformatter -e 'using JuliaFormatter; format(".", verbose=true)'
+      - uses: actions/cache/save@v6
+        if: ${{ !cancelled() && steps.depot.outputs.cache-hit != 'true' && (github.event_name != 'pull_request' || steps.depot.outputs.cache-matched-key == '') }}
+        with:
+          path: |
+            ~/.julia/artifacts
+            ~/.julia/packages
+            ~/.julia/compiled
+            ~/.julia/environments/juliaformatter
+          key: ${{ steps.depot.outputs.cache-primary-key }}
       - name: Format check
         run: |
-          julia -e '
+          julia --startup-file=no -e '
           out = Cmd(`git diff`) |> read |> String
           if out == ""
               exit(0)
           else
-              @error "Some files have not been formatted !!!"
+              @error "Some files have not been formatted!"
               write(stdout, out)
               exit(1)
           end'

@@ -1,11 +1,6 @@
 using BenchmarkTools
-using HarmonicBalance, HarmonicSteadyState, QuantumCumulants
 
-const SUITE = BenchmarkGroup()
-
-include("KPO.jl")
-
-benchmark_kpo!(SUITE)
+include("benchmarks.jl")
 
 BenchmarkTools.tune!(SUITE)
 results = BenchmarkTools.run(SUITE; verbose=true)

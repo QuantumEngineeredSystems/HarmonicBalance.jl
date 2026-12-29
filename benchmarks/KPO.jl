@@ -20,20 +20,20 @@ function benchmark_kpo!(SUITE)
 
     SUITE["Construction"]["Harmonic Equation"]["One Frequency"] = @benchmarkable begin
         get_harmonic_equations($diff_eq)
-    end seconds = 10
+    end seconds = 3
 
     krylov_eq = get_krylov_equations(diff_eq; order=1)
     krylov_eq2 = get_krylov_equations(diff_eq; order=2)
 
     SUITE["Construction"]["Krylov Equation"]["Order 1"] = @benchmarkable begin
         get_krylov_equations($diff_eq; order=1)
-    end seconds = 10
+    end seconds = 3
     SUITE["Construction"]["Krylov Equation"]["Order 2"] = @benchmarkable begin
         get_krylov_equations($diff_eq; order=2)
-    end seconds = 10
+    end seconds = 3
     SUITE["Construction"]["Krylov Equation"]["Order 3"] = @benchmarkable begin
         get_krylov_equations($diff_eq; order=3)
-    end seconds = 10
+    end seconds = 3
 
     fixed = OrderedDict(ω₀ => 1.0, γ => 1e-2, λ => 5e-2, F => 1e-3, α => 1.0, η => 0.3)
     varied = OrderedDict(ω => range(0.9, 1.1, 100))
@@ -41,7 +41,7 @@ function benchmark_kpo!(SUITE)
     problem = HomotopyContinuationProblem(harmonic_eq, varied, fixed)
     SUITE["Construction"]["Problem"]["HomotopyContinuationProblem"] = @benchmarkable begin
         HomotopyContinuationProblem($harmonic_eq, $varied, $fixed)
-    end seconds = 10
+    end seconds = 3
 
     executor = SerialExecutor()
     sorting = NoSorting()
@@ -54,7 +54,7 @@ function benchmark_kpo!(SUITE)
         get_steady_states(
             $problem, $method; sorting=NoSorting(), classification=NoClassification()
         )
-    end seconds = 10
+    end seconds = 3
 
     method = Pointwise(TotalDegree(); executor, show_progress=false)
     result = get_steady_states(problem, method; sorting, classification)
@@ -63,7 +63,7 @@ function benchmark_kpo!(SUITE)
         get_steady_states(
             $problem, $method; sorting=NoSorting(), classification=NoClassification()
         )
-    end seconds = 10
+    end seconds = 3
 
     method = Pointwise(Polyhedral(); executor, show_progress=false)
     result = get_steady_states(problem, method; sorting, classification)
@@ -72,7 +72,7 @@ function benchmark_kpo!(SUITE)
         get_steady_states(
             $problem, $method; sorting=NoSorting(), classification=NoClassification()
         )
-    end seconds = 10
+    end seconds = 3
 
     solutions_not_sorted = result.solutions
     sort_solutions(solutions_not_sorted, NearestSorting(); show_progress=false)
@@ -80,16 +80,16 @@ function benchmark_kpo!(SUITE)
 
     SUITE["Sorting"]["One dimensional"]["Nearest-neighbor sorting"] = @benchmarkable begin
         sort_solutions($solutions_not_sorted, NearestSorting(); show_progress=false)
-    end seconds = 10
+    end seconds = 3
 
     SUITE["Sorting"]["One dimensional"]["Hilbert sorting"] = @benchmarkable begin
         sort_solutions($solutions_not_sorted, HilbertSorting(); show_progress=false)
-    end seconds = 10
+    end seconds = 3
 
     classify_solutions!(deepcopy(result), DefaultClassification())
     SUITE["Classification"]["One Dimensional"]["Default classifications"] = @benchmarkable begin
         classify_solutions!(x, DefaultClassification())
-    end setup = (x = deepcopy($result)) evals = 1 seconds = 10
+    end setup = (x = deepcopy($result)) evals = 1 seconds = 3
 
     method = WarmUp(; executor, show_progress=false)
     result = get_steady_states(problem, method)
@@ -100,11 +100,11 @@ function benchmark_kpo!(SUITE)
 
     SUITE["Linear response"]["Lab frame"]["Noise spectrum"] = @benchmarkable begin
         get_noise_spectrum($result, $x, 3, LabFrame(); Ω_range=($(Ω_range)))
-    end seconds = 10
+    end seconds = 3
 
     SUITE["Linear response"]["Harmonic frame"]["Noise spectrum"] = @benchmarkable begin
         get_noise_spectrum($result, $x, 3, HarmonicFrame(); Ω_range=($(Ω_range)))
-    end seconds = 10
+    end seconds = 3
 
     return nothing
 end

@@ -1,20 +1,39 @@
 name: Tests
 on:
   push:
-    tags:
-      - '*'
     branches:
       - 'main'
+    paths:
+      - 'src/**'
+      - 'test/**'
+      - 'lib/**'
+      - 'Project.toml'
+      - '.github/workflows/Tests.yml'
   pull_request:
-    branches:
-      - 'main'
+    paths:
+      - 'src/**'
+      - 'test/**'
+      - 'lib/**'
+      - 'Project.toml'
+      - '.github/workflows/Tests.yml'
+    types:
+      - opened
+      - reopened
+      - synchronize
+      - ready_for_review
+  workflow_dispatch:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ startsWith(github.ref, 'refs/pull/') && github.ref || github.sha }}
   cancel-in-progress: ${{ startsWith(github.ref, 'refs/pull/') }}
 
 env:
-  JULIA_NUM_THREADS: 4
+  # Portable x86_64 target so pkgimages cached on one ubuntu-latest CPU model (Intel/AMD)
+  # are accepted on another without recompiling all dependencies.
+  JULIA_CPU_TARGET: generic;haswell,-rdrnd,clone_all
+  # ParallelTestRunner spawns one worker process per vCPU; keep each worker single-threaded
+  # to avoid CPU oversubscription and allocator memory bloat.
+  JULIA_NUM_THREADS: 1
   OPENBLAS_NUM_THREADS: 1
   OMP_NUM_THREADS: 1
 
@@ -26,7 +45,7 @@ jobs:
     outputs:
       matrix: ${{ steps.set-matrix.outputs.matrix }}
     steps:
-      - uses: dorny/paths-filter@v3
+      - uses: dorny/paths-filter@v4
         id: filter
         if: github.event_name == 'pull_request'
         with:
@@ -61,13 +80,14 @@ jobs:
           fi
           entries=()
           if [ "$run_qb" = "true" ]; then
-            entries+=('{"name":"QuestBase","project":"lib/QuestBase","coverage_dirs":"lib/QuestBase/src,lib/QuestBase/ext"}')
+            entries+=('{"id":"qb","name":"QuestBase","cache_group":"qb","flag":"QuestBase","project":"lib/QuestBase","coverage_dirs":"lib/QuestBase/src,lib/QuestBase/ext","shard":""}')
           fi
           if [ "$run_hb" = "true" ]; then
-            entries+=('{"name":"HarmonicBalance","project":".","coverage_dirs":"src"}')
+            entries+=('{"id":"hb","name":"HarmonicBalance","cache_group":"hb","flag":"HarmonicBalance","project":".","coverage_dirs":"src","shard":""}')
           fi
           if [ "$run_hss" = "true" ]; then
-            entries+=('{"name":"HarmonicSteadyState","project":"lib/HarmonicSteadyState","coverage_dirs":"lib/HarmonicSteadyState/src,lib/HarmonicSteadyState/ext"}')
+            entries+=('{"id":"hss-1","name":"HarmonicSteadyState (1/2)","cache_group":"hss","flag":"HarmonicSteadyState","project":"lib/HarmonicSteadyState","coverage_dirs":"lib/HarmonicSteadyState/src,lib/HarmonicSteadyState/ext","shard":"1/2"}')
+            entries+=('{"id":"hss-2","name":"HarmonicSteadyState (2/2)","cache_group":"hss","flag":"HarmonicSteadyState","project":"lib/HarmonicSteadyState","coverage_dirs":"lib/HarmonicSteadyState/src,lib/HarmonicSteadyState/ext","shard":"2/2"}')
           fi
           joined=$(IFS=,; echo "${entries[*]}")
           echo "matrix=[$joined]" >> "$GITHUB_OUTPUT"
@@ -77,14 +97,15 @@ jobs:
     if: needs.changes.outputs.matrix != '[]'
     name: ${{ matrix.pkg.name }} - Julia ${{ matrix.version }} - ${{ matrix.os }} - ${{ matrix.arch }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 300
+    timeout-minutes: 45
     permissions:
-      actions: write
       contents: read
+    env:
+      HSS_SHARD: ${{ matrix.pkg.shard }}
     strategy:
       fail-fast: false
       matrix:
-        pkg: ${{ fromJson(needs.changes.outputs.matrix) }}
+        pkg: ${{ fromJSON(needs.changes.outputs.matrix) }}
         version:
           - '1.13'
         os:
@@ -100,7 +121,78 @@ jobs:
           show-versioninfo: true
           version: ${{ matrix.version }}
           arch: ${{ matrix.arch }}
-      - uses: julia-actions/cache@v3
+      # Cache the depot without registries. Pull requests restore main's cache and save only
+      # on a complete miss; main saves once per package group so the 10 GB cache cap is never
+      # saturated by per-PR branch copies.
+      - uses: actions/cache/restore@v6
+        id: depot
+        with:
+          path: |
+            ~/.julia/artifacts
+            ~/.julia/packages
+            ~/.julia/compiled
+            ~/.julia/scratchspaces
+          key: depot-tests-${{ matrix.pkg.cache_group }}-${{ matrix.version }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Project.toml', 'test/Project.toml', 'lib/*/Project.toml', 'lib/*/test/Project.toml') }}-${{ github.run_id }}
+          restore-keys: |
+            depot-tests-${{ matrix.pkg.cache_group }}-${{ matrix.version }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Project.toml', 'test/Project.toml', 'lib/*/Project.toml', 'lib/*/test/Project.toml') }}-
+            depot-tests-${{ matrix.pkg.cache_group }}-${{ matrix.version }}-${{ runner.os }}-${{ runner.arch }}-
+      - uses: julia-actions/julia-buildpkg@v1
+        with:
+          project: ${{ matrix.pkg.project }}
+      # Run without coverage instrumentation so PRs and main share the exact same pkgimage slug
+      # and avoid coverage compilation overhead. Coverage runs in its own job on main.
+      - uses: julia-actions/julia-runtest@v1
+        with:
+          project: ${{ matrix.pkg.project }}
+          coverage: false
+          force_latest_compatible_version: false
+      - uses: actions/cache/save@v6
+        if: ${{ !cancelled() && matrix.pkg.shard != '2/2' && (github.event_name != 'pull_request' || steps.depot.outputs.cache-matched-key == '') }}
+        with:
+          path: |
+            ~/.julia/artifacts
+            ~/.julia/packages
+            ~/.julia/compiled
+            ~/.julia/scratchspaces
+          key: ${{ steps.depot.outputs.cache-primary-key }}
+
+  coverage:
+    needs: changes
+    if: github.event_name != 'pull_request' && needs.changes.outputs.matrix != '[]'
+    name: Coverage (${{ matrix.pkg.name }}) - Julia ${{ matrix.version }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      HSS_SHARD: ${{ matrix.pkg.shard }}
+    strategy:
+      fail-fast: false
+      matrix:
+        pkg: ${{ fromJSON(needs.changes.outputs.matrix) }}
+        version:
+          - '1.13'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: ${{ matrix.version }}
+          arch: x64
+      - uses: actions/cache/restore@v6
+        id: depot
+        with:
+          path: |
+            ~/.julia/artifacts
+            ~/.julia/packages
+            ~/.julia/compiled
+            ~/.julia/scratchspaces
+          key: depot-coverage-${{ matrix.pkg.cache_group }}-${{ matrix.version }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Project.toml', 'test/Project.toml', 'lib/*/Project.toml', 'lib/*/test/Project.toml') }}-${{ github.run_id }}
+          restore-keys: |
+            depot-coverage-${{ matrix.pkg.cache_group }}-${{ matrix.version }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Project.toml', 'test/Project.toml', 'lib/*/Project.toml', 'lib/*/test/Project.toml') }}-
+            depot-coverage-${{ matrix.pkg.cache_group }}-${{ matrix.version }}-${{ runner.os }}-${{ runner.arch }}-
+            depot-tests-${{ matrix.pkg.cache_group }}-${{ matrix.version }}-${{ runner.os }}-${{ runner.arch }}-
       - uses: julia-actions/julia-buildpkg@v1
         with:
           project: ${{ matrix.pkg.project }}
@@ -108,14 +200,27 @@ jobs:
         with:
           project: ${{ matrix.pkg.project }}
           force_latest_compatible_version: false
+      - uses: actions/cache/save@v6
+        if: ${{ !cancelled() && matrix.pkg.shard != '2/2' }}
+        with:
+          path: |
+            ~/.julia/artifacts
+            ~/.julia/packages
+            ~/.julia/compiled
+            ~/.julia/scratchspaces
+          key: ${{ steps.depot.outputs.cache-primary-key }}
       - uses: julia-actions/julia-processcoverage@v1
         with:
           directories: ${{ matrix.pkg.coverage_dirs }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: coverage-lcov-${{ matrix.pkg.id }}
+          path: lcov.info
       - uses: codecov/codecov-action@v7
         env:
           CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
         with:
           files: lcov.info
-          flags: ${{ matrix.pkg.name }}
-          name: codecov-${{ matrix.pkg.name }}
+          flags: ${{ matrix.pkg.flag }}
+          name: codecov-${{ matrix.pkg.id }}
           fail_ci_if_error: false

@@ -1,0 +1,99 @@
+name: Benchmark tracking
+# Records one point per commit on `main` (oldest first, up to 10 per run) into
+# `benchmarks/data.js` on `gh-pages`. Report only (no noisy runner alerts).
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+env:
+  JULIA_CPU_TARGET: generic;haswell,-rdrnd,clone_all
+  OPENBLAS_NUM_THREADS: '1'
+  OMP_NUM_THREADS: '1'
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      commits: ${{ steps.list.outputs.commits }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - name: List commits on main missing from benchmark history
+        id: list
+        run: |
+          git fetch --quiet origin gh-pages
+          last=$(git show origin/gh-pages:benchmarks/data.js | grep -o '"id": "[0-9a-f]\{40\}"' | tail -1 | cut -d'"' -f4)
+          if [ -n "$last" ] && git merge-base --is-ancestor "$last" HEAD; then
+              commits=$(git rev-list --reverse --first-parent "$last..HEAD" -- src ':(glob)lib/*/src/**' ':(glob)lib/*/ext/**' ':(glob)lib/*/Project.toml' benchmarks Project.toml | head -10)
+          else
+              commits=$(git rev-parse HEAD)
+          fi
+          echo "commits=$(echo "$commits" | jq -R -s -c 'split("\n") | map(select(length > 0))')" >> "$GITHUB_OUTPUT"
+
+  benchmark:
+    needs: plan
+    if: needs.plan.outputs.commits != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write
+      deployments: write
+    strategy:
+      max-parallel: 1
+      fail-fast: true
+      matrix:
+        commit: ${{ fromJSON(needs.plan.outputs.commits) }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ matrix.commit }}
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: '1.13'
+          arch: x64
+      - uses: actions/cache/restore@v6
+        id: depot
+        with:
+          path: |
+            ~/.julia/artifacts
+            ~/.julia/packages
+            ~/.julia/compiled
+            ~/.julia/scratchspaces
+          key: depot-benchmarks-1.13-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Project.toml', 'lib/*/Project.toml', 'benchmarks/Project.toml') }}-${{ github.run_id }}
+          restore-keys: |
+            depot-benchmarks-1.13-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Project.toml', 'lib/*/Project.toml', 'benchmarks/Project.toml') }}-
+            depot-benchmarks-1.13-${{ runner.os }}-${{ runner.arch }}-
+            depot-tests-hss-1.13-${{ runner.os }}-${{ runner.arch }}-
+      - name: Run benchmarks
+        run: |
+          julia --startup-file=no --project=benchmarks -e 'using Pkg; Pkg.instantiate(); Pkg.precompile()'
+          julia --startup-file=no --project=benchmarks --threads=1 --gcthreads=1 benchmarks/run.jl benchmarks/benchmarks_output.json
+      - uses: actions/cache/save@v6
+        if: ${{ !cancelled() && steps.depot.outputs.cache-hit != 'true' }}
+        with:
+          path: |
+            ~/.julia/artifacts
+            ~/.julia/packages
+            ~/.julia/compiled
+            ~/.julia/scratchspaces
+          key: ${{ steps.depot.outputs.cache-primary-key }}
+      - name: Append to benchmark history on gh-pages
+        uses: benchmark-action/github-action-benchmark@v1
+        with:
+          name: Benchmark Results
+          tool: customSmallerIsBetter
+          output-file-path: benchmarks/benchmarks_output.json
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          ref: ${{ matrix.commit }}
+          benchmark-data-dir-path: benchmarks
+          max-items-in-chart: 100
+          auto-push: true

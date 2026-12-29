@@ -1,0 +1,107 @@
+name: Benchmark
+# Runs the benchmark suite on the PR's base and head, one after the other on the same runner,
+# and writes the comparison table to the job summary. Comparing against `base` (not `main`)
+# keeps stacked PRs comparable. Any benchmark slowing down by > 1.35x (and >= 1 us) is
+# re-measured in reverse order (`head` then `base`); confirmed regressions fail the PR.
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/Benchmark.yml'
+      - 'src/**'
+      - 'lib/*/src/**'
+      - 'lib/*/ext/**'
+      - 'benchmarks/**'
+      - 'Project.toml'
+      - 'lib/*/Project.toml'
+    types:
+      - opened
+      - reopened
+      - synchronize
+      - ready_for_review
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  JULIA_CPU_TARGET: generic;haswell,-rdrnd,clone_all
+  OPENBLAS_NUM_THREADS: '1'
+  OMP_NUM_THREADS: '1'
+
+jobs:
+  benchmark:
+    name: Base vs Head
+    runs-on: ubuntu-latest
+    if: ${{ !github.event.pull_request.draft }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: head
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+          persist-credentials: false
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: '1.13'
+          arch: x64
+      - uses: actions/cache/restore@v6
+        id: depot
+        with:
+          path: |
+            ~/.julia/artifacts
+            ~/.julia/packages
+            ~/.julia/compiled
+            ~/.julia/scratchspaces
+          key: depot-benchmarks-1.13-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('head/Project.toml', 'head/lib/*/Project.toml', 'head/benchmarks/Project.toml') }}-${{ github.run_id }}
+          restore-keys: |
+            depot-benchmarks-1.13-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('head/Project.toml', 'head/lib/*/Project.toml', 'head/benchmarks/Project.toml') }}-
+            depot-benchmarks-1.13-${{ runner.os }}-${{ runner.arch }}-
+            depot-tests-hss-1.13-${{ runner.os }}-${{ runner.arch }}-
+      - name: Benchmark base and head through the head's runner
+        run: |
+          cp head/benchmarks/Project.toml base/benchmarks/Project.toml
+          for rev in base head; do
+            julia --startup-file=no --project=$rev/benchmarks -e 'using Pkg; Pkg.instantiate(); Pkg.precompile()'
+            julia --startup-file=no --project=$rev/benchmarks --threads=1 --gcthreads=1 head/benchmarks/run.jl "$RUNNER_TEMP/$rev.json"
+          done
+      - name: Confirm any flagged regressions in reverse order (head then base)
+        run: |
+          julia --startup-file=no --project=head/benchmarks head/benchmarks/compare.jl \
+            --fail-ratio=1.35 --min-delta-ns=1000 \
+            --write-flagged="$RUNNER_TEMP/flagged.txt" \
+            "$RUNNER_TEMP/base.json" "$RUNNER_TEMP/head.json"
+          if [ -s "$RUNNER_TEMP/flagged.txt" ]; then
+            echo "Confirming flagged benchmarks in reverse order (head then base):"
+            cat "$RUNNER_TEMP/flagged.txt"
+            for rev in head base; do
+              julia --startup-file=no --project=$rev/benchmarks --threads=1 --gcthreads=1 head/benchmarks/run.jl \
+                --filter="$RUNNER_TEMP/flagged.txt" "$RUNNER_TEMP/confirm_${rev}.json"
+            done
+          fi
+      - uses: actions/cache/save@v6
+        if: ${{ !cancelled() && steps.depot.outputs.cache-matched-key == '' }}
+        with:
+          path: |
+            ~/.julia/artifacts
+            ~/.julia/packages
+            ~/.julia/compiled
+            ~/.julia/scratchspaces
+          key: ${{ steps.depot.outputs.cache-primary-key }}
+      - name: Compare and fail on confirmed regressions
+        run: |
+          set -euo pipefail
+          extra_args=()
+          if [ -s "$RUNNER_TEMP/flagged.txt" ]; then
+            extra_args+=(--confirm-base="$RUNNER_TEMP/confirm_base.json" --confirm-head="$RUNNER_TEMP/confirm_head.json")
+          fi
+          julia --startup-file=no --project=head/benchmarks head/benchmarks/compare.jl \
+            --check --fail-ratio=1.35 --min-delta-ns=1000 "${extra_args[@]}" \
+            "$RUNNER_TEMP/base.json" "$RUNNER_TEMP/head.json" | tee -a "$GITHUB_STEP_SUMMARY"
