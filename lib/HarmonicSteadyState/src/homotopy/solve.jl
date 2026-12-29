@@ -34,17 +34,17 @@ function get_steady_states(
     sorting::AbstractSorting=NearestSorting(),
     classification::AbstractClassification=DefaultClassification(),
 )
-    return _get_steady_states(prob, method, sorting, classification)
+    return solve_steady_states_problem(prob, method, sorting, classification)
 end
 
-_result_im_tol(c::DefaultClassification) = c.im_tol
-_result_im_tol(::AbstractClassification) = DEFAULT_IM_TOL
-_method_run(m::SteadyStateMethod) = m.run
-_method_run(m::AdaptiveSweep) = _method_run(m.method)
-_method_verbose(m::SteadyStateMethod) = m.verbose
-_method_verbose(m::AdaptiveSweep) = _method_verbose(m.method)
+result_im_tol(c::DefaultClassification) = c.im_tol
+result_im_tol(::AbstractClassification) = DEFAULT_IM_TOL
+method_run_settings(m::SteadyStateMethod) = m.run
+method_run_settings(m::AdaptiveSweep) = method_run_settings(m.method)
+method_verbose(m::SteadyStateMethod) = m.verbose
+method_verbose(m::AdaptiveSweep) = method_verbose(m.method)
 
-function _get_steady_states(
+function solve_steady_states_problem(
     prob::HomotopyContinuationProblem,
     method::SteadyStateMethod,
     sorting::AbstractSorting,
@@ -56,14 +56,14 @@ function _get_steady_states(
     swept_parameters = prob.swept_parameters
     fixed_parameters = prob.fixed_parameters
 
-    unique_fixed, input_array = _prepare_input_params(
+    unique_fixed, input_array = prepare_input_parameters(
         prob, swept_parameters, fixed_parameters
     )
-    im_tol = _result_im_tol(classification)
-    run = _method_run(method)
-    verbose = _method_verbose(method)
+    im_tol = result_im_tol(classification)
+    run = method_run_settings(method)
+    verbose = method_verbose(method)
     verbose && @info "Find solutions"
-    solutions, cert = _solve_solutions(prob, method, input_array, im_tol)
+    solutions, cert = solve_solutions(prob, method, input_array, im_tol)
 
     result = Result(
         solutions,
@@ -79,7 +79,7 @@ function _get_steady_states(
     )
 
     verbose && @info "Sort solutions"
-    _sort_solutions!(result, sorting, HC.show_progress(run))
+    sort_solution_array!(result, sorting, HC.show_progress(run))
 
     verbose && @info "Classify solutions"
     classify_solutions!(result, classification)
@@ -87,7 +87,7 @@ function _get_steady_states(
     return result
 end
 
-function _solve_eom_steady_states(
+function solve_eom_steady_states(
     eom::HarmonicEquation,
     method::SteadyStateMethod,
     swept::OrderedDict{Num,Vector{T}},
@@ -95,8 +95,8 @@ function _solve_eom_steady_states(
     sorting::AbstractSorting,
     classification::AbstractClassification,
 ) where {T<:Number}
-    prob = _build_problem(eom, swept, fixed, true, ImplicitJacobian())
-    return _get_steady_states(prob, method, sorting, classification)
+    prob = build_problem(eom, swept, fixed, true, ImplicitJacobian())
+    return solve_steady_states_problem(prob, method, sorting, classification)
 end
 
 function get_steady_states(
@@ -107,25 +107,29 @@ function get_steady_states(
     sorting::AbstractSorting=NearestSorting(),
     classification::AbstractClassification=DefaultClassification(),
 )
-    raw_sw = _to_ordered_dict(swept)
-    raw_fx = _to_ordered_dict(fixed)
+    raw_sw = to_ordered_dict(swept)
+    raw_fx = to_ordered_dict(fixed)
     T = parameter_type(raw_sw, raw_fx)
     if T === Float64
-        swept_p, fixed_p = _promote_types_typed(Float64, raw_sw, raw_fx)
-        return _solve_eom_steady_states(
+        swept_p, fixed_p = promote_types_typed(Float64, raw_sw, raw_fx)
+        return solve_eom_steady_states(
             eom, method, swept_p, fixed_p, sorting, classification
         )
     elseif T === ComplexF64
-        swept_p, fixed_p = _promote_types_typed(ComplexF64, raw_sw, raw_fx)
-        return _solve_eom_steady_states(
+        swept_p, fixed_p = promote_types_typed(ComplexF64, raw_sw, raw_fx)
+        return solve_eom_steady_states(
             eom, method, swept_p, fixed_p, sorting, classification
         )
     else
-        swept_p, fixed_p = _promote_types_typed(T, raw_sw, raw_fx)
-        return _solve_eom_steady_states(
+        swept_p, fixed_p = promote_types_typed(T, raw_sw, raw_fx)
+        return solve_eom_steady_states(
             eom, method, swept_p, fixed_p, sorting, classification
         )
     end
+end
+
+function split_parameter_pairs(pairs::Union{Dict,OrderedDict})
+    return filter(x -> length(x[2]) > 1, pairs), filter(x -> length(x[2]) == 1, pairs)
 end
 
 function get_steady_states(
@@ -134,9 +138,7 @@ function get_steady_states(
     sorting::AbstractSorting=NearestSorting(),
     classification::AbstractClassification=DefaultClassification(),
 )
-    swept = filter(x -> length(x[2]) > 1, pairs)
-    fixed = filter(x -> length(x[2]) == 1, pairs)
-    return get_steady_states(eom, WarmUp(), swept, fixed; sorting, classification)
+    return get_steady_states(eom, WarmUp(), pairs; sorting, classification)
 end
 
 function get_steady_states(
@@ -146,8 +148,7 @@ function get_steady_states(
     sorting::AbstractSorting=NearestSorting(),
     classification::AbstractClassification=DefaultClassification(),
 )
-    swept = filter(x -> length(x[2]) > 1, pairs)
-    fixed = filter(x -> length(x[2]) == 1, pairs)
+    swept, fixed = split_parameter_pairs(pairs)
     return get_steady_states(eom, method, swept, fixed; sorting, classification)
 end
 
@@ -161,20 +162,20 @@ function get_steady_states(
     return get_steady_states(eom, WarmUp(), swept, fixed; sorting, classification)
 end
 
-function _solve_solutions(
+function solve_solutions(
     prob::HomotopyContinuationProblem,
     method::HomotopyContinuationMethod,
     input_array,
     im_tol::Float64=DEFAULT_IM_TOL,
 )
-    raw, cert = _solve_sweep(prob, method, input_array, im_tol)
+    raw, cert = solve_sweep(prob, method, input_array, im_tol)
     if raw isa Array{PhysicalPointSolutions} || all(isempty, raw)
         return raw, cert
     end
     return pad_solutions(raw), cert
 end
 
-function _solve_solutions(
+function solve_solutions(
     prob::HomotopyContinuationProblem,
     method::ContractiveReduction,
     input_array,
@@ -183,7 +184,7 @@ function _solve_solutions(
     return solve_contractive_sweep(prob, method, input_array)
 end
 
-function _solve_solutions(
+function solve_solutions(
     prob::HomotopyContinuationProblem,
     method::AdaptiveSweep,
     input_array,

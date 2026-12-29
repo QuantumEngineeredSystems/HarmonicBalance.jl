@@ -36,7 +36,7 @@ function HarmonicSteadyState.plot_linear_response(
         color=:viridis,
         xlabel=get_labels(res),
         ylabel=latexify("Ω"),
-        _set_Plots_default...,
+        DEFAULT_PLOT_OPTIONS...,
         kwargs...,
     )
 end
@@ -81,7 +81,7 @@ function HarmonicSteadyState.plot_eigenvalues(
     kwargs...,
 ) where {D,S,P}
     D == 1 || throw(ArgumentError("Eigenvalue plotting requires a one-dimensional sweep."))
-    selected = _get_mask(res, class)
+    selected = class_mask(res, class)
     varied = Vector{P}(swept_parameters(res))
     spectrum = HarmonicSteadyState.stability_spectrum(res)
     points = Tuple{Int,Vector{ComplexF64},Vector{Float64}}[]

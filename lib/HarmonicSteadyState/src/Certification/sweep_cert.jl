@@ -67,7 +67,6 @@ struct JointSlabSLP
     spec::SLP.SystemSpec
     n::Int
     d::Int
-    n_fixed::Int
     fixed_vals_f64::Vector{Float64}
     fixed_vals_c64::Vector{ComplexF64}
     is_real::Bool
@@ -82,13 +81,13 @@ function build_joint_slab_slp(
     exprs = collect(HC.expressions(sys))
     n = length(x_vars)
 
-    swept_syms = Symbol[_slp_var_symbol(k) for k in keys(swept)]
+    swept_syms = Symbol[slp_variable_symbol(k) for k in keys(swept)]
     fixed_map = Dict{Symbol,ComplexF64}()
     for (k, v) in pairs(fixed)
-        fixed_map[_slp_var_symbol(k)] = ComplexF64(v)
+        fixed_map[slp_variable_symbol(k)] = ComplexF64(v)
     end
     for (k, v) in pairs(prob.fixed_parameters)
-        sk = _slp_var_symbol(k)
+        sk = slp_variable_symbol(k)
         haskey(fixed_map, sk) || (fixed_map[sk] = ComplexF64(v))
     end
 
@@ -117,7 +116,6 @@ function build_joint_slab_slp(
         spec,
         n,
         length(p_swept),
-        length(p_fixed),
         Float64[real(v) for v in fixed_c64],
         fixed_c64,
         is_real_sys,
@@ -421,7 +419,6 @@ struct LyapunovStabilityWorkspace <: AbstractStabilityWorkspace
     T3_iv::Matrix{IntervalF64}
     J_tilde_iv::Matrix{IntervalF64}
     WV_iv::Matrix{IntervalF64}
-    L_iv::Matrix{IntervalF64}
     xr_buf::Vector{IntervalF64}
     rump_ws::RumpRealWorkspace
 end
@@ -453,7 +450,6 @@ function LyapunovStabilityWorkspace(jac::CompiledImplicitJacobian)
         Matrix{IntervalF64}(undef, n, n),
         Matrix{IntervalF64}(undef, n, n),
         Matrix{IntervalF64}(undef, n, n),
-        Matrix{IntervalF64}(undef, n, n),
         Vector{IntervalF64}(undef, n),
         RumpRealWorkspace(n),
     )
@@ -461,6 +457,17 @@ end
 
 @inline stability_enabled(::NoStabilityCheck)::Bool = false
 @inline stability_enabled(::LyapunovStabilityWorkspace)::Bool = true
+
+function make_stability_workspace(check_stability::Bool, slab_slp::JointSlabSLP, jac)
+    if check_stability &&
+        slab_slp.is_real &&
+        jac isa CompiledImplicitJacobian &&
+        !jac.is_complex &&
+        jac.n == slab_slp.n
+        return LyapunovStabilityWorkspace(jac)
+    end
+    return NoStabilityCheck()
+end
 
 # Outward-rounded modal-congruence Ostrowski-Schneider / Lyapunov stability invariance:
 # proves `V' * (-(J(X, P)' Q + Q J(X, P))) * V > 0` for fixed real symmetric
@@ -904,6 +911,58 @@ function certify_sweep_1d_with_repair!(
     return swaps_repaired
 end
 
+function run_certify_sweep!(
+    ::Type{F},
+    res::Result{D},
+    status::Array{SlabStatus.T,D},
+    stab_cert::Array{Bool,D},
+    max_r_arr::Array{Float64,D},
+    pars::Vector{Vector{Float64}},
+    slab_slp::JointSlabSLP,
+    can_prove_complete::Bool,
+    check_stability::Bool,
+    repair_sorting::Bool,
+    executor::HC.AbstractExecutor,
+)::Int where {F<:PointFloat,D}
+    sols = res.solutions
+    jac = res.jacobian
+    if D == 1 && repair_sorting && !(sols isa Array{PhysicalPointSolutions})
+        return certify_sweep_1d_with_repair!(
+            SlabWorkspace(F, slab_slp),
+            res,
+            status,
+            stab_cert,
+            max_r_arr,
+            pars,
+            slab_slp,
+            jac,
+            can_prove_complete,
+            make_stability_workspace(check_stability, slab_slp, jac),
+        )
+    end
+    cart = CartesianIndices(size(status))
+    n_slabs = length(cart)
+    nt = worker_count(executor, n_slabs)
+    run_chunks!(n_slabs; nt, single_thread_blas=true) do lo, hi
+        return certify_sweep_chunk!(
+            SlabWorkspace(F, slab_slp),
+            status,
+            stab_cert,
+            max_r_arr,
+            sols,
+            pars,
+            slab_slp,
+            jac,
+            can_prove_complete,
+            make_stability_workspace(check_stability, slab_slp, jac),
+            cart,
+            lo,
+            hi,
+        )
+    end
+    return 0
+end
+
 """
     certify_sweep!(res::Result{D}; check_stability=false, repair_sorting=true,
                    executor=HomotopyContinuation.ThreadedExecutor()) -> SweepCertificate{D}
@@ -958,88 +1017,35 @@ function certify_sweep!(
             res.certificate.level == CompletenessLevel.CERTIFIED_CAP
         )
 
-    jac = res.jacobian
-    do_stab =
-        check_stability &&
-        slab_slp.is_real &&
-        jac isa CompiledImplicitJacobian &&
-        !jac.is_complex &&
-        jac.n == slab_slp.n
     max_r_arr = zeros(Float64, slab_sz)
-
-    if D == 1 && repair_sorting && !is_phys_store
-        repair_stab_ws = do_stab ? LyapunovStabilityWorkspace(jac) : NoStabilityCheck()
-        swaps = if use_real
-            certify_sweep_1d_with_repair!(
-                SlabWorkspace(Float64, slab_slp),
-                res,
-                status,
-                stab_cert,
-                max_r_arr,
-                pars,
-                slab_slp,
-                jac,
-                false,
-                repair_stab_ws,
-            )
-        else
-            certify_sweep_1d_with_repair!(
-                SlabWorkspace(ComplexF64, slab_slp),
-                res,
-                status,
-                stab_cert,
-                max_r_arr,
-                pars,
-                slab_slp,
-                jac,
-                can_prove_complete,
-                repair_stab_ws,
-            )
-        end
-        return SweepCertificate{D}(status, stab_cert, swaps, maximum(max_r_arr; init=0.0))
-    end
-
-    cart = CartesianIndices(slab_sz)
-    n_slabs = length(cart)
-    nt = _worker_count(executor, n_slabs)
-    if use_real
-        _run_chunks!(n_slabs; nt, single_thread_blas=true) do lo, hi
-            chunk_stab_ws = do_stab ? LyapunovStabilityWorkspace(jac) : NoStabilityCheck()
-            return certify_sweep_chunk!(
-                SlabWorkspace(Float64, slab_slp),
-                status,
-                stab_cert,
-                max_r_arr,
-                sols,
-                pars,
-                slab_slp,
-                jac,
-                false,
-                chunk_stab_ws,
-                cart,
-                lo,
-                hi,
-            )
-        end
+    swaps = if use_real
+        run_certify_sweep!(
+            Float64,
+            res,
+            status,
+            stab_cert,
+            max_r_arr,
+            pars,
+            slab_slp,
+            false,
+            check_stability,
+            repair_sorting,
+            executor,
+        )
     else
-        _run_chunks!(n_slabs; nt, single_thread_blas=true) do lo, hi
-            chunk_stab_ws = do_stab ? LyapunovStabilityWorkspace(jac) : NoStabilityCheck()
-            return certify_sweep_chunk!(
-                SlabWorkspace(ComplexF64, slab_slp),
-                status,
-                stab_cert,
-                max_r_arr,
-                sols,
-                pars,
-                slab_slp,
-                jac,
-                can_prove_complete,
-                chunk_stab_ws,
-                cart,
-                lo,
-                hi,
-            )
-        end
+        run_certify_sweep!(
+            ComplexF64,
+            res,
+            status,
+            stab_cert,
+            max_r_arr,
+            pars,
+            slab_slp,
+            can_prove_complete,
+            check_stability,
+            repair_sorting,
+            executor,
+        )
     end
-    return SweepCertificate{D}(status, stab_cert, 0, maximum(max_r_arr; init=0.0))
+    return SweepCertificate{D}(status, stab_cert, swaps, maximum(max_r_arr; init=0.0))
 end

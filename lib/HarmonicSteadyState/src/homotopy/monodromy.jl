@@ -1,9 +1,9 @@
-struct _MaskedParameterSampler{PS}
+struct MaskedParameterSampler{PS}
     inner::PS
     frozen::Vector{Int}
 end
 
-function (s::_MaskedParameterSampler)(rng::Random.AbstractRNG, p::AbstractVector)
+function (s::MaskedParameterSampler)(rng::Random.AbstractRNG, p::AbstractVector)
     q = s.inner(rng, p)
     @inbounds for i in s.frozen
         q[i] = p[i]
@@ -11,7 +11,7 @@ function (s::_MaskedParameterSampler)(rng::Random.AbstractRNG, p::AbstractVector
     return q
 end
 
-function _collect_transcendental_syms!(out::Set{Symbol}, expr, inside_transc::Bool)
+function collect_transcendental_symbols!(out::Set{Symbol}, expr, inside_transc::Bool)
     val = unwrap(expr)
     if !SymbolicUtils.iscall(val)
         inside_transc && !SymbolicUtils.isconst(val) && push!(out, Symbol(val))
@@ -29,19 +29,19 @@ function _collect_transcendental_syms!(out::Set{Symbol}, expr, inside_transc::Bo
         op === tanh
     next_inside = inside_transc || is_transc
     for a in SymbolicUtils.arguments(val)
-        _collect_transcendental_syms!(out, a, next_inside)
+        collect_transcendental_symbols!(out, a, next_inside)
     end
     return nothing
 end
 
-function _transcendental_param_indices(
+function transcendental_parameter_indices(
     problem::HomotopyContinuationProblem
 )::Tuple{Vector{Int},Vector{Int}}
     eom = source(problem)
     eom isa HarmonicEquation || return Int[], Int[]
     transc_syms = Set{Symbol}()
     for eq in remove_brackets(eom)
-        _collect_transcendental_syms!(transc_syms, eq, false)
+        collect_transcendental_symbols!(transc_syms, eq, false)
     end
     isempty(transc_syms) && return Int[], Int[]
     swept_syms = Set{Symbol}(Symbol(var_name(k)) for k in keys(problem.swept_parameters))
@@ -59,7 +59,7 @@ function _transcendental_param_indices(
     return frozen_fixed, swept_transc
 end
 
-function _validate_group_actions(
+function validate_group_actions(
     sys::HC.System,
     group_actions::Tuple,
     sols::Vector{Vector{ComplexF64}},
@@ -92,7 +92,7 @@ function _validate_group_actions(
     return nothing
 end
 
-function _expand_group_orbits(
+function expand_group_orbits(
     sols::Vector{Vector{ComplexF64}}, group_actions::Tuple, nvars::Int
 )::Vector{Vector{ComplexF64}}
     isempty(group_actions) && return sols
@@ -112,7 +112,7 @@ function _expand_group_orbits(
     return expanded
 end
 
-function _find_monodromy_seeds(
+function find_monodromy_seeds(
     sys::HC.System, p0::Vector{ComplexF64}, rng::Random.AbstractRNG; n_attempts::Int=30
 )::Vector{Vector{ComplexF64}}
     n = HC.nvariables(sys)
@@ -173,58 +173,51 @@ function _find_monodromy_seeds(
     return seeds
 end
 
-function _solve_monodromy_seeded(
+function solve_monodromy(
+    sys::HC.System,
+    method::Monodromy,
+    sampler::MaskedParameterSampler,
+    run::HC.RunSettings,
+    seed_args::T,
+) where {T<:Tuple}
+    alg = HC.Monodromy(
+        seed_args...;
+        group_actions=method.group_actions,
+        equivalence_classes=method.equivalence_classes,
+        target_solutions_count=method.target_solutions_count,
+        max_loops_no_progress=method.max_loops_no_progress,
+        parameter_sampler=sampler,
+        monodromy_options=method.monodromy_options,
+        tracker_options=method.tracker_options,
+        duplicate_check=method.duplicate_check,
+    )
+    return HC.solve(
+        sys,
+        alg;
+        executor=HC.executor(run),
+        seed=HC.seed(run),
+        show_progress=HC.show_progress(run),
+    )
+end
+
+function solve_monodromy(
     sys::HC.System,
     method::Monodromy,
     seeds::Vector{Vector{ComplexF64}},
     p0::Vector{ComplexF64},
-    sampler::_MaskedParameterSampler,
+    sampler::MaskedParameterSampler,
     run::HC.RunSettings,
 )
-    alg = HC.Monodromy(
-        seeds,
-        p0;
-        group_actions=method.group_actions,
-        equivalence_classes=method.equivalence_classes,
-        target_solutions_count=method.target_solutions_count,
-        max_loops_no_progress=method.max_loops_no_progress,
-        parameter_sampler=sampler,
-        monodromy_options=method.monodromy_options,
-        tracker_options=method.tracker_options,
-        duplicate_check=method.duplicate_check,
-    )
-    return HC.solve(
-        sys,
-        alg;
-        executor=HC.executor(run),
-        seed=HC.seed(run),
-        show_progress=HC.show_progress(run),
-    )
+    return solve_monodromy(sys, method, sampler, run, (seeds, p0))
 end
 
-function _solve_monodromy_unseeded(
-    sys::HC.System, method::Monodromy, sampler::_MaskedParameterSampler, run::HC.RunSettings
+function solve_monodromy(
+    sys::HC.System, method::Monodromy, sampler::MaskedParameterSampler, run::HC.RunSettings
 )
-    alg = HC.Monodromy(;
-        group_actions=method.group_actions,
-        equivalence_classes=method.equivalence_classes,
-        target_solutions_count=method.target_solutions_count,
-        max_loops_no_progress=method.max_loops_no_progress,
-        parameter_sampler=sampler,
-        monodromy_options=method.monodromy_options,
-        tracker_options=method.tracker_options,
-        duplicate_check=method.duplicate_check,
-    )
-    return HC.solve(
-        sys,
-        alg;
-        executor=HC.executor(run),
-        seed=HC.seed(run),
-        show_progress=HC.show_progress(run),
-    )
+    return solve_monodromy(sys, method, sampler, run, ())
 end
 
-function _log_monodromy_diagnostics(mono_res::HC.MonodromyResult)
+function log_monodromy_diagnostics(mono_res::HC.MonodromyResult)
     rc = HC.return_code(mono_res)
     stats = HC.statistics(mono_res)
     if rc == HC.MonodromyCode.INVALID_STARTVALUE

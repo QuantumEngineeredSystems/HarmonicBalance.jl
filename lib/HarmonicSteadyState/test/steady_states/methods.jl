@@ -40,7 +40,7 @@ using Test
         varied = OrderedDict((ω => range(0.9, 1.1, 10),))
         prob = HarmonicSteadyState.HomotopyContinuationProblem(harmonic_eq, varied, fixed)
 
-        unique_fixed, input_array = HarmonicSteadyState._prepare_input_params(
+        unique_fixed, input_array = HarmonicSteadyState.prepare_input_parameters(
             prob, varied, fixed
         )
         @test length.(input_array) == fill(5, 10)
@@ -107,11 +107,9 @@ end
 
         p0 = randn(Random.MersenneTwister(1), ComplexF64, HC.nparameters(prob.system))
         fixed_sys = HC.fix_parameters(prob.system, p0)
-        wt = HarmonicSteadyState._wirtinger_transform(prob, AutoCoordinates())
+        wt = HarmonicSteadyState.wirtinger_transform(prob, AutoCoordinates())
         @test length(wt.pairs) == 2
-        zw_sys, used = HarmonicSteadyState._apply_wirtinger(
-            fixed_sys, wt, AutoCoordinates()
-        )
+        zw_sys, used = HarmonicSteadyState.apply_wirtinger(fixed_sys, wt, AutoCoordinates())
         @test used
         @test HC.mixed_volume(fixed_sys) == 81
         @test HC.mixed_volume(zw_sys) == 9
@@ -163,10 +161,8 @@ end
 
         p0 = randn(Random.MersenneTwister(1), ComplexF64, HC.nparameters(prob.system))
         fixed_sys = HC.fix_parameters(prob.system, p0)
-        wt = HarmonicSteadyState._wirtinger_transform(prob, AutoCoordinates())
-        zw_sys, used = HarmonicSteadyState._apply_wirtinger(
-            fixed_sys, wt, AutoCoordinates()
-        )
+        wt = HarmonicSteadyState.wirtinger_transform(prob, AutoCoordinates())
+        zw_sys, used = HarmonicSteadyState.apply_wirtinger(fixed_sys, wt, AutoCoordinates())
         @test used
         @test HC.mixed_volume(fixed_sys) == 80
         @test HC.mixed_volume(zw_sys) == 24
@@ -185,19 +181,19 @@ end
     @test !iszero(p0[3])
 end
 
-@testset "_check_zero! recovery, deduplication, and singularity filter" begin
+@testset "check_zero_roots! recovery, deduplication, and singularity filter" begin
     @variables u v p
     sys_reg = HC.System([u + u^3 + p, v + v^3], [u, v], [p])
     raw = [Vector{ComplexF64}[], [ComplexF64[0.0, 0.0]]]
-    HarmonicSteadyState._check_zero!(raw, sys_reg, [[0.0], [0.0]], HC.SerialExecutor())
+    HarmonicSteadyState.check_zero_roots!(raw, sys_reg, [[0.0], [0.0]], HC.SerialExecutor())
     @test length(raw[1]) == 1 && all(iszero, raw[1][1])
     @test length(raw[2]) == 1
     raw_driven = [Vector{ComplexF64}[]]
-    HarmonicSteadyState._check_zero!(raw_driven, sys_reg, [[1.0]], HC.SerialExecutor())
+    HarmonicSteadyState.check_zero_roots!(raw_driven, sys_reg, [[1.0]], HC.SerialExecutor())
     @test isempty(raw_driven[1])
     sys_sing = HC.System([u^2 + p, v^2], [u, v], [p])
     raw_sing = [Vector{ComplexF64}[]]
-    HarmonicSteadyState._check_zero!(raw_sing, sys_sing, [[0.0]], HC.SerialExecutor())
+    HarmonicSteadyState.check_zero_roots!(raw_sing, sys_sing, [[0.0]], HC.SerialExecutor())
     @test isempty(raw_sing[1])
 end
 

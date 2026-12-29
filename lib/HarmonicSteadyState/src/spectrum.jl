@@ -17,33 +17,35 @@ end
 
 (s::FirstOrderSpectrum)(vals::Vector) = eigvals!(real.(s.jacobian(vals)))
 
-struct _FirstOrderSpectrumWorkspace
-    jac_ws::_CompiledImplicitJacobianWorkspace{ComplexF64}
+struct FirstOrderSpectrumWorkspace
+    jac_ws::CompiledImplicitJacobianWorkspace{ComplexF64}
     J_real::Matrix{Float64}
 end
 
-function _spectrum_workspace(s::FirstOrderSpectrum{CompiledImplicitJacobian})
+function spectrum_workspace(s::FirstOrderSpectrum{CompiledImplicitJacobian})
     n = s.jacobian.n
-    return _FirstOrderSpectrumWorkspace(
-        _CompiledImplicitJacobianWorkspace(s.jacobian), Matrix{Float64}(undef, n, n)
+    return FirstOrderSpectrumWorkspace(
+        CompiledImplicitJacobianWorkspace(s.jacobian), Matrix{Float64}(undef, n, n)
     )
 end
 
-struct _DirectSpectrumWorkspace
-    jac_ws::_CompiledDirectJacobianWorkspace
+struct DirectSpectrumWorkspace
+    jac_ws::CompiledDirectJacobianWorkspace
     J_real::Matrix{Float64}
 end
 
-function _spectrum_workspace(s::FirstOrderSpectrum{CompiledDirectJacobian})
+function spectrum_workspace(s::FirstOrderSpectrum{CompiledDirectJacobian})
     n = s.jacobian.n
-    return _DirectSpectrumWorkspace(
-        _CompiledDirectJacobianWorkspace(s.jacobian), Matrix{Float64}(undef, n, n)
+    return DirectSpectrumWorkspace(
+        CompiledDirectJacobianWorkspace(s.jacobian), Matrix{Float64}(undef, n, n)
     )
 end
 
-_spectrum_workspace(::Any) = nothing
+struct NoSpectrumWorkspace end
 
-@inline function _eigvals_2x2_real(
+spectrum_workspace(::Any) = NoSpectrumWorkspace()
+
+@inline function eigenvalues_2x2_real(
     a::Float64, b::Float64, c::Float64, d::Float64
 )::Tuple{ComplexF64,ComplexF64}
     m = 0.5 * (a + d)
@@ -60,12 +62,12 @@ _spectrum_workspace(::Any) = nothing
     end
 end
 
-function _eval_spectrum(
-    ws::_FirstOrderSpectrumWorkspace,
+function evaluate_spectrum(
+    ws::FirstOrderSpectrumWorkspace,
     s::FirstOrderSpectrum{CompiledImplicitJacobian},
     vals::Vector{ComplexF64},
 )
-    J0 = _eval_implicit_jacobian!(ws.jac_ws.J0, ws.jac_ws, s.jacobian, vals)
+    J0 = evaluate_implicit_jacobian!(ws.jac_ws.J0, ws.jac_ws, s.jacobian, vals)
     J_real = ws.J_real
     @inbounds for i in eachindex(J_real, J0)
         J_real[i] = real(J0[i])
@@ -73,19 +75,19 @@ function _eval_spectrum(
     return eigvals!(J_real)
 end
 
-function _eval_spectrum(
-    ws::_DirectSpectrumWorkspace,
+function evaluate_spectrum(
+    ws::DirectSpectrumWorkspace,
     s::FirstOrderSpectrum{CompiledDirectJacobian},
     vals::Vector{ComplexF64},
 )
-    J0 = _eval_direct_jacobian!(ws.jac_ws.J_out, ws.jac_ws, s.jacobian, vals)
+    J0 = evaluate_direct_jacobian!(ws.jac_ws.J_out, ws.jac_ws, s.jacobian, vals)
     J_real = ws.J_real
     @inbounds for i in eachindex(J_real, J0)
         J_real[i] = real(J0[i])
     end
     return eigvals!(J_real)
 end
-_eval_spectrum(::Nothing, s, vals::Vector{ComplexF64}) = s(vals)
+evaluate_spectrum(::NoSpectrumWorkspace, s, vals::Vector{ComplexF64}) = s(vals)
 
 """
 $(TYPEDSIGNATURES)
@@ -305,18 +307,19 @@ blocks from.
 """
 stability_spectrum(res::Result) = res.spectrum
 
-_is_family_rotated(hvs, indices) = any(i -> !isequal(hvs[i].ω, 0), indices)
+is_family_rotated(hvs, indices) = any(i -> !isequal(hvs[i].ω, 0), indices)
 
-function _family_exponents(eom::HarmonicEquation, hvs, x, indices, slow::Int)
+function family_exponents(eom::HarmonicEquation, hvs, x, indices, slow::Int)
     eigenvalues = length(indices) * slow
-    _is_family_rotated(hvs, indices) || return eigenvalues
+    is_family_rotated(hvs, indices) || return eigenvalues
     n = natural_order(source(eom), x)
     parts = any(i -> hvs[i].kind == RealPart, indices) ? 2 : 1
     return slow >= n ? parts * n : eigenvalues
 end
 
-@noinline Base.@nospecializeinfer function _build_polynomial_spectrum(
+@noinline Base.@nospecializeinfer function build_polynomial_spectrum(
     @nospecialize(eom::HarmonicEquation),
+    @nospecialize(jacobian),
     @nospecialize(sym_order),
     @nospecialize(rules),
     @nospecialize(hvs),
@@ -324,11 +327,14 @@ end
     @nospecialize(families),
     @nospecialize(own),
 )
-    rotated(x) = _is_family_rotated(hvs, own[x])
-    exponents(x, slow::Int) = _family_exponents(eom, hvs, x, own[x], slow)
+    rotated(x) = is_family_rotated(hvs, own[x])
+    exponents(x, slow::Int) = family_exponents(eom, hvs, x, own[x], slow)
     copies(slow) = any(x -> exponents(x, slow(x)) < length(own[x]) * slow(x), families)
     # at the fixed parameters, a variable may lose its highest derivatives, e.g. a zero mass
-    Js = [substitute_all(_get_J_matrix(eom; order), rules) for order in 0:slow_order(eom)]
+    Js = [
+        substitute_all(derivative_jacobian_matrix(eom; order), rules) for
+        order in 0:slow_order(eom)
+    ]
     while length(Js) > 2 && all(iszero, last(Js))
         pop!(Js)
     end
@@ -341,7 +347,7 @@ end
         )
         return order
     end
-    length(Js) > 2 || copies(slow) || return nothing
+    length(Js) > 2 || copies(slow) || return FirstOrderSpectrum(jacobian)
     unrotated = findall(i -> !rotated(natural[i]), eachindex(hvs))
     total(xs) = sum(x -> exponents(x, slow(x)), xs; init=0)
     unrotated_exponents = total(filter(!rotated, families))
@@ -349,12 +355,8 @@ end
     harmonics = Num[hv.ω for hv in hvs]
     reference, spacing = copy_spacing(substitute_all(harmonics, rules))
     quadratures = map(findall(hv -> hv.kind == CosineQuadrature, hvs)) do c
-        q = findfirst(hvs) do hv
-            return hv.kind == SineQuadrature &&
-                   isequal(hv.natural_variable, hvs[c].natural_variable) &&
-                   isequal(hv.ω, hvs[c].ω)
-        end
-        isnothing(q) && throw(
+        q = harmonic_partner(hvs, hvs[c])
+        iszero(q) && throw(
             ArgumentError("The cosine quadrature $(hvs[c].name) has no sine quadrature."),
         )
         return (c, q)
@@ -363,9 +365,9 @@ end
         (i, imaginary_partner(hvs, hvs[i])) for i in findall(hv -> hv.kind == RealPart, hvs)
     ]
     return PolynomialSpectrum(
-        _compile_matrix_wrapped(reduce(hcat, Js), sym_order; rules),
+        compile_matrix_wrapped(reduce(hcat, Js), sym_order; rules),
         length(Js) - 1,
-        _compile_matrix_wrapped(reshape(harmonics, :, 1), sym_order; rules),
+        compile_matrix_wrapped(reshape(harmonics, :, 1), sym_order; rules),
         reference,
         spacing,
         quadratures,
@@ -392,11 +394,12 @@ function stability_spectrum(eom::HarmonicEquation, jacobian, sym_order, rules)
     # natural equation of order `n`, `n` per real part, once its harmonic equations keep
     # that order (Hill's method); the other eigenvalues are copies. The slow flow keeps less,
     # and all its eigenvalues stand for exponents.
-    copies = any(x -> _family_exponents(eom, hvs, x, own[x], 1) < length(own[x]), families)
+    copies = any(x -> family_exponents(eom, hvs, x, own[x], 1) < length(own[x]), families)
     # the eigenvalues of a first-order Jacobian without copies are the exponents
     slow_order(eom) <= 1 && !copies && return FirstOrderSpectrum(jacobian)
-    poly = _build_polynomial_spectrum(eom, sym_order, rules, hvs, natural, families, own)
-    return isnothing(poly) ? FirstOrderSpectrum(jacobian) : poly
+    return build_polynomial_spectrum(
+        eom, jacobian, sym_order, rules, hvs, natural, families, own
+    )
 end
 
 "The order of the natural equation of `x`, a variable or a complex variable of `diff_eq`."

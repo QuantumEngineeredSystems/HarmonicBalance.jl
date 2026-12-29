@@ -1,8 +1,8 @@
-const _SQRT2 = sqrt(2.0)
-const _INV_SQRT2 = 1.0 / sqrt(2.0)
+const SQRT2 = sqrt(2.0)
+const INV_SQRT2 = 1.0 / sqrt(2.0)
 
-function _compute_dft_range!(
-    ws::_CertWorkspace, ctx::_CertPointContext, n::Int, k_lo::Int, k_hi::Int
+function compute_dft_range!(
+    ws::CertificationWorkspace, ctx::CertificationPointContext, n::Int, k_lo::Int, k_hi::Int
 )
     k_lo <= k_hi || return nothing
     rows = (k_lo + 1):(k_hi + 1)
@@ -54,8 +54,8 @@ function _compute_dft_range!(
     return nothing
 end
 
-function _prepare_synth_coeffs!(
-    ws::_CertWorkspace, a_cur::Matrix{ComplexF64}, n::Int, M_cert::Int, N_fft::Int
+function prepare_synthesis_coefficients!(
+    ws::CertificationWorkspace, a_cur::Matrix{ComplexF64}, n::Int, M_cert::Int, N_fft::Int
 )::Int
     max_k = 0
     @inbounds for j in 1:n, k in M_cert:-1:0
@@ -75,7 +75,7 @@ function _prepare_synth_coeffs!(
     return max_k
 end
 
-@inline function _synthesize_state!(
+@inline function synthesize_state!(
     x_dx::Vector{Float64},
     ddx_t::Vector{Float64},
     a_cur::Matrix{ComplexF64},
@@ -113,11 +113,11 @@ end
 
 # Residual-only assembly: evaluates N_eval_interp (no Jacobian), computes DFT only for
 # rows 0:M_cert and n columns, and writes ws.F_R_vec.
-function _assemble_fourier_residual!(
-    v::_ODEVerifier,
-    ws::_CertWorkspace,
+function assemble_fourier_residual!(
+    v::ODEVerifier,
+    ws::CertificationWorkspace,
     a_cur::Matrix{ComplexF64},
-    ctx::_CertPointContext,
+    ctx::CertificationPointContext,
     swept_vals::Vector{Float64},
 )
     n = v.n
@@ -142,12 +142,12 @@ function _assemble_fourier_residual!(
         tp_buf[1 + i] = swept_vals[i]
     end
 
-    max_k = _prepare_synth_coeffs!(ws, a_cur, n, M_cert, N_fft)
+    max_k = prepare_synthesis_coefficients!(ws, a_cur, n, M_cert, N_fft)
 
     @inbounds for m in 0:(N_fft - 1)
         tp_buf[1] = m * dt
         mp1 = m + 1
-        _synthesize_state!(
+        synthesize_state!(
             x_dx,
             ddx_t,
             a_cur,
@@ -204,8 +204,8 @@ function _assemble_fourier_residual!(
             fr = hat_res_re[k + 1, i]
             fi = hat_res_im[k + 1, i]
             if muladd(fr, fr, fi * fi) > 1e-30
-                F_R_vec[rc + i] = _SQRT2 * fr
-                F_R_vec[rs + i] = _SQRT2 * fi
+                F_R_vec[rc + i] = SQRT2 * fr
+                F_R_vec[rs + i] = SQRT2 * fi
             else
                 F_R_vec[rc + i] = 0.0
                 F_R_vec[rs + i] = 0.0
@@ -215,11 +215,11 @@ function _assemble_fourier_residual!(
     return nothing
 end
 
-function _assemble_fourier_system!(
-    v::_ODEVerifier,
-    ws::_CertWorkspace,
+function assemble_fourier_system!(
+    v::ODEVerifier,
+    ws::CertificationWorkspace,
     a_cur::Matrix{ComplexF64},
-    ctx::_CertPointContext,
+    ctx::CertificationPointContext,
     swept_vals::Vector{Float64};
     full_dft::Bool=true,
 )
@@ -249,12 +249,12 @@ function _assemble_fourier_system!(
         tp_buf[1 + i] = swept_vals[i]
     end
 
-    max_k = _prepare_synth_coeffs!(ws, a_cur, n, M_cert, N_fft)
+    max_k = prepare_synthesis_coefficients!(ws, a_cur, n, M_cert, N_fft)
 
     @inbounds for m in 0:(N_fft - 1)
         tp_buf[1] = m * dt
         mp1 = m + 1
-        _synthesize_state!(
+        synthesize_state!(
             x_dx,
             ddx_t,
             a_cur,
@@ -287,7 +287,7 @@ function _assemble_fourier_system!(
     end
 
     K_hi = full_dft ? Kmax : min(Kmax, 2 * M_cert)
-    _compute_dft_range!(ws, ctx, n, 0, K_hi)
+    compute_dft_range!(ws, ctx, n, 0, K_hi)
 
     F_hat = ws.F_hat
     Q_x = ws.Q_x
@@ -304,8 +304,8 @@ function _assemble_fourier_system!(
         rs = 2 * k * n
         for i in 1:n
             fk = F_hat[k + 1, i]
-            F_R_vec[rc + i] = _SQRT2 * real(fk)
-            F_R_vec[rs + i] = _SQRT2 * imag(fk)
+            F_R_vec[rc + i] = SQRT2 * real(fk)
+            F_R_vec[rs + i] = SQRT2 * imag(fk)
         end
     end
 
@@ -320,8 +320,8 @@ function _assemble_fourier_system!(
             rs = 2 * k * n
             for i in 1:n
                 p = Q_x[k + 1, i, j]
-                DF_R[rc + i, j] = _SQRT2 * real(p)
-                DF_R[rs + i, j] = _SQRT2 * imag(p)
+                DF_R[rc + i, j] = SQRT2 * real(p)
+                DF_R[rs + i, j] = SQRT2 * imag(p)
             end
         end
     end
@@ -339,8 +339,8 @@ function _assemble_fourier_system!(
                 pdx = Q_dx[l + 1, i, j]
                 d_re = real(px) + lw * imag(pdx)
                 d_im = -imag(px) + lw * real(pdx)
-                DF_R[i, cc + j] = _SQRT2 * d_re
-                DF_R[i, cs + j] = -_SQRT2 * d_im
+                DF_R[i, cc + j] = SQRT2 * d_re
+                DF_R[i, cs + j] = -SQRT2 * d_im
             end
             # Rows k = 1:M_cert
             for k in 1:M_cert
@@ -352,8 +352,8 @@ function _assemble_fourier_system!(
                 is_diag = k == l
                 for i in 1:n
                     # P = D(+k, +l)
-                    qx_p = _hmode3(Q_x, dk_p, i, j)
-                    qdx_p = _hmode3(Q_dx, dk_p, i, j)
+                    qx_p = hermitian_mode(Q_x, dk_p, i, j)
+                    qdx_p = hermitian_mode(Q_dx, dk_p, i, j)
                     pr = real(qx_p) - lw * imag(qdx_p)
                     pi_ = imag(qx_p) + lw * real(qdx_p)
                     if is_diag
@@ -381,7 +381,7 @@ function _assemble_fourier_system!(
     return nothing
 end
 
-function _apply_newton_step!(
+function apply_newton_step!(
     a_dst::Matrix{ComplexF64},
     a_src::Matrix{ComplexF64},
     da::Vector{Float64},
@@ -389,7 +389,7 @@ function _apply_newton_step!(
     n::Int,
     M_cert::Int,
 )
-    s_inv2 = step * _INV_SQRT2
+    s_inv2 = step * INV_SQRT2
     @inbounds for j in 1:n
         val0 = real(a_src[1, j]) - step * da[j]
         a_dst[1, j] = abs(val0) > 1e-15 ? complex(val0) : 0.0im
@@ -406,10 +406,10 @@ function _apply_newton_step!(
     return nothing
 end
 
-function _fourier_newton_refine!(
-    v::_ODEVerifier,
-    ws::_CertWorkspace,
-    ctx::_CertPointContext,
+function fourier_newton_refine!(
+    v::ODEVerifier,
+    ws::CertificationWorkspace,
+    ctx::CertificationPointContext,
     swept_vals::Vector{Float64};
     maxiter::Int=15,
     tol::Float64=1e-10,
@@ -420,7 +420,7 @@ function _fourier_newton_refine!(
     K_newton = min(Kmax, 2 * M_cert)
 
     copyto!(ws.a_cur, ws.a_bar)
-    _assemble_fourier_system!(v, ws, ws.a_cur, ctx, swept_vals; full_dft=false)
+    assemble_fourier_system!(v, ws, ws.a_cur, ctx, swept_vals; full_dft=false)
     df_fresh = true
 
     # Stage 1a: Lyapunov-Schmidt tail warm-start (up to 2 frozen-kept steps) in real Fourier basis.
@@ -479,8 +479,8 @@ function _fourier_newton_refine!(
                 da[idx] = F_tail[ti]
             end
             copyto!(F_R_backup, F_R_vec)
-            _apply_newton_step!(ws.a_next, ws.a_cur, da, step, n, M_cert)
-            _assemble_fourier_residual!(v, ws, ws.a_next, ctx, swept_vals)
+            apply_newton_step!(ws.a_next, ws.a_cur, da, step, n, M_cert)
+            assemble_fourier_residual!(v, ws, ws.a_next, ctx, swept_vals)
             new_tail_sq = 0.0
             @inbounds for idx in tail_idx
                 v_i = F_R_vec[idx]
@@ -507,7 +507,7 @@ function _fourier_newton_refine!(
     while res_norm >= tol && full_iters < maxiter
         if !lu_ready
             if !have_df
-                _assemble_fourier_system!(v, ws, ws.a_cur, ctx, swept_vals; full_dft=false)
+                assemble_fourier_system!(v, ws, ws.a_cur, ctx, swept_vals; full_dft=false)
                 df_fresh = true
                 have_df = true
                 res_norm = sqrt(sum(abs2, F_R_vec))
@@ -528,8 +528,8 @@ function _fourier_newton_refine!(
         step = da_norm > 1.0 ? 1.0 / da_norm : 1.0
 
         copyto!(F_R_backup, F_R_vec)
-        _apply_newton_step!(ws.a_next, ws.a_cur, da, step, n, M_cert)
-        _assemble_fourier_residual!(v, ws, ws.a_next, ctx, swept_vals)
+        apply_newton_step!(ws.a_next, ws.a_cur, da, step, n, M_cert)
+        assemble_fourier_residual!(v, ws, ws.a_next, ctx, swept_vals)
         new_res = sqrt(sum(abs2, F_R_vec))
 
         if new_res > 5.0 * res_norm + 1e-8
@@ -541,8 +541,8 @@ function _fourier_newton_refine!(
                 continue
             end
             step *= 0.5
-            _apply_newton_step!(ws.a_next, ws.a_cur, da, step, n, M_cert)
-            _assemble_fourier_residual!(v, ws, ws.a_next, ctx, swept_vals)
+            apply_newton_step!(ws.a_next, ws.a_cur, da, step, n, M_cert)
+            assemble_fourier_residual!(v, ws, ws.a_next, ctx, swept_vals)
             new_res = sqrt(sum(abs2, F_R_vec))
         end
 
@@ -550,9 +550,9 @@ function _fourier_newton_refine!(
         df_fresh = false
         # Divergence guard: sum of |a_k| over k in -M_cert:M_cert
         @inbounds for j in 1:n
-            s = _fast_abs(ws.a_cur[1, j])
+            s = fast_abs(ws.a_cur[1, j])
             for k in 1:M_cert
-                s += 2.0 * _fast_abs(ws.a_cur[k + 1, j])
+                s += 2.0 * fast_abs(ws.a_cur[k + 1, j])
             end
             s > 1e3 && return false
         end
@@ -573,28 +573,28 @@ function _fourier_newton_refine!(
     res_norm < max(1e-8, 100.0 * tol) || return false
     # Assemble exact full-bandwidth Fourier system at the converged orbit for rigorous bounds
     if !df_fresh
-        _assemble_fourier_system!(v, ws, ws.a_cur, ctx, swept_vals; full_dft=true)
+        assemble_fourier_system!(v, ws, ws.a_cur, ctx, swept_vals; full_dft=true)
     elseif K_newton < Kmax
-        _compute_dft_range!(ws, ctx, n, K_newton + 1, Kmax)
+        compute_dft_range!(ws, ctx, n, K_newton + 1, Kmax)
     end
     return true
 end
 
-function _orbit_distance(a1::Matrix{ComplexF64}, a2::Matrix{ComplexF64})
+function orbit_distance(a1::Matrix{ComplexF64}, a2::Matrix{ComplexF64})
     nr1, nc = size(a1)
     nr2 = size(a2, 1)
     nr_min = min(nr1, nr2)
     d = 0.0
     @inbounds for j in 1:nc
-        d += _fast_abs(a1[1, j] - a2[1, j])
+        d += fast_abs(a1[1, j] - a2[1, j])
         for k in 2:nr_min
-            d += 2.0 * _fast_abs(a1[k, j] - a2[k, j])
+            d += 2.0 * fast_abs(a1[k, j] - a2[k, j])
         end
         for k in (nr_min + 1):nr1
-            d += 2.0 * _fast_abs(a1[k, j])
+            d += 2.0 * fast_abs(a1[k, j])
         end
         for k in (nr_min + 1):nr2
-            d += 2.0 * _fast_abs(a2[k, j])
+            d += 2.0 * fast_abs(a2[k, j])
         end
     end
     return d

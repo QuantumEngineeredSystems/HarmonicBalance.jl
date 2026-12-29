@@ -12,13 +12,13 @@ using QuestBase:
     d,
     remove_brackets,
     CosineQuadrature,
-    SineQuadrature,
     ZeroHarmonic,
     RealPart,
-    ImaginaryPart,
     imaginary_partner,
+    harmonic_partner,
     LimitCycleFrequency,
     get_Jacobian,
+    NoSource,
     source,
     source_type
 
@@ -43,7 +43,7 @@ using Random: Random # for setting seed
 
 using DifferentiationInterface: DifferentiationInterface, Constant
 using NearestNeighbors: KDTree, nn
-using BijectiveHilbert: BijectiveHilbert, Simple2D, encode_hilbert
+using BijectiveHilbert: Simple2D, encode_hilbert
 using HomotopyContinuation: HomotopyContinuation
 using StraightLinePrograms: StraightLinePrograms
 using CertifiedIntervals:
@@ -202,10 +202,13 @@ export follow_branch
 # Error hint for extensions stubs
 function __init__()
     Base.Experimental.register_error_hint(
-        _error_hinter("OrdinaryDiffEqTsit5", :TimeEvolution, follow_branch), MethodError
+        extension_error_hinter("OrdinaryDiffEqTsit5", :TimeEvolution, follow_branch),
+        MethodError,
     )
     Base.Experimental.register_error_hint(
-        _error_hinter("SteadyStateDiffEq", :SteadyStateDiffEqExt, steady_state_sweep),
+        extension_error_hinter(
+            "SteadyStateDiffEq", :SteadyStateDiffEqExt, steady_state_sweep
+        ),
         MethodError,
     )
     for func in [
@@ -216,7 +219,7 @@ function __init__()
         plot_1D_solutions_branch,
     ]
         Base.Experimental.register_error_hint(
-            _error_hinter(("Plots", "Latexify"), :PlotsExt, func), MethodError
+            extension_error_hinter(("Plots", "Latexify"), :PlotsExt, func), MethodError
         )
     end
     return nothing

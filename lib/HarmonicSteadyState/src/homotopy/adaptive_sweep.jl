@@ -240,6 +240,68 @@ function adaptive_subdivide!(
     return n_skipped
 end
 
+adaptive_storage_eltype(::Type{Float64}) = PhysicalPointSolutions
+adaptive_storage_eltype(::Type{ComplexF64}) = Vector{Vector{ComplexF64}}
+
+convert_adaptive_point(::Type{Float64}, pt::PhysicalPointSolutions) = pt
+function convert_adaptive_point(::Type{ComplexF64}, pt)
+    return Vector{ComplexF64}[ComplexF64.(s) for s in pt if all(isfinite, s)]
+end
+
+finalize_adaptive_solutions(solutions::Array{PhysicalPointSolutions}) = solutions
+function finalize_adaptive_solutions(solutions::Array{Vector{Vector{ComplexF64}}})
+    return pad_solutions(solutions)
+end
+
+function run_adaptive_typed(
+    ws::SlabWorkspace{F},
+    prob::HomotopyContinuationProblem,
+    method::AdaptiveSweep,
+    input_array::AbstractArray{<:AbstractVector,D},
+    anchor_cis::Vector{CartesianIndex{D}},
+    anchor_sols,
+    anchor_cert::CompletenessCertificate,
+    mid_ci::CartesianIndex{D},
+    slab_slp::JointSlabSLP,
+    pars::Vector{Vector{Float64}},
+    stability_ws::AbstractStabilityWorkspace,
+    im_tol::Float64,
+) where {F<:PointFloat,D}
+    sz = size(input_array)
+    S = adaptive_storage_eltype(F)
+    solutions = Array{S,D}(undef, sz)
+    filled = fill(false, sz)
+    for (idx, ci) in enumerate(anchor_cis)
+        solutions[ci] = convert_adaptive_point(F, anchor_sols[idx])
+        filled[ci] = true
+    end
+    leaf_cis = CartesianIndex{D}[]
+    guesses::Vector{Vector{F}} = extract_point_guesses(F, solutions[mid_ci])
+    n_skipped = adaptive_subdivide!(
+        ws,
+        solutions,
+        filled,
+        leaf_cis,
+        slab_slp,
+        prob.jacobian,
+        pars,
+        guesses,
+        method.param_tol,
+        stability_ws,
+    )
+    unique!(leaf_cis)
+    leaf_cert = anchor_cert
+    if !isempty(leaf_cis)
+        leaf_sols, leaf_cert = solve_solutions(
+            prob, method.method, [input_array[ci] for ci in leaf_cis], im_tol
+        )
+        for (idx, ci) in enumerate(leaf_cis)
+            solutions[ci] = convert_adaptive_point(F, leaf_sols[idx])
+        end
+    end
+    return finalize_adaptive_solutions(solutions), leaf_cert, leaf_cis, n_skipped
+end
+
 function solve_adaptive_sweep(
     prob::HomotopyContinuationProblem,
     method::AdaptiveSweep,
@@ -247,16 +309,16 @@ function solve_adaptive_sweep(
     im_tol::Float64=DEFAULT_IM_TOL,
 ) where {D}
     if !(D in (1, 2)) || length(input_array) <= 4
-        return _solve_solutions(prob, method.method, input_array, im_tol)
+        return solve_solutions(prob, method.method, input_array, im_tol)
     end
     # Require real, finite, monotone swept parameter grids for sound slab containment
     swept_vals = collect(values(prob.swept_parameters))
     if !all(v -> all(x -> isreal(x) && isfinite(real(x)), v), swept_vals)
-        return _solve_solutions(prob, method.method, input_array, im_tol)
+        return solve_solutions(prob, method.method, input_array, im_tol)
     end
     pars = [Float64.(real.(v)) for v in swept_vals]
     if !all(p -> issorted(p) || issorted(p; rev=true), pars)
-        return _solve_solutions(prob, method.method, input_array, im_tol)
+        return solve_solutions(prob, method.method, input_array, im_tol)
     end
 
     slab_slp = build_joint_slab_slp(prob, prob.swept_parameters, prob.fixed_parameters)
@@ -281,7 +343,7 @@ function solve_adaptive_sweep(
     end
 
     anchor_inputs = [input_array[ci] for ci in anchor_cis]
-    anchor_sols, anchor_cert = _solve_solutions(prob, method.method, anchor_inputs, im_tol)
+    anchor_sols, anchor_cert = solve_solutions(prob, method.method, anchor_inputs, im_tol)
     is_phys = anchor_sols isa Array{PhysicalPointSolutions}
     has_orbits = is_phys && any(ps -> !isempty(ps.orbit_sizes), anchor_sols)
     # Fall back to direct solve if anchor tracking had infinity/failures, symmetry orbit
@@ -291,80 +353,41 @@ function solve_adaptive_sweep(
         anchor_cert.at_infinity > 0 ||
         anchor_cert.failed > 0 ||
         anchor_cert.unresolved_collisions > 0
-        return _solve_solutions(prob, method.method, input_array, im_tol)
+        return solve_solutions(prob, method.method, input_array, im_tol)
     end
 
-    jac = prob.jacobian
-    do_stab =
-        method.check_stability &&
-        slab_slp.is_real &&
-        jac isa CompiledImplicitJacobian &&
-        !jac.is_complex &&
-        jac.n == slab_slp.n
-    stability_ws = do_stab ? LyapunovStabilityWorkspace(jac) : NoStabilityCheck()
+    stability_ws = make_stability_workspace(method.check_stability, slab_slp, prob.jacobian)
 
-    filled = fill(false, sz)
-    leaf_cis = CartesianIndex{D}[]
-    n_skipped = 0
-
-    if is_phys
-        solutions = Array{PhysicalPointSolutions,D}(undef, sz)
-        for (idx, ci) in enumerate(anchor_cis)
-            solutions[ci] = anchor_sols[idx]
-            filled[ci] = true
-        end
-        n_skipped = adaptive_subdivide!(
+    out_sols, leaf_cert, leaf_cis, n_skipped = if is_phys
+        run_adaptive_typed(
             SlabWorkspace(Float64, slab_slp),
-            solutions,
-            filled,
-            leaf_cis,
+            prob,
+            method,
+            input_array,
+            anchor_cis,
+            anchor_sols,
+            anchor_cert,
+            mid_ci,
             slab_slp,
-            jac,
             pars,
-            extract_point_guesses(Float64, solutions[mid_ci]),
-            method.param_tol,
             stability_ws,
+            im_tol,
         )
-        unique!(leaf_cis)
-        leaf_cert = anchor_cert
-        if !isempty(leaf_cis)
-            leaf_sols, leaf_cert = _solve_solutions(
-                prob, method.method, [input_array[ci] for ci in leaf_cis], im_tol
-            )
-            for (idx, ci) in enumerate(leaf_cis)
-                solutions[ci] = leaf_sols[idx]
-            end
-        end
-        out_sols = solutions
     else
-        solutions = Array{Vector{Vector{ComplexF64}},D}(undef, sz)
-        for (idx, ci) in enumerate(anchor_cis)
-            solutions[ci] = [ComplexF64.(s) for s in anchor_sols[idx] if all(isfinite, s)]
-            filled[ci] = true
-        end
-        n_skipped = adaptive_subdivide!(
+        run_adaptive_typed(
             SlabWorkspace(ComplexF64, slab_slp),
-            solutions,
-            filled,
-            leaf_cis,
+            prob,
+            method,
+            input_array,
+            anchor_cis,
+            anchor_sols,
+            anchor_cert,
+            mid_ci,
             slab_slp,
-            jac,
             pars,
-            solutions[mid_ci],
-            method.param_tol,
             stability_ws,
+            im_tol,
         )
-        unique!(leaf_cis)
-        leaf_cert = anchor_cert
-        if !isempty(leaf_cis)
-            leaf_sols, leaf_cert = _solve_solutions(
-                prob, method.method, [input_array[ci] for ci in leaf_cis], im_tol
-            )
-            for (idx, ci) in enumerate(leaf_cis)
-                solutions[ci] = [ComplexF64.(s) for s in leaf_sols[idx] if all(isfinite, s)]
-            end
-        end
-        out_sols = pad_solutions(solutions)
     end
 
     n_solved = length(anchor_cis) + length(leaf_cis)

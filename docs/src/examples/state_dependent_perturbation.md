@@ -212,7 +212,7 @@ plot_phase_diagram(result_ωλ_antisym; class=["stable", "not_zero"])
 We filter the non-zero amplitude solution and store it in a matrix ``A``:
 
 ````@example state_dependent_perturbation
-branch_mat = findfirst.(HSS._get_mask(result_ωλ_antisym, ["stable", "not_zero"], []))
+branch_mat = findfirst.(HSS.class_mask(result_ωλ_antisym, ["stable", "not_zero"], []))
 A = map(CartesianIndices(result_ωλ_antisym.solutions)) do idx
     branch = branch_mat[idx]
     if isnothing(branch)

@@ -22,7 +22,7 @@ plots the amplitude of the first quadratures multiplied by 2.
 
 Default behaviour is to plot stable solutions as full lines, unstable as dashed.
 
-If a sweep in two parameters were done, i.e., `dimension(res)==2`, a one dimensional cut can
+If a sweep in two parameters were done, i.e., `ndims(res.solutions) == 2`, a one dimensional cut can
 be plotted by using the keyword `cut` were it takes a `Pair{Num, Float}` type entry.
 For example, `plot(res, y="sqrt(u1^2+v1^2), cut=(λ => 0.2))` plots a cut at `λ = 0.2`.
 
@@ -38,12 +38,12 @@ function Plots.plot(
     res::Result{D,S,P}, varargs...; cut=Pair(missing, missing), kwargs...
 )::Plots.Plot where {D,S,P}
     if D == 1
-        plot1D(res, varargs...; _set_Plots_default..., kwargs...)
+        plot1D(res, varargs...; DEFAULT_PLOT_OPTIONS..., kwargs...)
     elseif D == 2
         if ismissing(cut.first)
-            plot2D(res, varargs...; _set_Plots_default..., kwargs...)
+            plot2D(res, varargs...; DEFAULT_PLOT_OPTIONS..., kwargs...)
         else
-            plot2D_cut(res, varargs...; cut=cut, _set_Plots_default..., kwargs...)
+            plot2D_cut(res, varargs...; cut=cut, DEFAULT_PLOT_OPTIONS..., kwargs...)
         end
     else
         error("Data dimension ", D, " not supported")
@@ -56,15 +56,26 @@ $(TYPEDSIGNATURES)
 Similar to `plot` but adds a plot onto an existing plot.
 """
 function Plots.plot!(res::Result, varargs...; kwargs...)::Plots.Plot
-    return plot(res, varargs...; add=true, _set_Plots_default..., kwargs...)
+    return plot(res, varargs...; add=true, DEFAULT_PLOT_OPTIONS..., kwargs...)
 end
 
 # return true if p already has a label for branch index idx
-function _is_labeled(p::Plots.Plot, idx::Int64)
+function is_branch_labeled(p::Plots.Plot, idx::Int64)
     return in(string(idx), [sub[:label] for sub in p.series_list])
 end
 
-function _collect_plot1d_physical_segments(
+function plot_default_classes(
+    plot_fn, res::Result; not_class=[], add=false, kwargs...
+)::Plots.Plot
+    if not_class == [] # plot stable full, unstable dashed
+        p = plot_fn(res; class=["physical", "stable"], add, kwargs...)
+        plot_fn(res; class="physical", not_class="stable", add=true, style=:dash, kwargs...)
+        return p
+    end
+    return plot_fn(res; class="physical", not_class, add, kwargs...)
+end
+
+function collect_plot1d_physical_segments(
     res::Result{1},
     fx::FX,
     fy::FY,
@@ -84,9 +95,9 @@ function _collect_plot1d_physical_segments(
             buf[n_vars + p_i] = Float64(real(pars[p_i][i]))
         end
         for s in 1:length(ps)
-            bid = HarmonicSteadyState._branch_id_at_slot(ps, s)
+            bid = HarmonicSteadyState.branch_id_at_slot(ps, s)
             bid in branch_set || continue
-            HarmonicSteadyState._slot_in_classes(pos_cls, neg_cls, i, s) || continue
+            HarmonicSteadyState.slot_in_classes(pos_cls, neg_cls, i, s) || continue
             col = ps[s]
             @inbounds for j in 1:n_vars
                 buf[j] = col[j]
@@ -118,23 +129,7 @@ function plot1D(
     kwargs...,
 )::Plots.Plot where {D}
     if class == "default"
-        args = [:x => x, :y => y, :branches => branches]
-        if not_class == [] # plot stable full, unstable dashed
-            p = plot1D(res; args..., class=["physical", "stable"], add, kwargs...)
-            plot1D(
-                res;
-                args...,
-                class="physical",
-                not_class="stable",
-                add=true,
-                style=:dash,
-                kwargs...,
-            )
-            return p
-        else
-            p = plot1D(res; args..., not_class, class="physical", add, kwargs...)
-            return p
-        end
+        return plot_default_classes(plot1D, res; x, y, branches, not_class, add, kwargs...)
     end
 
     D != 1 && error("The results are two dimensional. Consider using the `cut` keyword.")
@@ -145,15 +140,15 @@ function plot1D(
     if res.solutions isa Vector{HarmonicSteadyState.PhysicalPointSolutions} &&
         length(branches) > 64
         p = add ? Plots.plot!() : Plots.plot()
-        fx = HarmonicSteadyState._real_scalar_evaluator(
-            HarmonicSteadyState._build_substituted(x, res)
+        fx = HarmonicSteadyState.real_scalar_evaluator(
+            HarmonicSteadyState.build_substituted(x, res)
         )
-        fy = HarmonicSteadyState._real_scalar_evaluator(
-            HarmonicSteadyState._build_substituted(y, res)
+        fy = HarmonicSteadyState.real_scalar_evaluator(
+            HarmonicSteadyState.build_substituted(y, res)
         )
-        pos_cls, neg_cls = HarmonicSteadyState._resolve_class_masks(res, class, not_class)
+        pos_cls, neg_cls = HarmonicSteadyState.resolve_class_masks(res, class, not_class)
         branch_set = Set{Int}(branches)
-        seg_x, seg_y = _collect_plot1d_physical_segments(
+        seg_x, seg_y = collect_plot1d_physical_segments(
             res, fx, fy, pos_cls, neg_cls, branch_set
         )
         xs = Float64[]
@@ -197,7 +192,7 @@ function plot1D(
 
     # reformat and project onto real, warning if needed
     branch_data = [
-        _realify(getindex.(Y, i); warning="branch " * string(k)) for
+        realify(getindex.(Y, i); warning="branch " * string(k)) for
         (i, k) in enumerate(branches)
     ]
 
@@ -207,9 +202,9 @@ function plot1D(
     # colouring is matched to branch index - matched across plots
     for k in findall(x -> !all(isnan.(x)), branch_data) # skip NaN branch_data
         global_index = branches[k]
-        lab = _is_labeled(p, global_index) ? nothing : global_index
+        lab = is_branch_labeled(p, global_index) ? nothing : global_index
         Plots.plot!(
-            _realify(getindex.(X, k)),
+            realify(getindex.(X, k)),
             branch_data[k];
             color=k,
             label=lab,
@@ -239,7 +234,7 @@ function plot2D(
 
     ylab, xlab = get_labels(res)
     return p = plot!(
-        map(_realify, [real.(Y), real.(X), Z])...;
+        map(realify, [real.(Y), real.(X), Z])...;
         st=:surface,
         color=:blue,
         opacity=0.5,
@@ -255,23 +250,7 @@ function plot2D_cut(
     res::Result; y::String, cut::Pair, class="default", not_class=[], add=false, kwargs...
 )
     if class == "default"
-        if not_class == [] # plot stable full, unstable dashed
-            p = plot2D_cut(res; y, cut=cut, class=["physical", "stable"], add, kwargs...)
-            plot2D_cut(
-                res;
-                y,
-                cut=cut,
-                class="physical",
-                not_class="stable",
-                add=true,
-                style=:dash,
-                kwargs...,
-            )
-            return p
-        else
-            p = plot2D_cut(res; y, cut=cut, not_class, class="physical", add, kwargs...)
-            return p
-        end
+        return plot_default_classes(plot2D_cut, res; y, cut, not_class, add, kwargs...)
     end
 
     cut_par, cut_value = cut
@@ -295,7 +274,7 @@ function plot2D_cut(
     X = swept_parameter(res, other_par)
 
     branch_data = [
-        _realify(getindex.(branches, i); warning="branch " * string(k)) for
+        realify(getindex.(branches, i); warning="branch " * string(k)) for
         (i, k) in enumerate(1:branch_count(res))
     ]
 
@@ -304,10 +283,10 @@ function plot2D_cut(
 
     # colouring is matched to branch index - matched across plots
     for k in findall(branch -> !all(isnan.(branch)), branch_data) # skip NaN branches but keep indices
-        l = _is_labeled(p, k) ? nothing : k
+        l = is_branch_labeled(p, k) ? nothing : k
         Plots.plot!(
             real.(X),
-            _realify(getindex.(branches, k));
+            realify(getindex.(branches, k));
             color=k,
             label=l,
             xlabel=latexify(string(other_par)),
@@ -342,10 +321,10 @@ function HarmonicSteadyState.plot_phase_diagram(
     res::Result{D}; kwargs...
 )::Plots.Plot where {D}
     if D == 1
-        plot_phase_diagram_1D(res; _set_Plots_default..., kwargs...)
+        plot_phase_diagram_1D(res; DEFAULT_PLOT_OPTIONS..., kwargs...)
     elseif D == 2
         plot_phase_diagram_2D(
-            res; _set_Plots_default..., legend_position=:topright, kwargs...
+            res; DEFAULT_PLOT_OPTIONS..., legend_position=:topright, kwargs...
         )
     else
         error("Data dimension ", D, " not supported")
@@ -454,28 +433,9 @@ function HarmonicSteadyState.plot_spaghetti(
     end
 
     if class == "default"
-        if not_class == [] # plot stable full, unstable dashed
-            p = HarmonicSteadyState.plot_spaghetti(
-                res; x, y, z, class=["physical", "stable"], add, kwargs...
-            )
-            HarmonicSteadyState.plot_spaghetti(
-                res;
-                x,
-                y,
-                z,
-                class="physical",
-                not_class="stable",
-                add=true,
-                style=:dash,
-                kwargs...,
-            )
-            return p
-        else
-            p = HarmonicSteadyState.plot_spaghetti(
-                res; x, y, z, class="physical", not_class, add, kwargs...
-            )
-            return p
-        end
+        return plot_default_classes(
+            HarmonicSteadyState.plot_spaghetti, res; x, y, z, not_class, add, kwargs...
+        )
     end
 
     is_variable(res, x)
@@ -489,18 +449,18 @@ function HarmonicSteadyState.plot_spaghetti(
     p = add ? Plots.plot!() : Plots.plot()
 
     branch_data = [
-        _realify(getindex.(X, i); warning="branch " * string(k)) for
+        realify(getindex.(X, i); warning="branch " * string(k)) for
         (i, k) in enumerate(1:branch_count(res))
     ]
 
     # colouring is matched to branch index - matched across plots
     for k in findall(x -> !all(isnan.(x)), branch_data) # skip NaN branches but keep indices
-        l = _is_labeled(p, k) ? nothing : k
+        l = is_branch_labeled(p, k) ? nothing : k
         Plots.plot!(
-            _realify(getindex.(X, k)),
-            _realify(getindex.(Y, k)),
+            realify(getindex.(X, k)),
+            realify(getindex.(Y, k)),
             real.(Z);
-            _set_Plots_default...,
+            DEFAULT_PLOT_OPTIONS...,
             color=k,
             label=l,
             xlabel=latexify(x),

@@ -28,7 +28,7 @@ end
 @testset "KDTree large-branch sorting (1D and 2D, with NaN padding)" begin
     using Random: MersenneTwister, randperm
     rng = MersenneTwister(123)
-    B = 80 # exceeds _KDTREE_SORT_THRESHOLD
+    B = 80 # exceeds KDTREE_SORT_THRESHOLD
     nvars = 4
     base = [randn(rng, ComplexF64, nvars) for _ in 1:B]
 

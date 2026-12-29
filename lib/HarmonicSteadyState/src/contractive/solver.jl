@@ -616,8 +616,8 @@ function solve_contractive_sweep(
     unver = zeros(Int, n_pts)
     margins = fill(Inf, n_pts)
 
-    nt = _worker_count(HC.executor(method.run), n_pts)
-    _run_chunks!(n_pts; nt, single_thread_blas=true) do lo, hi
+    nt = worker_count(HC.executor(method.run), n_pts)
+    run_chunks!(n_pts; nt, single_thread_blas=true) do lo, hi
         ws = ContractiveTaskWorkspace(model)
         for idx in lo:hi
             ps, lv, uv, mg = solve_contractive_point!(model, ws, input_array[idx], method)

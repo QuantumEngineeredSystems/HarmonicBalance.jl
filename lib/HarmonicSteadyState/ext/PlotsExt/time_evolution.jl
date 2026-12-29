@@ -54,7 +54,7 @@ function HarmonicSteadyState.plot_1D_solutions_branch(
         linestyle=:dash,
         c=:gray,
         label=sweep * " sweep",
-        _set_Plots_default...,
+        DEFAULT_PLOT_OPTIONS...,
         kwargs...,
     )
     return p

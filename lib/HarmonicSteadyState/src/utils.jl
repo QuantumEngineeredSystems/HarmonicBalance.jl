@@ -1,4 +1,4 @@
-function _build_parameter_grid(
+function build_parameter_grid(
     sweeps::OrderedDict{Num,Vector{T}},
     fixed_parameters::OrderedDict{Num,T},
     permutation::Vector{Int},
@@ -20,13 +20,13 @@ function _build_parameter_grid(
     return out
 end
 
-function _build_parameter_grid(
+function build_parameter_grid(
     sweeps::OrderedDict, fixed_parameters::OrderedDict, permutation::Vector{Int}
 )
     sw, fx = promote_types(sweeps, fixed_parameters)
-    return _build_parameter_grid(sw, fx, permutation)
+    return build_parameter_grid(sw, fx, permutation)
 end
-function _to_ordered_dict(@nospecialize(x))::OrderedDict{Num,Any}
+function to_ordered_dict(@nospecialize(x))::OrderedDict{Num,Any}
     x isa OrderedDict{Num,Any} && return x
     d = OrderedDict{Num,Any}()
     if x isa Pair
@@ -54,7 +54,7 @@ function parameter_type(sweeps::AbstractDict, fixed_parameters::AbstractDict)
     return T
 end
 
-function _promote_types_typed(
+function promote_types_typed(
     ::Type{T}, sweeps::AbstractDict, fixed_parameters::AbstractDict
 ) where {T}
     promoted_sweeps = OrderedDict{Num,Vector{T}}()
@@ -70,9 +70,9 @@ end
 
 function promote_types(sweeps::AbstractDict, fixed_parameters::AbstractDict)
     T = parameter_type(sweeps, fixed_parameters)
-    T === Float64 && return _promote_types_typed(Float64, sweeps, fixed_parameters)
-    T === ComplexF64 && return _promote_types_typed(ComplexF64, sweeps, fixed_parameters)
-    return _promote_types_typed(T, sweeps, fixed_parameters)
+    T === Float64 && return promote_types_typed(Float64, sweeps, fixed_parameters)
+    T === ComplexF64 && return promote_types_typed(ComplexF64, sweeps, fixed_parameters)
+    return promote_types_typed(T, sweeps, fixed_parameters)
 end
 
 "Remove occurrences of `sweeps` elements from `fixed_parameters`."
@@ -85,7 +85,7 @@ function filter_duplicate_parameters(sweeps, fixed_parameters)
 end
 
 """ Project the array `a` into the real axis, warning if its contents are complex. """
-function _realify(a::Array{T}; warning="", im_tol::Float64=DEFAULT_IM_TOL) where {T<:Number}
+function realify(a::Array{T}; warning="", im_tol::Float64=DEFAULT_IM_TOL) where {T<:Number}
     warned = false
     a_real = similar(a, typeof(real(a[1])))
     for i in eachindex(a)
@@ -99,21 +99,21 @@ function _realify(a::Array{T}; warning="", im_tol::Float64=DEFAULT_IM_TOL) where
     return a_real
 end
 
-_realify(a::Array{Real}; warning="", im_tol::Float64=DEFAULT_IM_TOL) = a
+realify(a::Array{<:Real}; warning="", im_tol::Float64=DEFAULT_IM_TOL) = a
 
 function is_real(x; im_tol::Float64=DEFAULT_IM_TOL)
     return abs(imag(x)) / abs(real(x)) < im_tol || abs(x) < 1e-70
 end
 is_real(x::Array; im_tol::Float64=DEFAULT_IM_TOL) = is_real.(x; im_tol)
 
-_str_to_vec(s::Vector) = s
-_str_to_vec(s) = [s]
+ensure_string_vector(s::Vector) = s
+ensure_string_vector(s) = [s]
 
-_parse_expression(x::Expr)::Num = Symbolics.parse_expr_to_symbolic(x, @__MODULE__)
-_parse_expression(x::Symbol)::Num = Symbolics.parse_expr_to_symbolic(x, @__MODULE__)
-_parse_expression(x::String)::Num = _parse_expression(Meta.parse(x))
+parse_expression(x::Expr)::Num = Symbolics.parse_expr_to_symbolic(x, @__MODULE__)
+parse_expression(x::Symbol)::Num = Symbolics.parse_expr_to_symbolic(x, @__MODULE__)
+parse_expression(x::String)::Num = parse_expression(Meta.parse(x))
 
-@inline function _run_chunks!(
+@inline function run_chunks!(
     f::F, n_pts::Int; nt::Int=min(Threads.nthreads(), n_pts), single_thread_blas::Bool=false
 ) where {F}
     n_pts <= 0 && return nothing

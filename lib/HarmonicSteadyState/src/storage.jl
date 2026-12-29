@@ -120,13 +120,13 @@ function CompletenessCertificate(;
     )
 end
 
-function _default_certificate()::CompletenessCertificate
+function default_certificate()::CompletenessCertificate
     return CompletenessCertificate(;
         level=CompletenessLevel.PROVEN_HOMOTOPY, method="homotopy"
     )
 end
 
-@inline function _homotopy_level(
+@inline function homotopy_completeness_level(
     failed::Integer, collisions::Integer; heuristic::Bool=false
 )::CompletenessLevel.T
     heuristic && return CompletenessLevel.HEURISTIC
@@ -208,7 +208,7 @@ function Base.show(io::IO, c::CompletenessCertificate)
     return print(io, ")")
 end
 
-const _ColView = SubArray{
+const ColumnView = SubArray{
     Float64,1,Matrix{Float64},Tuple{Base.Slice{Base.OneTo{Int}},Int},true
 }
 
@@ -220,7 +220,7 @@ Each column of `data` is one real steady state of length `nvars`, with zero `NaN
 Persistent branch identifiers are stored in sorted `branch_ids` (empty means `1:size(data, 2)`),
 and optional symmetry orbit multiplicities in `orbit_sizes` (empty means all `1`).
 """
-struct PhysicalPointSolutions <: AbstractVector{_ColView}
+struct PhysicalPointSolutions <: AbstractVector{ColumnView}
     data::Matrix{Float64}
     branch_ids::Vector{Int}
     orbit_sizes::Vector{Int}
@@ -253,13 +253,13 @@ end
 
 Base.size(ps::PhysicalPointSolutions) = (size(ps.data, 2),)
 Base.IndexStyle(::Type{PhysicalPointSolutions}) = IndexLinear()
-@inline function Base.getindex(ps::PhysicalPointSolutions, i::Int)::_ColView
+@inline function Base.getindex(ps::PhysicalPointSolutions, i::Int)::ColumnView
     return @view ps.data[:, i]
 end
 
 solution_type(::Type{<:AbstractArray{PhysicalPointSolutions}}) = Float64
 
-@inline function _branch_slot(ps::PhysicalPointSolutions, branch::Int)::Int
+@inline function branch_slot(ps::PhysicalPointSolutions, branch::Int)::Int
     if isempty(ps.branch_ids)
         return (1 <= branch <= size(ps.data, 2)) ? branch : 0
     end
@@ -270,28 +270,28 @@ solution_type(::Type{<:AbstractArray{PhysicalPointSolutions}}) = Float64
     return 0
 end
 
-@inline function _branch_slot(v::AbstractVector, branch::Int)::Int
+@inline function branch_slot(v::AbstractVector, branch::Int)::Int
     return (1 <= branch <= length(v)) ? branch : 0
 end
 
-@inline function _branch_id_at_slot(ps::PhysicalPointSolutions, slot::Int)::Int
+@inline function branch_id_at_slot(ps::PhysicalPointSolutions, slot::Int)::Int
     return isempty(ps.branch_ids) ? slot : @inbounds(ps.branch_ids[slot])
 end
 
-@inline function _max_branch_id(ps::PhysicalPointSolutions)::Int
+@inline function max_branch_id(ps::PhysicalPointSolutions)::Int
     isempty(ps.branch_ids) && return size(ps.data, 2)
     return @inbounds ps.branch_ids[end]
 end
 
-function _empty_solutions(::PhysicalOnly, parameter_values, nvars::Int)
+function empty_solutions(::PhysicalOnly, parameter_values, nvars::Int)
     return [PhysicalPointSolutions(nvars) for _ in CartesianIndices(parameter_values)]
 end
-function _empty_solutions(::AllSolutions, parameter_values, ::Int)
+function empty_solutions(::AllSolutions, parameter_values, ::Int)
     return [Vector{ComplexF64}[] for _ in CartesianIndices(parameter_values)]
 end
 
-_check_all_solutions_budget(::PhysicalOnly, ::Int, ::Int, ::Int) = nothing
-function _check_all_solutions_budget(
+check_all_solutions_budget(::PhysicalOnly, ::Int, ::Int, ::Int) = nothing
+function check_all_solutions_budget(
     storage::AllSolutions, n_pts::Int, n_sols::Int, nvars::Int
 )
     est_bytes = Int64(n_pts) * Int64(n_sols) * Int64(nvars) * 16

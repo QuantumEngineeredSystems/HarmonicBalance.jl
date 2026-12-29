@@ -3,7 +3,6 @@
 # SLP / interval linear-algebra primitives reused by `sweep_cert.jl`, `adaptive_sweep.jl`,
 # and `contractive/`.
 
-const PointFloat = Union{Float64,ComplexF64}
 const IntervalScalar = Union{IntervalF64,IComplexF64}
 const RumpWorkspaceUnion = Union{RumpRealWorkspace,RumpComplexWorkspace}
 
@@ -73,21 +72,6 @@ end
     end
 end
 
-# Dense LAPACK LU inversion into preallocated `inv_mat` (overwrites `lu_buf`).
-function invert_lu!(
-    inv_mat::Matrix{T}, lu_buf::Matrix{T}, ipiv::Vector{BlasInt}
-)::Bool where {T<:PointFloat}
-    n = size(lu_buf, 1)
-    _, _, info = LAPACK.getrf!(lu_buf, ipiv; check=false)
-    info == 0 || return false
-    fill!(inv_mat, zero(T))
-    @inbounds for i in 1:n
-        inv_mat[i, i] = one(T)
-    end
-    LAPACK.getrs!('N', lu_buf, ipiv, inv_mat)
-    return all(isfinite, inv_mat)
-end
-
 # Outward-rounded Rump Cholesky SPD check on a symmetric float midpoint matrix `mid_mat`
 # with certified 1-norm perturbation bound `rad1_hi` and positive diagonal trace `tr_pos`.
 function verify_rump_cholesky_spd!(
@@ -103,11 +87,15 @@ function verify_rump_cholesky_spd!(
     return LinearAlgebra.issuccess(factor)
 end
 
-function finish_inverse_enclosure!(
+# Rigorous Neumann enclosure of `J_iv^{-1}` around `approx_inv ≈ inv(mid(J_iv))`.
+function enclose_inverse!(
     inv_box::Matrix{IntervalF64},
     approx_inv::Matrix{Float64},
+    jac_iv::Matrix{IntervalF64},
     defect_iv::Matrix{IntervalF64},
+    rump_ws::RumpRealWorkspace,
 )::Bool
+    sqr_mul_rump!(defect_iv, approx_inv, jac_iv, rump_ws)
     n = size(approx_inv, 1)
     @inbounds for j in 1:n, i in 1:n
         defect_iv[i, j] = i == j ? (IntervalF64(1.0) - defect_iv[i, i]) : -defect_iv[i, j]
@@ -130,28 +118,6 @@ function finish_inverse_enclosure!(
         )
     end
     return true
-end
-
-# Rigorous Neumann enclosure of `J_iv^{-1}` around `approx_inv ≈ inv(mid(J_iv))`.
-function enclose_inverse!(
-    inv_box::Matrix{IntervalF64},
-    approx_inv::Matrix{Float64},
-    jac_iv::Matrix{IntervalF64},
-    defect_iv::Matrix{IntervalF64},
-)::Bool
-    sqr_mul!(defect_iv, approx_inv, jac_iv)
-    return finish_inverse_enclosure!(inv_box, approx_inv, defect_iv)
-end
-
-function enclose_inverse!(
-    inv_box::Matrix{IntervalF64},
-    approx_inv::Matrix{Float64},
-    jac_iv::Matrix{IntervalF64},
-    defect_iv::Matrix{IntervalF64},
-    rump_ws::RumpRealWorkspace,
-)::Bool
-    sqr_mul_rump!(defect_iv, approx_inv, jac_iv, rump_ws)
-    return finish_inverse_enclosure!(inv_box, approx_inv, defect_iv)
 end
 
 struct AlgebraicCertifierWorkspace{F<:PointFloat,IV<:IntervalScalar,RW<:RumpWorkspaceUnion}
@@ -423,7 +389,9 @@ function certify_solutions!(res::Result{D}, method::AlgebraicKrawczyk) where {D}
     seq_eval, seq_jac = spec.eval_sequence, spec.jacobian_sequence
     n = HC.nvariables(sys)
     n_params = HC.nparameters(sys)
-    _, input_array = _prepare_input_params(prob, res.swept_parameters, res.fixed_parameters)
+    _, input_array = prepare_input_parameters(
+        prob, res.swept_parameters, res.fixed_parameters
+    )
     im_tol::Float64 = isnan(method.im_tol) ? res.im_tol : method.im_tol
 
     is_real_sys =
@@ -431,21 +399,21 @@ function certify_solutions!(res::Result{D}, method::AlgebraicKrawczyk) where {D}
         all(p -> all(x -> isreal(x) && isfinite(x), p), input_array)
 
     sols = res.solutions
-    verified = _similar_slots(BitVector, res)
+    verified = similar_slot_array(BitVector, res)
     radii = [fill(NaN, length(pt)) for pt in sols]
     n_pts = length(sols)
-    nt = _worker_count(method.executor, n_pts)
+    nt = worker_count(method.executor, n_pts)
     use_real = !method.verify_complex && is_real_sys
 
     if use_real
-        _run_chunks!(n_pts; nt, single_thread_blas=true) do lo, hi
+        run_chunks!(n_pts; nt, single_thread_blas=true) do lo, hi
             ws = AlgebraicCertifierWorkspace(Float64, seq_eval, seq_jac, n, n_params)
             return certify_algebraic_chunk!(
                 ws, sols, input_array, verified, radii, im_tol, false, n, n_params, lo, hi
             )
         end
     else
-        _run_chunks!(n_pts; nt, single_thread_blas=true) do lo, hi
+        run_chunks!(n_pts; nt, single_thread_blas=true) do lo, hi
             ws = AlgebraicCertifierWorkspace(ComplexF64, seq_eval, seq_jac, n, n_params)
             return certify_algebraic_chunk!(
                 ws,

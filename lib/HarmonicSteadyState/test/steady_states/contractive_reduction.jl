@@ -32,7 +32,7 @@ function _extract_real_all_cap(res, idx::Int; im_tol::Float64=1e-5)::Vector{Vect
             push!(out, Float64[real(c) for c in s])
         end
     end
-    return HarmonicSteadyState._dedup_real_solutions!(out; tol=1e-5)
+    return HarmonicSteadyState.deduplicate_real_solutions!(out; tol=1e-5)
 end
 
 function _extract_real_phys_cap(res, idx::Int)::Vector{Vector{Float64}}

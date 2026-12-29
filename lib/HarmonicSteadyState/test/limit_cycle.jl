@@ -15,7 +15,7 @@ using Test
     add_harmonic!(dEOM, x, [ω_lc, 3 * ω_lc])
 
     harmonic_eq = get_harmonic_equations(dEOM)
-    HarmonicSteadyState.LimitCycles._choose_fixed(harmonic_eq, ω_lc)
+    HarmonicSteadyState.LimitCycles.choose_fixed_variable(harmonic_eq, ω_lc)
 
     fixed = OrderedDict{HarmonicSteadyState.Num,Float64}()
     varied = OrderedDict(μ => range(2, 3, 2))

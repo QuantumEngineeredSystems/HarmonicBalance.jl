@@ -1,5 +1,5 @@
 # Per-task reusable workspace (zero interpreter / buffer reallocation across points and branches)
-mutable struct _CertWorkspace
+mutable struct CertificationWorkspace
     M_interp::SLP.Interpreter{Vector{Float64}}
     N_eval_interp::SLP.Interpreter{Vector{Float64}}
     N_interp::SLP.Interpreter{Vector{Float64}}
@@ -57,11 +57,11 @@ mutable struct _CertWorkspace
     kept_modes::BitMatrix
 end
 
-function _CertWorkspace(v::_ODEVerifier)
+function CertificationWorkspace(v::ODEVerifier)
     n = v.n
     n_comp = v.ansatz_offsets[end] - 1
     n_mon = max(1, length(v.monomial_deg))
-    return _CertWorkspace(
+    return CertificationWorkspace(
         SLP.Interpreter(Vector{Float64}, v.M_seq),
         SLP.Interpreter(Vector{Float64}, v.N_eval_seq),
         SLP.Interpreter(Vector{Float64}, v.N_jac_seq),
@@ -118,8 +118,8 @@ function _CertWorkspace(v::_ODEVerifier)
     )
 end
 
-function _ensure_cert_buffers!(
-    ws::_CertWorkspace, n::Int, M_cert::Int, Kmax::Int, N_fft::Int
+function ensure_certification_buffers!(
+    ws::CertificationWorkspace, n::Int, M_cert::Int, Kmax::Int, N_fft::Int
 )
     ncols = n + 2 * n * n
     N_fin = n * (2 * M_cert + 1)
@@ -180,12 +180,12 @@ function _ensure_cert_buffers!(
 end
 
 # Hermitian-symmetric mode access: stored for k >= 0; mode -k is conj(mode k).
-@inline function _hmode3(A::Array{ComplexF64,3}, k::Int, i::Int, j::Int)
+@inline function hermitian_mode(A::Array{ComplexF64,3}, k::Int, i::Int, j::Int)
     return k >= 0 ? @inbounds(A[k + 1, i, j]) : conj(@inbounds(A[-k + 1, i, j]))
 end
 
 # Matrix 1-norm: max_j sum_i |A_{ij}|
-function _mat_l1_norm(A::AbstractMatrix)
+function matrix_l1_norm(A::AbstractMatrix)
     best = 0.0
     @inbounds for j in axes(A, 2)
         s = 0.0
@@ -197,16 +197,16 @@ function _mat_l1_norm(A::AbstractMatrix)
     return best
 end
 
-@inline function _fast_hypot(x::Float64, y::Float64)::Float64
+@inline function fast_hypot(x::Float64, y::Float64)::Float64
     s = muladd(x, x, y * y)
     s == 0.0 && return 0.0
     return (s > 1e-290 && s < 1e290) ? sqrt(s) : hypot(x, y)
 end
 
-@inline _fast_abs(z::ComplexF64)::Float64 = _fast_hypot(real(z), imag(z))
+@inline fast_abs(z::ComplexF64)::Float64 = fast_hypot(real(z), imag(z))
 
 # Exact smallest singular value of a 2x2 real or complex matrix without LAPACK allocation
-@inline function _min_svdval_2x2(a, b, c, d)::Float64
+@inline function min_singular_value_2x2(a, b, c, d)::Float64
     f2 = abs2(a) + abs2(b) + abs2(c) + abs2(d)
     f2 == 0.0 && return 0.0
     det_abs = abs(a * d - b * c)
@@ -216,10 +216,24 @@ end
     return det_abs / sqrt(s1_sq)
 end
 
+function invert_tail_mode!(
+    dst::AbstractMatrix{ComplexF64},
+    Lk_buf::Matrix{ComplexF64},
+    ipiv_n::Vector{BlasInt},
+    kw::Float64,
+    need_bound::Bool,
+    weight_vel::Bool,
+)::Float64
+    invert_lu!(dst, Lk_buf, ipiv_n) || return Inf
+    need_bound || return 0.0
+    w = weight_vel ? max(1.0, kw) : 1.0
+    return w * matrix_l1_norm(dst)
+end
+
 # Rigorous upper bound on sup_{|k| > M_cert} ||L(k)^{-1}||_1 (and optionally |k|ω ||L(k)^{-1}||_1).
 # For n == 2, also populates ws.tail_L_inv_mats in the same zero-allocation pass.
-function _tail_inverse_bound_and_cache!(
-    ws::_CertWorkspace,
+function tail_inverse_bound_and_cache!(
+    ws::CertificationWorkspace,
     M::Matrix{Float64},
     C::Matrix{Float64},
     K::Matrix{Float64},
@@ -281,7 +295,7 @@ function _tail_inverse_bound_and_cache!(
         end
         zero_M = (m11 == 0.0 && m21 == 0.0 && m12 == 0.0 && m22 == 0.0)
         if zero_M
-            _min_svdval_2x2(c11, c12, c21, c22) < 1e-13 && return Inf
+            min_singular_value_2x2(c11, c12, c21, c22) < 1e-13 && return Inf
             inv_det = 1.0 / (c11 * c22 - c12 * c21)
             ci11, ci12 = c22 * inv_det, -c12 * inv_det
             ci21, ci22 = -c21 * inv_det, c11 * inv_det
@@ -294,7 +308,7 @@ function _tail_inverse_bound_and_cache!(
             K_asym = max(M_cert + 1, ceil(Int, 2.0 * μ0 / ω) + 1)
             asym = weight_vel ? 2.0 * Cinv_norm : 2.0 * Cinv_norm / ((K_asym + 1) * ω)
         else
-            _min_svdval_2x2(m11, m12, m21, m22) < 1e-13 && return Inf
+            min_singular_value_2x2(m11, m12, m21, m22) < 1e-13 && return Inf
             inv_det = 1.0 / (m11 * m22 - m12 * m21)
             mi11, mi12 = m22 * inv_det, -m12 * inv_det
             mi21, mi22 = -m21 * inv_det, m11 * inv_det
@@ -325,7 +339,7 @@ function _tail_inverse_bound_and_cache!(
             a21 = complex(kw2 * m21 + k21, kw * c21)
             a12 = complex(kw2 * m12 + k12, kw * c12)
             a22 = complex(kw2 * m22 + k22, kw * c22)
-            _min_svdval_2x2(a11, a12, a21, a22) < 1e-13 && return Inf
+            min_singular_value_2x2(a11, a12, a21, a22) < 1e-13 && return Inf
             inv_d = inv(a11 * a22 - a12 * a21)
             i11 = a22 * inv_d
             i21 = -a21 * inv_d
@@ -352,16 +366,16 @@ function _tail_inverse_bound_and_cache!(
     if all(iszero, M)
         minimum(svdvals(C)) < 1e-13 && return Inf
         Cinv = inv(C)
-        Cinv_norm = _mat_l1_norm(Cinv)
-        μ0 = _mat_l1_norm(Cinv * K)
+        Cinv_norm = matrix_l1_norm(Cinv)
+        μ0 = matrix_l1_norm(Cinv * K)
         K_asym = max(M_cert + 1, ceil(Int, 2 * μ0 / ω) + 1)
         asym = weight_vel ? 2 * Cinv_norm : 2 * Cinv_norm / ((K_asym + 1) * ω)
     else
         minimum(svdvals(M)) < 1e-13 && return Inf
         Minv = inv(M)
-        Minv_norm = _mat_l1_norm(Minv)
-        μ1 = _mat_l1_norm(Minv * C)
-        μ0 = _mat_l1_norm(Minv * K)
+        Minv_norm = matrix_l1_norm(Minv)
+        μ1 = matrix_l1_norm(Minv * C)
+        μ0 = matrix_l1_norm(Minv * K)
         k_req = ceil(Int, (μ1 + sqrt(μ1^2 + 2 * μ0)) / ω) + 1
         K_asym = max(M_cert + 1, k_req)
         k_next = K_asym + 1
@@ -374,7 +388,8 @@ function _tail_inverse_bound_and_cache!(
     ipiv_n = ws.ipiv_n
     L_inv_mats = ws.tail_L_inv_mats
     K_loop_hi = max(K_asym, Kmax)
-    L_tmp = K_asym > Kmax ? Matrix{ComplexF64}(undef, n, n) : nothing
+    n_tmp = K_asym > Kmax ? n : 0
+    L_tmp = Matrix{ComplexF64}(undef, n_tmp, n_tmp)
     for k in (M_cert + 1):K_loop_hi
         kw = k * ω
         kw2 = -(kw * kw)
@@ -384,36 +399,25 @@ function _tail_inverse_bound_and_cache!(
         if k <= K_asym
             minimum(svdvals(Lk_buf)) < 1e-13 && return Inf
         end
-        _, _, info = LAPACK.getrf!(Lk_buf, ipiv_n; check=false)
-        info == 0 || return Inf
-        if k <= Kmax
-            L_inv = view(L_inv_mats, :, :, k - M_cert)
-            fill!(L_inv, 0.0im)
-            @inbounds for i in 1:n
-                L_inv[i, i] = 1.0 + 0.0im
-            end
-            LAPACK.getrs!('N', Lk_buf, ipiv_n, L_inv)
-            if k <= K_asym
-                w = weight_vel ? max(1.0, kw) : 1.0
-                val = w * _mat_l1_norm(L_inv)
-                val > bound && (bound = val)
-            end
+        val = if k <= Kmax
+            invert_tail_mode!(
+                view(L_inv_mats, :, :, k - M_cert),
+                Lk_buf,
+                ipiv_n,
+                kw,
+                k <= K_asym,
+                weight_vel,
+            )
         else
-            tmp_mat = L_tmp::Matrix{ComplexF64}
-            fill!(tmp_mat, 0.0im)
-            @inbounds for i in 1:n
-                tmp_mat[i, i] = 1.0 + 0.0im
-            end
-            LAPACK.getrs!('N', Lk_buf, ipiv_n, tmp_mat)
-            w = weight_vel ? max(1.0, kw) : 1.0
-            val = w * _mat_l1_norm(tmp_mat)
-            val > bound && (bound = val)
+            invert_tail_mode!(L_tmp, Lk_buf, ipiv_n, kw, true, weight_vel)
         end
+        isfinite(val) || return Inf
+        val > bound && (bound = val)
     end
     return max(bound, asym)
 end
 
-@inline function _pow_int(x::Float64, e::Int)
+@inline function power_int(x::Float64, e::Int)
     e == 0 && return 1.0
     e == 1 && return x
     e == 2 && return x * x
@@ -421,7 +425,7 @@ end
     return x^e
 end
 
-function _solve_radii_polynomial(
+function solve_radii_polynomial(
     Y0::Float64,
     Z1::Float64,
     A_norm::Float64,
@@ -502,15 +506,15 @@ function _solve_radii_polynomial(
         return (true, hi)
     end
 
-    function eval_p(r::Float64)
+    function eval_radii_poly(r::Float64)
         Δ = 0.0
         ar = a_norm + r
         @inbounds for (p, Cp) in deg_coeffs
-            Δ += p * Cp * (_pow_int(ar, p - 1) - _pow_int(a_norm, p - 1))
+            Δ += p * Cp * (power_int(ar, p - 1) - power_int(a_norm, p - 1))
         end
         return A_norm * r * Δ - one_m_Z1 * r + Y0
     end
-    function eval_dp(r::Float64)
+    function eval_radii_poly_deriv(r::Float64)
         dΔ = 0.0
         ar = a_norm + r
         @inbounds for (p, Cp) in deg_coeffs
@@ -518,8 +522,8 @@ function _solve_radii_polynomial(
                 p *
                 Cp *
                 (
-                    (_pow_int(ar, p - 1) - _pow_int(a_norm, p - 1)) +
-                    r * (p - 1) * _pow_int(ar, p - 2)
+                    (power_int(ar, p - 1) - power_int(a_norm, p - 1)) +
+                    r * (p - 1) * power_int(ar, p - 2)
                 )
         end
         return A_norm * dΔ - one_m_Z1
@@ -527,26 +531,26 @@ function _solve_radii_polynomial(
 
     r_hi = max(1e-6, 2.0 * Y0 / one_m_Z1)
     for _ in 1:60
-        eval_dp(r_hi) > 0.0 && break
+        eval_radii_poly_deriv(r_hi) > 0.0 && break
         r_hi *= 2.0
     end
-    eval_dp(r_hi) <= 0.0 && return (false, Inf)
+    eval_radii_poly_deriv(r_hi) <= 0.0 && return (false, Inf)
     r_lo = 0.0
     for _ in 1:52
         r_mid = 0.5 * (r_lo + r_hi)
-        if eval_dp(r_mid) < 0.0
+        if eval_radii_poly_deriv(r_mid) < 0.0
             r_lo = r_mid
         else
             r_hi = r_mid
         end
     end
     r_star = 0.5 * (r_lo + r_hi)
-    eval_p(r_star) < 0.0 || return (false, Inf)
+    eval_radii_poly(r_star) < 0.0 || return (false, Inf)
 
     a_lo, a_hi = 0.0, r_star
     for _ in 1:52
         mid = 0.5 * (a_lo + a_hi)
-        if eval_p(mid) < 0.0
+        if eval_radii_poly(mid) < 0.0
             a_hi = mid
         else
             a_lo = mid
@@ -556,7 +560,7 @@ function _solve_radii_polynomial(
 end
 
 # Parameter-point-invariant quantities shared across all branches at a given sweep point.
-struct _CertPointContext
+struct CertificationPointContext
     ω::Float64
     M_cert::Int
     Kmax::Int
@@ -568,13 +572,13 @@ struct _CertPointContext
     harm_ks::Vector{Int}
 end
 
-function _prepare_point_context(
-    v::_ODEVerifier,
-    ws::_CertWorkspace,
+function prepare_certification_point_context(
+    v::ODEVerifier,
+    ws::CertificationWorkspace,
     swept_vals::Vector{Float64},
-    max_harmonic::Union{Nothing,Int},
+    max_harmonic::Int,
     refine::Bool,
-)::_CertPointContext
+)::CertificationPointContext
     n = v.n
     if v.freq_direct
         @inbounds for idx in eachindex(ws.freqs_buf)
@@ -585,7 +589,7 @@ function _prepare_point_context(
     else
         SLP.execute!(ws.freqs_buf, ws.freq_interp, swept_vals)
     end
-    ω = _base_frequency(ws.freqs_buf)
+    ω = base_frequency(ws.freqs_buf)
 
     n_comp = length(ws.freqs_buf)
     harm_ks = ws.harm_ks
@@ -597,7 +601,7 @@ function _prepare_point_context(
         ak > M0 && (M0 = ak)
     end
 
-    M_cert = if isnothing(max_harmonic)
+    M_cert = if max_harmonic == 0
         min(25, max(3 * M0, ceil(Int, 8.0 / ω), 11))
     else
         max(max_harmonic, M0)
@@ -609,10 +613,10 @@ function _prepare_point_context(
 
     dft_key = (Kmax, N_fft)
     E_dft_re, E_dft_im = get!(ws.dft_cache, dft_key) do
-        return _dft_matrices(Kmax, N_fft)
+        return dft_matrices(Kmax, N_fft)
     end
 
-    _ensure_cert_buffers!(ws, n, M_cert, Kmax, N_fft)
+    ensure_certification_buffers!(ws, n, M_cert, Kmax, N_fft)
 
     # Precompute k*ω and -(k*ω)^2 once per parameter point for Fourier synthesis
     @inbounds for k in 1:M_cert
@@ -657,7 +661,7 @@ function _prepare_point_context(
         ws.C_avg .*= invN
     end
 
-    tail_L_inv = _tail_inverse_bound_and_cache!(
+    tail_L_inv = tail_inverse_bound_and_cache!(
         ws,
         ws.M_mat,
         ws.C_avg,
@@ -702,7 +706,7 @@ function _prepare_point_context(
                         c_l1 += abs(real(v0))
                     end
                     for k in 1:Kmax
-                        av = _fast_hypot(c_hat_re[k + 1, idx], c_hat_im[k + 1, idx])
+                        av = fast_hypot(c_hat_re[k + 1, idx], c_hat_im[k + 1, idx])
                         av > 1e-15 && (c_l1 += 2.0 * av)
                     end
                     d_val = v.monomial_deg[idx]
@@ -717,22 +721,22 @@ function _prepare_point_context(
         dc
     end
 
-    return _CertPointContext(
+    return CertificationPointContext(
         ω, M_cert, Kmax, N_fft, E_dft_re, E_dft_im, tail_L_inv, deg_coeffs, harm_ks
     )
 end
 
-function _upgrade_point_context(
-    v::_ODEVerifier,
-    ws::_CertWorkspace,
-    src_ws::_CertWorkspace,
-    base::_CertPointContext,
+function upgrade_certification_point_context(
+    v::ODEVerifier,
+    ws::CertificationWorkspace,
+    src_ws::CertificationWorkspace,
+    base::CertificationPointContext,
     swept_vals::Vector{Float64},
     M_cert::Int,
     refine::Bool,
 )
     if !v.monomial_is_const && any(v.monomial_time_dep)
-        return _prepare_point_context(v, ws, swept_vals, M_cert, refine)
+        return prepare_certification_point_context(v, ws, swept_vals, M_cert, refine)
     end
     n = v.n
     ω = base.ω
@@ -747,9 +751,9 @@ function _upgrade_point_context(
     N_fft = max(16, 2 * Kmax + 2)
 
     E_dft_re, E_dft_im = get!(ws.dft_cache, (Kmax, N_fft)) do
-        return _dft_matrices(Kmax, N_fft)
+        return dft_matrices(Kmax, N_fft)
     end
-    _ensure_cert_buffers!(ws, n, M_use, Kmax, N_fft)
+    ensure_certification_buffers!(ws, n, M_use, Kmax, N_fft)
     copyto!(ws.M_mat, src_ws.M_mat)
     copyto!(ws.C_avg, src_ws.C_avg)
     copyto!(ws.K_avg, src_ws.K_avg)
@@ -760,7 +764,7 @@ function _upgrade_point_context(
         ws.kw2_buf[k] = -(kw * kw)
     end
 
-    tail_L_inv = _tail_inverse_bound_and_cache!(
+    tail_L_inv = tail_inverse_bound_and_cache!(
         ws,
         ws.M_mat,
         ws.C_avg,
@@ -771,7 +775,7 @@ function _upgrade_point_context(
         weight_vel=v.has_velocity_nonlinearity,
     )
 
-    return _CertPointContext(
+    return CertificationPointContext(
         ω, M_use, Kmax, N_fft, E_dft_re, E_dft_im, tail_L_inv, base.deg_coeffs, base.harm_ks
     )
 end

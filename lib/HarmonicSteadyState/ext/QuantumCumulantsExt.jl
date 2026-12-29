@@ -4,7 +4,6 @@ using QuantumCumulants: MeanfieldEquations
 using QuantumCumulants.SecondQuantizedAlgebra: QField
 using OrderedCollections: OrderedDict
 using Symbolics: Symbolics, Num
-using SymbolicUtils: SymbolicUtils
 using HarmonicSteadyState: HarmonicSteadyState, Result
 using HarmonicSteadyState.LinearResponse: ResponseFrame
 using QuestBase: QuestBase
@@ -12,21 +11,16 @@ using QuestBase: QuestBase
 # the mean-field equations are of first order
 HarmonicSteadyState.natural_order(::MeanfieldEquations, x::Num) = 1
 
-function questbase_qc_ext()
+function questbase_quantum_cumulants_ext()
     ext = Base.get_extension(QuestBase, :QuantumCumulantsExt)
     isnothing(ext) && error("QuestBase's QuantumCumulantsExt is not loaded.")
     return ext
 end
 
-function is_complex_parameter(p::Union{Num,SymbolicUtils.BasicSymbolic})
-    return !(SymbolicUtils.symtype(Symbolics.unwrap(p)) <: Real)
-end
-is_complex_parameter(p::Complex{Num}) = !iszero(imag(p))
-
-function real_parameter_values(pairs, parts; swept::Bool)
+function real_parameter_values(pairs, parts, qc_ext; swept::Bool)
     values = OrderedDict{Num,Any}()
     for (k, v) in pairs
-        if is_complex_parameter(k)
+        if qc_ext.is_complex(k)
             swept && throw(
                 ArgumentError(
                     "The complex parameter $k cannot be swept as a whole; sweep real($k) \
@@ -42,48 +36,37 @@ function real_parameter_values(pairs, parts; swept::Bool)
     return values
 end
 
-function real_parameter_values(pair::Pair, parts; swept::Bool)
-    return real_parameter_values((pair,), parts; swept)
+function real_parameter_values(pair::Pair, parts, qc_ext; swept::Bool)
+    return real_parameter_values((pair,), parts, qc_ext; swept)
 end
 
 function HarmonicSteadyState.HomotopyContinuationProblem(
     MFeqs::MeanfieldEquations, parameters, swept, fixed; frequencies=Dict()
 )
-    qc_ext = questbase_qc_ext()
+    qc_ext = questbase_quantum_cumulants_ext()
     _, parts = qc_ext.real_parameters(parameters)
     # through the harmonic equations, so the problem retains the quadratures of the averages
     return HarmonicSteadyState.HomotopyContinuationProblem(
         QuestBase.HarmonicEquation(MFeqs, parameters; frequencies),
-        real_parameter_values(swept, parts; swept=true),
-        real_parameter_values(fixed, parts; swept=false),
+        real_parameter_values(swept, parts, qc_ext; swept=true),
+        real_parameter_values(fixed, parts, qc_ext; swept=false),
     )
 end
 
 "The natural variable of `res` for the average of the operator `op`."
 function natural_variable(res::Result, op::QField)
-    qc_ext = questbase_qc_ext()
-    name = qc_ext.natural_variable_name(op)
+    qc_ext = questbase_quantum_cumulants_ext()
     eom = source_harmonic_equation(res)
-    for hv in eom.variables
-        vname = QuestBase.var_name(hv.natural_variable)
-        if vname == name || vname == name * "ᵣ"
-            return hv.natural_variable
-        end
-    end
-    adjoint = qc_ext.natural_variable_name(op')
-    if any(hv -> QuestBase.var_name(hv.natural_variable) == adjoint, eom.variables)
-        error(
-            "The average of $op is stored as that of its adjoint, $adjoint, which comes \
-            first in the operators of the mean-field equations. Select $(op') instead, or \
-            list $op first."
-        )
-    end
     iv = only(QuestBase.get_independent_variables(eom))
-    return QuestBase.declare_variable(name, iv)
+    return qc_ext.resolve_operator_variable(
+        (hv.natural_variable for hv in eom.variables), op, iv; action="Select"
+    )
 end
 
 function source_harmonic_equation(res::Result)
-    return HarmonicSteadyState._harmonic_equation(res, "select the average of an operator")
+    return HarmonicSteadyState.require_harmonic_equation(
+        res, "select the average of an operator"
+    )
 end
 
 """

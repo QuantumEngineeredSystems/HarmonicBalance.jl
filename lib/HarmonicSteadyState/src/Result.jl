@@ -53,6 +53,13 @@ mutable struct Result{
     certificate::CompletenessCertificate
 end
 
+function result_spectrum(problem::HomotopyContinuationProblem, jacobian)
+    if isdefined(problem, :jacobian) && jacobian === problem.jacobian
+        return problem.spectrum
+    end
+    return FirstOrderSpectrum(jacobian)
+end
+
 function Result(
     solutions::Store,
     swept_parameters::OrderedDict{Num,Vector{ParType}},
@@ -63,7 +70,7 @@ function Result(
     jacobian::F,
     seed::UInt32,
     im_tol::Float64=DEFAULT_IM_TOL,
-    cert::CompletenessCertificate=_default_certificate(),
+    cert::CompletenessCertificate=default_certificate(),
 ) where {
     D,
     ParType<:Number,
@@ -74,11 +81,7 @@ function Result(
     },
 }
     SolType = solution_type(Store)
-    spectrum = if (isdefined(problem, :jacobian) && jacobian === problem.jacobian)
-        problem.spectrum
-    else
-        FirstOrderSpectrum(jacobian)
-    end
+    spectrum = result_spectrum(problem, jacobian)
 
     return Result{D,SolType,ParType,F,typeof(spectrum),Prob,Store}(
         solutions,
@@ -105,16 +108,12 @@ function Result(
     jacobian,
     seed,
     im_tol::Real=DEFAULT_IM_TOL,
-    cert::CompletenessCertificate=_default_certificate(),
+    cert::CompletenessCertificate=default_certificate(),
 )
     soltype = solution_type(solutions)
     partype = parameter_type(swept_parameters, fixed_parameters)
     dim = ndims(solutions)
-    spectrum = if (isdefined(problem, :jacobian) && jacobian === problem.jacobian)
-        problem.spectrum
-    else
-        FirstOrderSpectrum(jacobian)
-    end
+    spectrum = result_spectrum(problem, jacobian)
 
     return Result{
         dim,
@@ -154,20 +153,20 @@ Symbolics.get_variables(res::Result) = get_variables(res.problem)
 $(TYPEDSIGNATURES)
 
 Return the system the problem behind `res` was generated from, usually a `HarmonicEquation`.
-Returns `nothing` if the problem was built from explicitly entered equations.
+Returns `NoSource()` if the problem was built from explicitly entered equations.
 """
 QuestBase.source(res::Result) = source(res.problem)
 
 """
 $(TYPEDSIGNATURES)
 
-Return the type of the system the problem behind `res` was generated from, or `Nothing` if
+Return the type of the system the problem behind `res` was generated from, or `NoSource` if
 it carries no source system.
 """
 QuestBase.source_type(res::Result) = source_type(res.problem)
 
-function _harmonic_equation(res::Result, what::AbstractString)
-    return _harmonic_equation(res.problem, what)
+function require_harmonic_equation(res::Result, what::AbstractString)
+    return require_harmonic_equation(res.problem, what)
 end
 
 function Base.show(io::IO, r::Result)
@@ -195,7 +194,7 @@ function Base.show(io::IO, r::Result)
 end
 
 # assume this order of variables in all compiled function (transform_solutions, Jacobians)
-function _free_symbols(res::Result)
+function free_symbols(res::Result)
     return cat(res.problem.variables, collect(keys(res.swept_parameters)); dims=1)
 end
 
@@ -214,7 +213,7 @@ function branch_count(
     isempty(r.solutions) && return 0
     m = 0
     @inbounds for ps in r.solutions
-        b = _max_branch_id(ps)
+        b = max_branch_id(ps)
         b > m && (m = b)
     end
     return m
@@ -229,27 +228,25 @@ function get_branch(
     out = Array{Vector{Float64},D}(undef, size(r.solutions))
     @inbounds for i in eachindex(r.solutions)
         ps = r.solutions[i]
-        slot = _branch_slot(ps, idx)
+        slot = branch_slot(ps, idx)
         out[i] = slot == 0 ? fill(NaN, nvars) : Vector{Float64}(ps[slot])
     end
     return out
 end
 
-dimension(res::Result) = length(size(res.solutions)) # give solution dimensionality
-
-function _resolve_class_masks(
+function resolve_class_masks(
     res::Result{D}, class, not_class
 )::Tuple{Vector{Array{BitVector,D}},Vector{Array{BitVector,D}}} where {D}
     pos_cls = if class == "all"
         Array{BitVector,D}[]
     else
-        Array{BitVector,D}[res.classes[c] for c in _str_to_vec(class)]
+        Array{BitVector,D}[res.classes[c] for c in ensure_string_vector(class)]
     end
-    neg_cls = Array{BitVector,D}[res.classes[c] for c in _str_to_vec(not_class)]
+    neg_cls = Array{BitVector,D}[res.classes[c] for c in ensure_string_vector(not_class)]
     return pos_cls, neg_cls
 end
 
-@inline function _slot_in_classes(
+@inline function slot_in_classes(
     pos_cls::Vector{Array{BitVector,D}}, neg_cls::Vector{Array{BitVector,D}}, i, slot::Int
 )::Bool where {D}
     @inbounds for cls in pos_cls
@@ -279,7 +276,7 @@ Class selection done by passing `String` or `Vector{String}` as kwarg:
 - Array{Int64,D}: Sum of states after applying the specified class masks
 """
 function phase_diagram(res::Result; class="physical", not_class=[])
-    return sum.(_get_mask(res, class, not_class))
+    return sum.(class_mask(res, class, not_class))
 end
 
 function phase_diagram(
@@ -294,12 +291,12 @@ function phase_diagram(
         end
         return out
     end
-    pos_cls, neg_cls = _resolve_class_masks(res, class, not_class)
+    pos_cls, neg_cls = resolve_class_masks(res, class, not_class)
     @inbounds for i in eachindex(res.solutions)
         r_k = length(res.solutions[i])
         cnt = 0
         for s in 1:r_k
-            _slot_in_classes(pos_cls, neg_cls, i, s) && (cnt += 1)
+            slot_in_classes(pos_cls, neg_cls, i, s) && (cnt += 1)
         end
         out[i] = cnt
     end
@@ -327,7 +324,7 @@ swept_parameter(res::Result, x::Num) = res.swept_parameters[x]
 swept_parameter(res::Result, x::SymbolicUtils.BasicSymbolic) = res.swept_parameters[Num(x)]
 function swept_parameter(res::Result, x::String)
     is_swept_parameter(res, x)
-    return res.swept_parameters[_parse_expression(x)]
+    return res.swept_parameters[parse_expression(x)]
 end
 
 """
@@ -349,9 +346,9 @@ Class selection done by passing `String` or `Vector{String}` as kwarg:
   the stability criteria at each parameter value
 """
 function attractors(res::Result{D}; class="stable", not_class=[]) where {D}
-    Y = _get_mask(res, class, not_class)
+    Y = class_mask(res, class, not_class)
     return map(enumerate(Y)) do (idx, bools)
-        return Dict(i => get_branch(res, i)[idx] for (i, bool) in pairs(bools) if bool)
+        return Dict(i => res.solutions[idx][i] for (i, bool) in pairs(bools) if bool)
     end
 end
 
@@ -360,14 +357,14 @@ function attractors(
     class="stable",
     not_class=[],
 ) where {D,P,F,Sp,Pr}
-    pos_cls, neg_cls = _resolve_class_masks(res, class, not_class)
+    pos_cls, neg_cls = resolve_class_masks(res, class, not_class)
     out = Array{Dict{Int,Vector{Float64}},D}(undef, size(res.solutions))
     @inbounds for i in eachindex(res.solutions)
         ps = res.solutions[i]
         d = Dict{Int,Vector{Float64}}()
         for s in 1:length(ps)
-            if _slot_in_classes(pos_cls, neg_cls, i, s)
-                d[_branch_id_at_slot(ps, s)] = Vector{Float64}(ps[s])
+            if slot_in_classes(pos_cls, neg_cls, i, s)
+                d[branch_id_at_slot(ps, s)] = Vector{Float64}(ps[s])
             end
         end
         out[i] = d

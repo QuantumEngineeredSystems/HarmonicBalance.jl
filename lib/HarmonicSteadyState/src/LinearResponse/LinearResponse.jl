@@ -3,13 +3,13 @@ module LinearResponse
 using DocStringExtensions: TYPEDSIGNATURES, TYPEDEF, TYPEDFIELDS
 
 using Symbolics: Symbolics, Num
-using LinearAlgebra: Eigen, ldiv!, lu!
+using LinearAlgebra: Eigen, ldiv!, lu!, mul!
 
 using HarmonicSteadyState:
     HarmonicSteadyState,
     Result,
     get_variable_solutions,
-    _get_mask,
+    class_mask,
     swept_parameters,
     stability_spectrum,
     eigenmodes

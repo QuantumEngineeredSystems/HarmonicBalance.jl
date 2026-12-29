@@ -6,7 +6,7 @@ using SciMLBase: SciMLBase
 using QuestBase: QuestBase
 using HarmonicSteadyState: transform_solutions
 
-const _set_Plots_default = Dict{Symbol,Any}([
+const DEFAULT_PLOT_OPTIONS = Dict{Symbol,Any}([
     :fontfamily => "computer modern",
     :titlefont => "computer modern",
     :tickfont => "computer modern",
@@ -43,19 +43,21 @@ function Plots.plot(
     p = add ? plot!() : plot()
 
     if funcs isa String || length(funcs) == 1
-        plot!(
+        return plot!(
+            p,
             soln.t,
             transform_solutions(soln, funcs, harm_eq);
-            _set_Plots_default...,
+            DEFAULT_PLOT_OPTIONS...,
             xlabel="time",
             ylabel=latexify(funcs),
             legend=false,
             kwargs...,
         )
     elseif length(funcs) == 2
-        plot!(
+        return plot!(
+            p,
             transform_solutions(soln, funcs, harm_eq)...;
-            _set_Plots_default...,
+            DEFAULT_PLOT_OPTIONS...,
             xlabel=latexify(funcs[1]),
             ylabel=latexify(funcs[2]),
             legend=false,
