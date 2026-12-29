@@ -18,27 +18,23 @@ function find_conjugate_pairs(ops)
     return pairs
 end
 
-"The name of the natural variable of the average of `op`."
-function natural_variable_name(op)
+function sanitize_average_name(expr)
     return replace(
-        string(average(op)),
-        "⟨" => "",
-        "⟩" => "",
-        "*" => "",
-        "′" => "⁺",
-        "'" => "⁺",
-        " " => "",
+        string(expr), "⟨" => "", "⟩" => "", "*" => "", "′" => "⁺", "'" => "⁺", " " => ""
     )
 end
 
+"The name of the natural variable of the average of `op`."
+natural_variable_name(op) = sanitize_average_name(average(op))
+
 """
-The mean-field `equations` of the averages `ops_av` as a `DifferentialEquation` in `iv`: a
-complex variable for a complex average such as ``\\langle a \\rangle``, a real one for a
-real average such as ``\\langle a^\\dagger a \\rangle``, with the real and imaginary
+The mean-field `equations` of the averages `operator_averages` as a `DifferentialEquation`
+in `iv`: a complex variable for a complex average such as ``\\langle a \\rangle``, a real one
+for a real average such as ``\\langle a^\\dagger a \\rangle``, with the real and imaginary
 parts of the complex parameters replaced by `parts`. Also returns the variable, operator
 index, name and realness of each average.
 """
-function mean_field_equation(equations, ops_av, conjugate_pairs, iv, parts)
+function mean_field_equation(equations, operator_averages, conjugate_pairs, iv, parts)
     variables = Union{Num,Complex{Num}}[]
     averages = Tuple{Int,String,Bool}[] # operator, name and realness of each average
     values = Dict{Any,Union{Num,Complex{Num}}}()
@@ -50,24 +46,16 @@ function mean_field_equation(equations, ops_av, conjugate_pairs, iv, parts)
         values[η] = v + im * parts[imag(Symbolics.wrap(η))]
     end
     for (i, j) in conjugate_pairs
-        name = replace(
-            string(ops_av[i]),
-            "⟨" => "",
-            "⟩" => "",
-            "*" => "",
-            "′" => "⁺",
-            "'" => "⁺",
-            " " => "",
-        )
+        name = sanitize_average_name(operator_averages[i])
         push!(averages, (i, name, i == j))
         if i == j
             x = QuestBase.declare_variable(name * "ᵣ", Num(iv))
-            values[Symbolics.unwrap(ops_av[i])] = x
+            values[Symbolics.unwrap(operator_averages[i])] = x
             push!(variables, x)
         else
             z = only(@variables $(Symbol(name))(iv)::Complex)
-            values[Symbolics.unwrap(ops_av[i])] = z
-            values[Symbolics.unwrap(ops_av[j])] = conj(z)
+            values[Symbolics.unwrap(operator_averages[i])] = z
+            values[Symbolics.unwrap(operator_averages[j])] = conj(z)
             push!(variables, z)
         end
     end
@@ -98,7 +86,7 @@ end
 
 function mean_field_system(eqs::MeanfieldEquations, parts)
     ops = union(eqs.operators, [c' for c in eqs.operators])
-    ops_av = average.(ops)
+    operator_averages = average.(ops)
     conjugate_pairs = find_conjugate_pairs(ops)
 
     # the equation of each average, in the order of the averages
@@ -108,17 +96,33 @@ function mean_field_system(eqs::MeanfieldEquations, parts)
         return eqs.equations[k].rhs
     end
     diff_eq, averages = mean_field_equation(
-        equations, ops_av, conjugate_pairs, eqs.iv, parts
+        equations, operator_averages, conjugate_pairs, eqs.iv, parts
     )
     return diff_eq, ops, averages
+end
+
+function real_equations(diff_eq::QuestBase.DifferentialEquation)
+    vars = collect(keys(diff_eq.equations))
+    eqs_real = Num[expand(diff_eq.equations[x].rhs) for x in vars]
+    return eqs_real, vars
 end
 
 function compute_real_equations(eqs::MeanfieldEquations, parts)
     diff_eq, ops, averages = mean_field_system(eqs, parts)
     # the real part of each equation, then the imaginary part unless the average is real
-    vars = collect(keys(diff_eq.equations))
-    eqs_real = Num[expand(diff_eq.equations[x].rhs) for x in vars]
+    eqs_real, vars = real_equations(diff_eq)
     return eqs_real, vars, ops, averages
+end
+
+struct UncheckedScalarParameters end
+
+function is_outside_system(variable, vars, ::UncheckedScalarParameters)
+    return SymbolicUtils.iscall(variable) && !any(x -> isequal(x, variable), vars)
+end
+
+function is_outside_system(variable, vars, parameters)
+    return !any(x -> isequal(x, variable), vars) &&
+           !any(p -> isequal(p, variable), parameters)
 end
 
 """
@@ -145,10 +149,32 @@ function QuestBase.DifferentialEquation(eqs::MeanfieldEquations)
     ]
     _, parts = real_parameters(filter(is_complex, parameters))
     diff_eq, ops, averages = mean_field_system(eqs, parts)
-    vars = collect(keys(diff_eq.equations))
-    eqs_real = Num[expand(diff_eq.equations[x].rhs) for x in vars]
-    diff_eq.probe = input_probe(eqs, averages, ops, eqs_real, vars, nothing, parts)
+    eqs_real, vars = real_equations(diff_eq)
+    diff_eq.probe = input_probe(
+        eqs, averages, ops, eqs_real, vars, UncheckedScalarParameters(), parts
+    )
     return diff_eq
+end
+
+"""
+Resolve the natural variable in `vars` corresponding to the average of `op`, throwing if
+only its adjoint is stored, or declaring a fresh variable in `iv` when absent.
+"""
+function resolve_operator_variable(vars, op::QField, iv; action::AbstractString="Use")
+    name = natural_variable_name(op)
+    for var in vars
+        vname = QuestBase.var_name(var)
+        if vname == name || vname == name * "ᵣ"
+            return var
+        end
+    end
+    adjoint = natural_variable_name(op')
+    if any(var -> QuestBase.var_name(var) == adjoint, vars)
+        error("The average of $op is stored as that of its adjoint, $adjoint, which comes \
+            first in the operators of the mean-field equations. $action $(op') instead, \
+            or list $op first.")
+    end
+    return QuestBase.declare_variable(name, iv)
 end
 
 """
@@ -157,21 +183,11 @@ end
 Add the harmonic `ω` to the natural variable of `de` corresponding to the average of `op`.
 """
 function QuestBase.add_harmonic!(de::QuestBase.DifferentialEquation, op::QField, ω)
-    name = natural_variable_name(op)
-    for var in keys(de.harmonics)
-        vname = QuestBase.var_name(var)
-        if vname == name || vname == name * "ᵣ"
-            return QuestBase.add_harmonic!(de, var, ω)
-        end
-    end
-    adjoint = natural_variable_name(op')
-    if any(var -> QuestBase.var_name(var) == adjoint, keys(de.harmonics))
-        error("The average of $op is stored as that of its adjoint, $adjoint, which comes \
-            first in the operators of the mean-field equations. Add the harmonic to \
-            $(op') instead, or list $op first.")
-    end
     iv = only(QuestBase.get_independent_variables(de))
-    return QuestBase.add_harmonic!(de, QuestBase.declare_variable(name, iv), ω)
+    var = resolve_operator_variable(
+        keys(de.harmonics), op, iv; action="Add the harmonic to"
+    )
+    return QuestBase.add_harmonic!(de, var, ω)
 end
 
 """
@@ -230,10 +246,10 @@ real. For a mode ``c``, this is the input of input-output theory,
 ``\\dot c = \\dots + \\xi``, which also drives the higher moments of ``c``.
 """
 function QuestBase.HarmonicEquation(
-    MFeqs::MeanfieldEquations, parameters; frequencies=Dict()
+    meanfield_equations::MeanfieldEquations, parameters; frequencies=Dict()
 )
     parameters, rules = real_parameters(parameters)
-    eqs_real, vars, ops, averages = compute_real_equations(MFeqs, rules)
+    eqs_real, vars, ops, averages = compute_real_equations(meanfield_equations, rules)
     check_frequencies(frequencies, ops, parameters)
     @assert length(eqs_real) == length(vars) "After conversion to real equations, the number of equations and variables are not the same. Please report an issue with a minimal working example."
 
@@ -243,7 +259,7 @@ function QuestBase.HarmonicEquation(
     # the variables come in the order of the averages, the real part before the imaginary
     hvars = QuestBase.HarmonicVariable[]
     for (op_index, name, is_real) in averages
-        natural = QuestBase.declare_variable(name, MFeqs.iv)
+        natural = QuestBase.declare_variable(name, meanfield_equations.iv)
         parts = is_real ? (vars[length(hvars) + 1],) : vars[length(hvars) .+ (1:2)]
         kinds = if is_real
             (QuestBase.ZeroHarmonic,)
@@ -264,28 +280,30 @@ function QuestBase.HarmonicEquation(
     end
 
     equations_lhs = map(enumerate(vars)) do (idx, var)
-        dvar = QuestBase.d(var, MFeqs.iv)
+        dvar = QuestBase.d(var, meanfield_equations.iv)
         return dvar ~ eqs_real[idx] # derivatives on the left, as in HarmonicBalance
     end
 
-    probe = input_probe(MFeqs, averages, ops, eqs_real, vars, parameters, rules)
+    probe = input_probe(
+        meanfield_equations, averages, ops, eqs_real, vars, parameters, rules
+    )
     return QuestBase.HarmonicEquation(
-        equations_lhs, hvars; source=MFeqs, parameters, jacobian=jac, probe
+        equations_lhs, hvars; source=meanfield_equations, parameters, jacobian=jac, probe
     )
 end
 
 """
-The `probe` of the real mean-field equations `eqs_real` of `MFeqs` in the variables `vars`,
-with `averages` and `ops` as returned by [`compute_real_equations`](@ref). Each average
-``\\langle O \\rangle`` is probed by the perturbation of the Hamiltonian that couples to it:
-``i(\\xi O^\\dagger - \\xi^* O)`` for a complex average, which drives it as
+The `probe` of the real mean-field equations `eqs_real` of `meanfield_equations` in the
+variables `vars`, with `averages` and `ops` as returned by [`compute_real_equations`](@ref).
+Each average ``\\langle O \\rangle`` is probed by the perturbation of the Hamiltonian that
+couples to it: ``i(\\xi O^\\dagger - \\xi^* O)`` for a complex average, which drives it as
 ``d\\langle O \\rangle/dt = \\dots + \\xi \\langle [O, O^\\dagger] \\rangle``, and ``-f O``
 for a real one. For a mode ``c`` the former is the input of input-output theory,
 ``\\dot c = \\dots + \\xi``. The perturbation drives the other averages too, such as the
 higher moments ``d\\langle c c \\rangle/dt = \\dots + 2\\xi \\langle c \\rangle``.
 """
-function input_probe(MFeqs, averages, ops, eqs_real, vars, parameters, parts)
-    H = MFeqs.hamiltonian
+function input_probe(meanfield_equations, averages, ops, eqs_real, vars, parameters, parts)
+    H = meanfield_equations.hamiltonian
     probes = Num[]
     for (op_index, name, is_real) in averages
         O = ops[op_index]
@@ -302,13 +320,13 @@ function input_probe(MFeqs, averages, ops, eqs_real, vars, parameters, parts)
     end
 
     probed = meanfield(
-        MFeqs.operators,
+        meanfield_equations.operators,
         H,
-        MFeqs.jumps;
-        Jdagger=MFeqs.jumps_dagger,
-        rates=MFeqs.rates,
-        order=MFeqs.order,
-        iv=MFeqs.iv,
+        meanfield_equations.jumps;
+        Jdagger=meanfield_equations.jumps_dagger,
+        rates=meanfield_equations.rates,
+        order=meanfield_equations.order,
+        iv=meanfield_equations.iv,
     )
     probed_real = first(compute_real_equations(probed, parts))
     unprobed = Dict(p => 0 for p in probes)
@@ -321,11 +339,8 @@ function input_probe(MFeqs, averages, ops, eqs_real, vars, parameters, parts)
         with a minimal working example.",
     )
     coupling = Num[Symbolics.derivative(eq, p) for eq in probed_real, p in probes]
-    outside = filter(Symbolics.get_variables(coupling)) do v
-        if isnothing(parameters)
-            return SymbolicUtils.iscall(v) && !any(x -> isequal(x, v), vars)
-        end
-        return !any(x -> isequal(x, v), [vars; parameters])
+    outside = filter(Symbolics.get_variables(coupling)) do variable
+        return is_outside_system(variable, vars, parameters)
     end
     isempty(outside) ||
         error("The probe of an average drives averages outside the mean-field equations: \
@@ -338,7 +353,7 @@ Throw an error unless each key of `frequencies` is an operator of `ops`, given o
 frequency in terms of `parameters`.
 """
 function check_frequencies(frequencies, ops, parameters)
-    operators = unique(reduce(vcat, factors.(ops)))
+    operators = unique(reduce(vcat, operator_factors.(ops)))
     for (o, ω) in frequencies
         any(f -> isequal(f, o), operators) ||
             error("$o in `frequencies` is not an operator of the mean-field equations.")
@@ -357,7 +372,7 @@ end
 
 "Whether `frequencies` gives the frame frequency of every operator of the monomial `op`."
 function has_frame(op, frequencies)
-    return all(factors(op)) do factor
+    return all(operator_factors(op)) do factor
         return any(o -> isequal(o, factor) || isequal(o, factor'), keys(frequencies))
     end
 end
@@ -367,7 +382,7 @@ The frequency at which the average of the monomial `op` rotates in the lab frame
 the frame frequencies in `frequencies` of its operators, with a minus sign for adjoints.
 """
 function frame_frequency(op, frequencies)
-    return sum(factors(op); init=Num(0)) do factor
+    return sum(operator_factors(op); init=Num(0)) do factor
         return sum(frequencies; init=Num(0)) do (o, ω)
             return if isequal(o, factor)
                 ω
@@ -381,7 +396,7 @@ function frame_frequency(op, frequencies)
 end
 
 "The operators of the monomial `op`."
-factors(op::QAdd) = first(only(op)).ops
-factors(op) = [op]
+operator_factors(op::QAdd) = first(only(op)).ops
+operator_factors(op) = [op]
 
 end

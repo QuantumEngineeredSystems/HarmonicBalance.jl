@@ -56,7 +56,10 @@ include("precompile.jl")
 
 # Classical harmonic domain API
 public DifferentialEquation,
+    has_probe,
     HarmonicEquation,
+    InferParameters,
+    NoSource,
     HarmonicVariable,
     HarmonicKind,
     CosineQuadrature,
@@ -68,6 +71,7 @@ public DifferentialEquation,
     Unassigned,
     kind_label,
     is_in_phase,
+    harmonic_partner,
     imaginary_partner,
     coordinate_transform,
     create_harmonic_variable,

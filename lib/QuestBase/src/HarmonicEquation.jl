@@ -1,6 +1,22 @@
 """
 $(TYPEDEF)
 
+Sentinel passed as the `parameters` keyword of [`HarmonicEquation`](@ref) to infer
+parameters automatically from the equations and variables.
+"""
+struct InferParameters end
+
+"""
+$(TYPEDEF)
+
+Sentinel source representing an explicitly constructed [`HarmonicEquation`](@ref) or
+downstream problem with no originating equation system.
+"""
+struct NoSource end
+
+"""
+$(TYPEDEF)
+
 Holds a set of algebraic equations governing the harmonics of a system of equations of
 motion: the `equations` in the harmonic `variables`, with the `parameters`.
 
@@ -31,45 +47,6 @@ mutable struct HarmonicEquation{T}
     function HarmonicEquation(
         equations::Vector{Equation},
         variables::Vector{HarmonicVariable},
-        nat_eq::DifferentialEquation,
-    )
-        ansatz = harmonic_ansatz(variables)
-        x = new{DifferentialEquation}(
-            equations,
-            variables,
-            Num[],
-            dummy_symbolic_Jacobian(length(variables)),
-            zeros(Num, length(equations), 0),
-            ansatz,
-            unprobed_ansatz(ansatz, 0),
-            Num[],
-            nat_eq,
-        )
-        x.parameters = harmonic_parameters(x)
-        return x
-    end
-    function HarmonicEquation(
-        equations::Vector{Equation},
-        variables::Vector{HarmonicVariable},
-        parameters::Vector{Num},
-        source_equations::DifferentialEquation,
-    )
-        ansatz = harmonic_ansatz(variables)
-        return new{DifferentialEquation}(
-            equations,
-            variables,
-            parameters,
-            dummy_symbolic_Jacobian(length(variables)),
-            zeros(Num, length(equations), 0),
-            ansatz,
-            unprobed_ansatz(ansatz, 0),
-            Num[],
-            source_equations,
-        )
-    end
-    function HarmonicEquation(
-        equations::Vector{Equation},
-        variables::Vector{HarmonicVariable},
         parameters::Vector{Num},
         jacobian::Matrix{Num},
         probe::Matrix{Num},
@@ -92,20 +69,40 @@ mutable struct HarmonicEquation{T}
     end
 end
 
+function HarmonicEquation(
+    equations::Vector{Equation},
+    variables::Vector{HarmonicVariable},
+    nat_eq::DifferentialEquation,
+)
+    return HarmonicEquation(equations, variables; source=nat_eq)
+end
+
+function HarmonicEquation(
+    equations::Vector{Equation},
+    variables::Vector{HarmonicVariable},
+    parameters::Vector{Num},
+    source_equations::DifferentialEquation,
+)
+    return HarmonicEquation(equations, variables; source=source_equations, parameters)
+end
+
+resolve_parameters(eom::HarmonicEquation, ::InferParameters) = harmonic_parameters(eom)
+resolve_parameters(::HarmonicEquation, parameters::Vector{Num}) = parameters
+
 """
 $(TYPEDSIGNATURES)
 
-Construct a `HarmonicEquation` with explicit keyword fields. When `parameters` is `nothing`
-(the default), parameters are inferred from `equations` and `variables`; pass `parameters=Num[]`
-to specify an empty parameter list explicitly. `ansatz` and `ansatz_probe` default from
-`variables` and `size(probe, 2)`.
+Construct a `HarmonicEquation` with explicit keyword fields. By default
+(`parameters=InferParameters()`), parameters are inferred from `equations` and `variables`;
+pass `parameters=Num[]` to specify an empty parameter list explicitly. `ansatz` and
+`ansatz_probe` default from `variables` and `size(probe, 2)`.
 """
 function HarmonicEquation(
     equations::Vector{Equation},
     variables::Vector{HarmonicVariable};
     source,
-    parameters::Union{Nothing,Vector{Num}}=nothing,
-    jacobian::Matrix{Num}=dummy_symbolic_Jacobian(length(variables)),
+    parameters=InferParameters(),
+    jacobian::Matrix{Num}=placeholder_jacobian(length(variables)),
     probe::Matrix{Num}=zeros(Num, length(equations), 0),
     ansatz::Dict{Num,Vector{FourierComponent}}=harmonic_ansatz(variables),
     ansatz_probe::Dict{Num,Matrix{FourierComponent}}=unprobed_ansatz(
@@ -116,7 +113,7 @@ function HarmonicEquation(
     eom = HarmonicEquation(
         equations,
         variables,
-        parameters === nothing ? Num[] : parameters,
+        Num[],
         jacobian,
         probe,
         ansatz,
@@ -124,9 +121,7 @@ function HarmonicEquation(
         source,
         last_order,
     )
-    if parameters === nothing
-        eom.parameters = harmonic_parameters(eom)
-    end
+    eom.parameters = resolve_parameters(eom, parameters)
     return eom
 end
 
@@ -290,7 +285,7 @@ copy_source(source::DifferentialEquation) = copy(source)
 copy_source(source) = deepcopy(source)
 
 "Apply `rules` to the equations, probes, last-order terms, ansatz, and ansatz probes of `eom`."
-function substitute_all(eom::HarmonicEquation, rules::_RuleCollection)::HarmonicEquation
+function substitute_all(eom::HarmonicEquation, rules::SubstitutionRules)::HarmonicEquation
     new_eom = copy(eom)
     new_eom.equations = expand_derivatives.(substitute_all(eom.equations, rules))
     new_eom.probe = Num[Num(substitute_all(unwrap(f), rules)) for f in eom.probe]
@@ -353,21 +348,12 @@ function rearrange!(eom::HarmonicEquation, new_rhs::Vector{Num})
     if size(eom.probe, 2) > 0
         # the equations are linear in `new_rhs`, `A ẋ + r = 0`, and solve to `ẋ = -A⁻¹ r`. A force
         # turns `r` into `r - F f`, so that the probe `F` turns into `-A⁻¹ F`
-        still = Dict{Num,Num}(x => Num(0) for x in new_rhs)
-        diffs = SymbolicNode[unwrap(eq.lhs - eq.rhs) for eq in eom.equations]
-        zeroed = substitute_all(diffs, still)
-        homogeneous = Num[Num(d) - Num(z) for (d, z) in zip(diffs, zeroed)]
-        columns = map(axes(eom.probe, 2)) do j
-            forced = Equation[
-                h - F ~ 0 for (h, F) in zip(homogeneous, view(eom.probe, :, j))
-            ]
-            return -solve_linear_system(forced, new_rhs)
-        end
-        eom.probe = Num[
-            columns[j][i] for i in eachindex(eom.equations), j in eachindex(columns)
-        ]
+        soln, probe_soln = solve_linear_system(eom.equations, new_rhs, -eom.probe)
+        eom.equations = soln .~ new_rhs
+        eom.probe = probe_soln
+    else
+        eom.equations = solve_linear_system(eom.equations, new_rhs) .~ new_rhs
     end
-    eom.equations = solve_linear_system(eom.equations, new_rhs) .~ new_rhs
     return eom
 end
 

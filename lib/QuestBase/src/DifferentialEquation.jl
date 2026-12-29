@@ -37,15 +37,15 @@ mutable struct DifferentialEquation
     harmonics::OrderedDict{Num,OrderedSet{Num}}
     """Assigns to each complex variable its real and imaginary parts."""
     complex_variables::OrderedDict{Num,Tuple{Num,Num}}
-    """Optional linear coupling matrix mapping per-variable probes to each equation's RHS."""
-    probe::Union{Nothing,Matrix{Num}}
+    """Linear coupling matrix mapping per-variable probes to each equation's RHS (empty when unprobed)."""
+    probe::Matrix{Num}
 
     function DifferentialEquation(eqs)
         return new(
             eqs,
             OrderedDict{Num,OrderedSet{Num}}(var => OrderedSet{Num}() for var in keys(eqs)),
             OrderedDict{Num,Tuple{Num,Num}}(),
-            nothing,
+            zeros(Num, length(eqs), 0),
         )
     end
 
@@ -54,7 +54,7 @@ mutable struct DifferentialEquation
             OrderedDict{Num,Equation}(),
             OrderedDict{Num,OrderedSet{Num}}(),
             OrderedDict{Num,Tuple{Num,Num}}(),
-            nothing,
+            zeros(Num, 0, 0),
         )
     end
 
@@ -152,8 +152,16 @@ function DifferentialEquation(eqs::AbstractVector, vars::AbstractVector)
             diff_eq.harmonics[x] = OrderedSet{Num}()
         end
     end
+    diff_eq.probe = zeros(Num, length(diff_eq.equations), 0)
     return diff_eq
 end
+
+"""
+$(TYPEDSIGNATURES)
+
+Return `true` if `diff_eq` carries an explicit linear probe coupling matrix.
+"""
+has_probe(diff_eq::DifferentialEquation)::Bool = !isempty(diff_eq.probe)
 
 DifferentialEquation(eq, var::Complex{Num}) = DifferentialEquation([eq], [var])
 
@@ -161,14 +169,14 @@ DifferentialEquation(eq, var::Complex{Num}) = DifferentialEquation([eq], [var])
 natural_variable(a::Complex{Num}) = Num(only(arguments(unwrap(a.re))))
 
 "`expr` with cosines and sines of negative arguments, such as `sin(-ωt)`, made even and odd."
-function _trig_parity(x::SymbolicNode)
+function trig_parity(x::SymbolicNode)
     return @match x begin
-        BSImpl.AddMul(;) || BSImpl.Div(;) => apply_termwise(_trig_parity, x)
+        BSImpl.AddMul(;) || BSImpl.Div(;) => apply_termwise(trig_parity, x)
         BSImpl.Term(; f, args) => begin
             changed = false
             mapped = Vector{SymbolicNode}(undef, length(args))
             @inbounds for i in eachindex(args)
-                a = _trig_parity(args[i])
+                a = trig_parity(args[i])
                 mapped[i] = a
                 changed |= (a !== args[i])
             end
@@ -190,7 +198,8 @@ function _trig_parity(x::SymbolicNode)
         _ => x
     end
 end
-trig_parity(expr) = wrap(_trig_parity(unwrap(expr)))
+trig_parity(expr::Num) = Num(trig_parity(unwrap(expr)))
+trig_parity(expr::Number) = expr
 
 "The real and imaginary parts of an equation, or only its real part if it is real."
 complex_equation(eq::Equation) = Equation[eq]
@@ -205,8 +214,7 @@ function Base.copy(diff_eq::DifferentialEquation)
         var => copy(harmonics) for (var, harmonics) in diff_eq.harmonics
     )
     new_eq.complex_variables = copy(diff_eq.complex_variables)
-    probe = diff_eq.probe
-    new_eq.probe = isnothing(probe) ? nothing : copy(probe)
+    new_eq.probe = copy(diff_eq.probe)
     return new_eq
 end
 
@@ -360,28 +368,44 @@ function derivative_orders(diff_eom::DifferentialEquation)
     return derivative_orders(collect(values(diff_eom.equations)), get_variables(diff_eom))
 end
 
-function _scan_derivatives!(orders::OrderedDict{Num,Int}, node::SymbolicNode)
+function scan_derivatives!(orders::OrderedDict{Num,Int}, node::SymbolicNode)
     @match node begin
         BSImpl.Const(;) || BSImpl.Sym(;) => return nothing
         BSImpl.AddMul(; dict) => for k in keys(dict)
-            _scan_derivatives!(orders, k)
+            scan_derivatives!(orders, k)
         end
         BSImpl.Div(; num, den) => begin
-            _scan_derivatives!(orders, num)
-            _scan_derivatives!(orders, den)
+            scan_derivatives!(orders, num)
+            scan_derivatives!(orders, den)
         end
         BSImpl.Term(; f, args) => if f isa Differential
-            x = Num(only(args))
+            total::Int = f.order
+            inner::SymbolicNode = only(args)
+            while true
+                next_step = @match inner begin
+                    BSImpl.Term(; f=inner_f, args=inner_args) =>
+                        if inner_f isa Differential
+                            total += inner_f.order::Int
+                            inner = only(inner_args)
+                            true
+                        else
+                            false
+                        end
+                    _ => false
+                end
+                next_step || break
+            end
+            x = Num(inner)
             prev = get(orders, x, -1)
-            prev >= 0 && (orders[x] = max(prev, f.order))
+            prev >= 0 && (orders[x] = max(prev, total))
         else
             for a in args
-                _scan_derivatives!(orders, a)
+                scan_derivatives!(orders, a)
             end
         end
         _ => if iscall(node)
             for a in arguments(node)
-                _scan_derivatives!(orders, a)
+                scan_derivatives!(orders, a)
             end
         end
     end
@@ -392,8 +416,8 @@ end
 function derivative_orders(eqs::Vector{Equation}, vars::Vector{Num})
     orders = OrderedDict{Num,Int}(x => 0 for x in vars)
     for eq in eqs
-        _scan_derivatives!(orders, unwrap(eq.lhs))
-        _scan_derivatives!(orders, unwrap(eq.rhs))
+        scan_derivatives!(orders, unwrap(eq.lhs))
+        scan_derivatives!(orders, unwrap(eq.rhs))
     end
     return orders
 end
@@ -459,10 +483,6 @@ Non-mutating version of [`rearrange_standard!`](@ref).
 """
 rearrange_standard(eom::DifferentialEquation) = rearrange_standard!(copy(eom))
 
-function get_variables_nums(vars::Vector{Num})
-    return unique(flatten([Num.(get_variables(x)) for x in vars]))
-end
-
 """
 $(TYPEDSIGNATURES)
 
@@ -501,15 +521,18 @@ independent variable of `diff_eom`). The harmonics are unchanged.
 function first_order_transform!(
     diff_eom::DifferentialEquation, time=only(get_independent_variables(diff_eom))
 )
-    states = unwrap.(get_variables(diff_eom))
+    vars = get_variables(diff_eom)
     eqs = collect(values(diff_eom.equations))
-    orders = state_derivative_orders(eqs, states)
+    num_orders = derivative_orders(eqs, vars)
+    any(iszero, values(num_orders)) &&
+        throw(ArgumentError("Each ODE state must appear with a time derivative."))
+    orders = OrderedDict{SymbolicNode,Int}(unwrap(v) => ord for (v, ord) in num_orders)
     D = Differential(time)
-    highest = Num[(D^orders[state])(state) for state in states]
+    highest = Num[(D^ord)(state) for (state, ord) in orders]
     if !is_rearranged_for(eqs, highest)
         rearrange!(diff_eom, highest)
     end
-    diff_eom.equations = ode_order_lowering(diff_eom.equations, time, orders)
+    diff_eom.equations = lower_ode_order(diff_eom.equations, time, orders)
     return nothing
 end
 
@@ -527,35 +550,12 @@ function is_rearranged_for(eqs::Vector{Equation}, highest::Vector{Num})
     return true
 end
 
-# Symbolics 7 packs D(D(x)) into Differential(t, 2)(x). Sum the order fields
-# of any chained Differential nodes to recover the complete derivative order.
-function extract_var_and_order(expr)
-    e = unwrap(expr)
-    total = 0
-    while SymbolicUtils.iscall(e) && SymbolicUtils.operation(e) isa Differential
-        op = SymbolicUtils.operation(e)
-        total += op.order
-        e = first(SymbolicUtils.arguments(e))
-    end
-    return e, total
-end
-
-function state_derivative_orders(equations, states)
-    orders = OrderedDict(state => 0 for state in states)
-    for equation in equations, variable in get_variables(equation)
-        state, order = extract_var_and_order(variable)
-        haskey(orders, state) && (orders[state] = max(orders[state], order))
-    end
-    any(iszero, values(orders)) &&
-        throw(ArgumentError("Each ODE state must appear with a time derivative."))
-    return orders
-end
-
-function ode_order_lowering(equations, iv, orders)
-    D = Differential(iv)
+function lower_ode_order(equations, independent_variable, orders)
+    D = Differential(independent_variable)
     lowered = Dict(
-        state => [lower_varname(state, iv, order) for order in 0:(count - 1)] for
-        (state, count) in orders
+        state =>
+            [lower_varname(state, independent_variable, order) for order in 0:(count - 1)]
+        for (state, count) in orders
     )
     # diff2term does not walk composite expressions. Replace derivative nodes
     # explicitly with the very same symbols used to declare the new states.

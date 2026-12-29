@@ -11,16 +11,16 @@ using Test
     system = System(DifferentialEquation(d(q, τ) ~ α * q, q))
     @test string.(parameters(system)) == ["α"]
 
-    @testset "varmap_to_dict" begin
+    @testset "variable_map_to_dict" begin
         @variables a b
-        varmap_to_dict = ModelingToolkitBaseExt.varmap_to_dict
+        variable_map_to_dict = ModelingToolkitBaseExt.variable_map_to_dict
         expected = Dict(a => 1.0, b => 2.0)
-        @test varmap_to_dict(expected) == expected
-        @test varmap_to_dict((a => 1.0, b => 2.0)) == expected
-        @test varmap_to_dict([a => 1.0, b => 2.0]) == expected
-        @test varmap_to_dict((; a=1.0, b=2.0)) == Dict(:a => 1.0, :b => 2.0)
-        @test_throws ArgumentError varmap_to_dict(1.0)
-        @test_throws ArgumentError varmap_to_dict([1.0, 2.0])
+        @test variable_map_to_dict(expected) == expected
+        @test variable_map_to_dict((a => 1.0, b => 2.0)) == expected
+        @test variable_map_to_dict([a => 1.0, b => 2.0]) == expected
+        @test variable_map_to_dict((; a=1.0, b=2.0)) == Dict(:a => 1.0, :b => 2.0)
+        @test_throws ArgumentError variable_map_to_dict(1.0)
+        @test_throws ArgumentError variable_map_to_dict([1.0, 2.0])
     end
 end
 

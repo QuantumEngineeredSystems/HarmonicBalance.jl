@@ -9,7 +9,7 @@ d(f::Complex{Num}, x::Num, deg=1) = Complex(d(f.re, x, deg), d(f.im, x, deg))
 The symtype `Symbolics.@variables f(t)` gives its variable. Spelled out in full because
 `Symbolics.variable` needs a concrete type and `FnType{Tuple,Real}` is still a `UnionAll`.
 """
-const _FnTypeReal = SymbolicUtils.FnType{Tuple,Real,Nothing}
+const REAL_FUNCTION_TYPE = SymbolicUtils.FnType{Tuple,Real,Nothing}
 
 """
 $(TYPEDSIGNATURES)
@@ -35,7 +35,7 @@ $(TYPEDSIGNATURES)
 Declare a variable named `name` that is a function of `independent_variable`.
 """
 function declare_variable(name::String, independent_variable::Num)
-    function_symbol = SymbolicUtils.Sym{NUM_VARTYPE}(Symbol(name); type=_FnTypeReal)
+    function_symbol = SymbolicUtils.Sym{NUM_VARTYPE}(Symbol(name); type=REAL_FUNCTION_TYPE)
     return Num(function_symbol(unwrap(independent_variable)))
 end
 

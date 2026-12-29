@@ -20,17 +20,17 @@ using ModelingToolkitBase:
     @mtkcompile,
     @independent_variables
 
-swapsides(eq::Equation) = Equation(eq.rhs, eq.lhs)
+swap_sides(eq::Equation) = Equation(eq.rhs, eq.lhs)
 
 """
-    varmap_to_dict(p)
+    variable_map_to_dict(p)
 
 Normalise a variable map into a `Dict`. Accepts anything holding symbolic pairs:
 a `Dict`, a `Vector` or `Tuple` of pairs, or a `NamedTuple`.
 """
-varmap_to_dict(p::AbstractDict) = p
-varmap_to_dict(p::NamedTuple) = Dict(k => v for (k, v) in pairs(p))
-function varmap_to_dict(p)
+variable_map_to_dict(p::AbstractDict) = p
+variable_map_to_dict(p::NamedTuple) = Dict(k => v for (k, v) in pairs(p))
+function variable_map_to_dict(p)
     applicable(iterate, p) && all(x -> x isa Pair, p) && return Dict(p)
     return throw(
         ArgumentError(
@@ -86,8 +86,7 @@ function ModelingToolkitBase.System(eom::HarmonicEquation)
     # we have to replace the param made with @variables with the ones made with @parameters
     par_names = declare_parameter.(eom.parameters)
 
-    eqs = deepcopy(eom.equations)
-    eqs = swapsides.(eqs)
+    eqs = swap_sides.(eom.equations)
     eqs = simplify.(expand.(eqs))
     eqs = substitute(eqs, Dict(zip(eom.parameters, par_names)))
 
@@ -116,7 +115,7 @@ ODEProblem(sys, merge(u0, param), (0, 100))
 ```
 """
 function ModelingToolkitBase.System(diff_eq::DifferentialEquation)
-    diff_eq = deepcopy(diff_eq)
+    diff_eq = copy(diff_eq)
     times = get_independent_variables(diff_eq)
     isone(length(times)) || throw(ArgumentError("Only one independent variable allowed."))
     first_order_transform!(diff_eq, only(times))
@@ -155,7 +154,7 @@ function ModelingToolkitBase.ODEProblem(
 )
     sys = System(eom)
     u0_map = isempty(u0) ? Dict{Any,Any}() : Dict{Any,Any}(unknowns(sys) .=> u0)
-    dict = merge(u0_map, varmap_to_dict(p))
+    dict = merge(u0_map, variable_map_to_dict(p))
     if !in_place # out-of-place
         prob = ODEProblem{false}(sys, dict, tspan; jac=true, kwargs...)
     else # in-place

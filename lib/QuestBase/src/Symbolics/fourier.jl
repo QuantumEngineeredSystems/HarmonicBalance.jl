@@ -49,11 +49,11 @@ coefficient determinant), and identities such as the Pythagorean `cos(ωt)² + s
 can survive in them. Reduce the denominator on its own with [`trig_reduce`](@ref) and leave
 the numerator untouched. Trig-free denominators are returned unchanged.
 """
-@noinline function _reduce_trig_denominator(num::SymbolicNode, den::SymbolicNode)
+@noinline function reduce_trig_denominator(num::SymbolicNode, den::SymbolicNode)
     return num / unwrap(trig_reduce(Num(den)))
 end
 
-function _is_positive_real_coeff(@nospecialize(v))::Bool
+function is_positive_real(@nospecialize(v))::Bool
     return (v isa Int && v > 0) ||
            (v isa Rational{Int} && v > 0) ||
            (v isa Float64 && v > 0.0) ||
@@ -63,17 +63,17 @@ function _is_positive_real_coeff(@nospecialize(v))::Bool
            (v isa Float32 && v > 0.0f0)
 end
 
-function _is_canonical_simple_trig(x::SymbolicNode)::Bool
+function is_canonical_simple_trig(x::SymbolicNode)::Bool
     return @match x begin
         BSImpl.Term(; f, args) && if (f === cos || f === sin) && length(args) == 1
         end => @match args[1] begin
             BSImpl.Sym(;) => true
             BSImpl.AddMul(; coeff, dict, variant) && if variant === AddMulVariant.MUL
             end => begin
-                _is_positive_real_coeff(coeff) || return false
+                is_positive_real(coeff) || return false
                 for (base, exponent) in dict
                     issym(base) || return false
-                    _is_expanded_power(exponent) || return false
+                    is_positive_integer_power(exponent) || return false
                 end
                 true
             end
@@ -84,20 +84,20 @@ function _is_canonical_simple_trig(x::SymbolicNode)::Bool
 end
 
 # 0 = trig-free, 1 = linear in canonical simple trigs only, 2 = has trig product/power/non-canonical arg
-function _trig_complexity(x::SymbolicNode)::Int
+function trig_complexity(x::SymbolicNode)::Int
     return @match x begin
         BSImpl.Const(;) || BSImpl.Sym(;) => 0
         BSImpl.Div(;) => contains_trig(x) ? 2 : 0
         BSImpl.Term(; f) => if f === cos || f === sin
-            _is_canonical_simple_trig(x) ? 1 : 2
+            is_canonical_simple_trig(x) ? 1 : 2
         else
             contains_trig(x) ? 2 : 0
         end
         BSImpl.AddMul(; dict, variant) => if variant === AddMulVariant.MUL
             total = 0
             for (k, v) in dict
-                c = if _isone_val(v)
-                    _trig_complexity(k)
+                c = if is_one_value(v)
+                    trig_complexity(k)
                 else
                     contains_trig(k) ? 2 : 0
                 end
@@ -108,7 +108,7 @@ function _trig_complexity(x::SymbolicNode)::Int
         else
             has_trig = false
             for k in keys(dict)
-                c = _trig_complexity(k)
+                c = trig_complexity(k)
                 c >= 2 && return 2
                 c == 1 && (has_trig = true)
             end
@@ -122,7 +122,7 @@ reduce_denominator(x::Num) = Num(reduce_denominator(unwrap(x)))
 function reduce_denominator(x::SymbolicNode)
     return @match x begin
         BSImpl.Div(; num, den) =>
-            _trig_complexity(den) >= 2 ? _reduce_trig_denominator(num, den) : x
+            trig_complexity(den) >= 2 ? reduce_trig_denominator(num, den) : x
         _ => x
     end
 end

@@ -33,20 +33,6 @@ end
 
 @enum ProjectionKind ConstantPart CosinePart SinePart
 
-"Symbolic monomials numbered in order of appearance."
-struct AtomTable
-    index::Dict{SymbolicNode,Int}
-    atoms::Vector{SymbolicNode}
-end
-AtomTable() = AtomTable(Dict{SymbolicNode,Int}(), SymbolicNode[])
-
-function atom_index!(table::AtomTable, atom::SymbolicNode)
-    return get!(table.index, atom) do
-        push!(table.atoms, atom)
-        return length(table.atoms)
-    end
-end
-
 "A linear combination of atoms, as `atom index => numeric constant` pairs."
 const AtomCombination = Vector{Pair{Int,SymbolicNode}}
 
@@ -162,7 +148,7 @@ function trig_power(factor::SymbolicNode)
     exponent = last(base_exponent(factor))
     isconst(exponent) || non_polynomial(factor)
     v = unwrap_const(exponent)
-    _is_expanded_power(v) && return _repetitions(v)
+    is_positive_integer_power(v) && return exponent_repetitions(v)
     return non_polynomial(factor)
 end
 
@@ -172,7 +158,7 @@ time-free factor that fails this, such as `1/cos(ψ)`, is a plain coefficient in
 """
 function is_spectral_power(factor::SymbolicNode)
     exponent = last(base_exponent(factor))
-    return isconst(exponent) && _is_expanded_power(unwrap_const(exponent))
+    return isconst(exponent) && is_positive_integer_power(unwrap_const(exponent))
 end
 
 function nonlinear_argument(argument::SymbolicNode)
@@ -319,7 +305,7 @@ Spectrum{R}(key_length::Int) where {R} = Spectrum{R}(key_length, R[], Complex{R}
 Base.isempty(s::Spectrum) = isempty(s.weights)
 Base.length(s::Spectrum) = length(s.weights)
 
-@inline function _spectrum_key_eq(
+@inline function spectrum_key_equals(
     keys::Vector{R}, off::Int, key::AbstractVector{R}, n::Int
 )::Bool where {R}
     @inbounds for j in 1:n
@@ -334,7 +320,7 @@ function accumulate!(spectrum::Spectrum{R}, key::AbstractVector{R}, w::Complex{R
     keys = spectrum.keys
     weights = spectrum.weights
     @inbounds for i in eachindex(weights)
-        if _spectrum_key_eq(keys, (i - 1) * n, key, n)
+        if spectrum_key_equals(keys, (i - 1) * n, key, n)
             weights[i] += w
             return spectrum
         end
@@ -419,16 +405,16 @@ function ProjectionProblem{R}(scanned::ScannedExpression) where {R}
     )
 end
 
-@noinline _with_problem_typed(::Type{R}, f::F, scanned::ScannedExpression) where {R,F} =
+@noinline with_problem_typed(::Type{R}, f::F, scanned::ScannedExpression) where {R,F} =
     f(ProjectionProblem{R}(scanned))
 
-@noinline function _with_problem_big(
+@noinline function with_big_problem(
     @nospecialize(f), scanned::ScannedExpression, inexact::Bool
 )
     return if inexact
-        Base.invokelatest(_with_problem_typed, BigFloat, f, scanned)
+        Base.invokelatest(with_problem_typed, BigFloat, f, scanned)
     else
-        Base.invokelatest(_with_problem_typed, Rational{BigInt}, f, scanned)
+        Base.invokelatest(with_problem_typed, Rational{BigInt}, f, scanned)
     end
 end
 
@@ -443,17 +429,14 @@ compilation until needed so they do not bloat the package image.
 function with_problem(f::F, scanned::ScannedExpression) where {F}
     kind = scanned.numeric_kind
     if kind.big
-        return _with_problem_big(f, scanned, kind.inexact)
+        return with_big_problem(f, scanned, kind.inexact)
     end
-    kind.inexact && return _with_problem_typed(Float64, f, scanned)
-    return _with_problem_typed(Rational{Int}, f, scanned)
+    kind.inexact && return with_problem_typed(Float64, f, scanned)
+    return with_problem_typed(Rational{Int}, f, scanned)
 end
 
 "The constant `x`, with integer-valued rationals stored as integers."
-symbolic_number(x::Real) = Const{NUM_VARTYPE}(x)
-function symbolic_number(x::Rational)
-    return Const{NUM_VARTYPE}(isone(denominator(x)) ? numerator(x) : x)
-end
+symbolic_number(x::Real) = constant_node(number_value(x))
 
 "`cosine * cos(φ) + sine * sin(φ)` for the phase `φ` numbered `phase`; phase 1 is zero."
 struct PhaseContribution{R}
@@ -496,10 +479,7 @@ function add_phase!(table::PhaseTable{R}, phase::Vector{R}) where {R}
         push!(table.cosines, Const{NUM_VARTYPE}(cos(sum(phase))))
         push!(table.sines, Const{NUM_VARTYPE}(sin(sum(phase))))
     else
-        terms = [
-            symbolic_number(c) * atom for (c, atom) in zip(phase, table.atoms) if !iszero(c)
-        ]
-        angle = polynomial(terms)
+        angle = frequency_expression(phase, table.atoms)
         push!(table.cosines, cos(angle))
         push!(table.sines, sin(angle))
     end
@@ -648,8 +628,7 @@ function product_spectrum(
             problem.key_length, zeros(R, problem.key_length), Complex{R}[one(Complex{R})]
         )
     end
-    cached = get(spectra, signature, nothing)
-    cached !== nothing && return cached
+    haskey(spectra, signature) && return spectra[signature]
     factor, power = last(signature)
     prefix = signature[1:(end - 1)]
     power > 1 && push!(prefix, factor => power - 1)
@@ -680,15 +659,28 @@ in exact arithmetic, so each surviving term is built as an expression only once.
 """
 const TermWeights{R} = OrderedDict{Tuple{Vector{SymbolicNode},SymbolicNode},R}
 
+# Shared read-only empty sentinels; never mutate in place (replaced before first insert).
+const EMPTY_DENOMINATOR_DICT_RATIONAL = OrderedDict{
+    SymbolicNode,TermWeights{Rational{Int}}
+}()
+const EMPTY_DENOMINATOR_DICT_FLOAT64 = OrderedDict{SymbolicNode,TermWeights{Float64}}()
+
+@inline empty_denominator_dict(::Type{Rational{Int}}) = EMPTY_DENOMINATOR_DICT_RATIONAL
+@inline empty_denominator_dict(::Type{Float64}) = EMPTY_DENOMINATOR_DICT_FLOAT64
+@inline empty_denominator_dict(::Type{R}) where {R} =
+    OrderedDict{SymbolicNode,TermWeights{R}}()
+
 """
 The terms of one projected coefficient, grouped by the denominator of the addend they came
 from. Unit-denominator terms go directly into `unit` without allocating an outer dictionary.
 """
 mutable struct DenominatorGroups{R}
     unit::TermWeights{R}
-    others::Union{Nothing,OrderedDict{SymbolicNode,TermWeights{R}}}
+    others::OrderedDict{SymbolicNode,TermWeights{R}}
 end
-DenominatorGroups{R}() where {R} = DenominatorGroups{R}(TermWeights{R}(), nothing)
+function DenominatorGroups{R}() where {R}
+    return DenominatorGroups{R}(TermWeights{R}(), empty_denominator_dict(R))
+end
 
 function push_term!(
     groups::DenominatorGroups{R}, weight::R, addend::ScannedAddend, trig::SymbolicNode
@@ -698,7 +690,7 @@ function push_term!(
         groups.unit
     else
         others = groups.others
-        if others === nothing
+        if isempty(others)
             others = OrderedDict{SymbolicNode,TermWeights{R}}()
             groups.others = others
         end
@@ -717,7 +709,7 @@ end
 "The sum of every group's numerator over its denominator."
 function grouped_sum(groups::DenominatorGroups{R}) where {R}
     others = groups.others
-    if others === nothing
+    if isempty(others)
         return isempty(groups.unit) ? SYMBOLIC_ZERO : weighted_sum(groups.unit)
     end
     fractions = SymbolicNode[]
@@ -731,13 +723,6 @@ function grouped_sum(groups::DenominatorGroups{R}) where {R}
         push!(fractions, numerator / denominator)
     end
     return polynomial(fractions)
-end
-
-@inline function _value_as(::Type{R}, @nospecialize(v))::R where {R}
-    v isa R && return v
-    v isa Int && return R(v)
-    v isa BigInt && return R(v)
-    return throw(ArgumentError("Unexpected weight value of type $(typeof(v))."))
 end
 
 """
@@ -765,83 +750,7 @@ function weighted_sum(weights::TermWeights{R}) where {R}
             vs[n] = number_value(weight)
         end
     end
-    n == 0 && return Const{NUM_VARTYPE}(number_value(constant))
-    if n < nw
-        resize!(kh, n)
-        resize!(ks, n)
-        resize!(vs, n)
-    end
-    if n > 1
-        _sort_vecdict_arrays!(kh, ks, vs)
-        # Merge any duplicate monomials (only possible within equal-hash tie runs)
-        has_hash_tie = false
-        @inbounds for i in 2:n
-            if kh[i] == kh[i - 1]
-                has_hash_tie = true
-                break
-            end
-        end
-        if has_hash_tie
-            out = 0
-            i = 1
-            @inbounds while i <= n
-                h = kh[i]
-                j = i + 1
-                while j <= n && kh[j] == h
-                    j += 1
-                end
-                if j - i == 1
-                    out += 1
-                    if out != i
-                        kh[out] = h
-                        ks[out] = ks[i]
-                        vs[out] = vs[i]
-                    end
-                else
-                    run_start = out + 1
-                    for ii in i:(j - 1)
-                        ki = ks[ii]
-                        vi = _value_as(R, vs[ii])
-                        merged = false
-                        for jj in run_start:out
-                            if isequal(ks[jj], ki)
-                                updated = _value_as(R, vs[jj]) + vi
-                                vs[jj] = number_value(updated)
-                                merged = true
-                                break
-                            end
-                        end
-                        if !merged
-                            out += 1
-                            kh[out] = h
-                            ks[out] = ki
-                            vs[out] = number_value(vi)
-                        end
-                    end
-                end
-                i = j
-            end
-            # Drop any entries that cancelled to zero during tie-run merging
-            kept = 0
-            @inbounds for idx in 1:out
-                iszero(_value_as(R, vs[idx])) && continue
-                kept += 1
-                if kept != idx
-                    kh[kept] = kh[idx]
-                    ks[kept] = ks[idx]
-                    vs[kept] = vs[idx]
-                end
-            end
-            if kept != n
-                resize!(kh, kept)
-                resize!(ks, kept)
-                resize!(vs, kept)
-            end
-        end
-    end
-    return SymbolicUtils.Add{NUM_VARTYPE}(
-        number_value(constant), SymbolicUtils.ACDict{NUM_VARTYPE}(kh, ks, vs); type=Real
-    )
+    return build_merged_add!(R, constant, kh, ks, vs, n)
 end
 
 """
@@ -1058,18 +967,18 @@ function leading_entry(ν::AbstractVector{R}) where {R}
     return zero(R)
 end
 
-"Pre-folded harmonic contributions of one trig signature for `series!`."
+"Pre-folded harmonic contributions of one trig signature for `accumulate_fourier_series!`."
 struct SeriesContribution{R}
     frequency::Vector{R}
-    is_zero_freq::Bool
+    is_zero_frequency::Bool
     phase::Int
-    cos_cos::R
-    cos_sin::R
-    sin_cos::R
-    sin_sin::R
+    cosine_cosine::R
+    cosine_sine::R
+    sine_cosine::R
+    sine_sine::R
 end
 
-function signature_series(
+function project_signature_series(
     problem::ProjectionProblem{R},
     signature::Vector{Pair{Int,Int}},
     phases::PhaseTable{R},
@@ -1153,7 +1062,7 @@ The spectrum of a real expression pairs every term with its conjugate, so summin
 over all terms gives the series. Folding ``\\nu < 0`` onto ``-\\nu`` flips the sign of the
 sine part.
 """
-function series!(
+function accumulate_fourier_series!(
     cosines::Dict{Vector{R},DenominatorGroups{R}},
     sines::Dict{Vector{R},DenominatorGroups{R}},
     problem::ProjectionProblem{R},
@@ -1167,24 +1076,24 @@ function series!(
     scratch = Vector{R}(undef, problem.key_length)
     for (addend, c) in zip(problem.addends, problem.coefficients)
         contributions = get!(cache, addend.signature) do
-            return signature_series(
+            return project_signature_series(
                 problem, addend.signature, phases, spectra, nf, freq_buf, phase_buf, scratch
             )
         end
         for q in contributions
-            if !iszero(q.cos_cos) || !iszero(q.cos_sin)
+            if !iszero(q.cosine_cosine) || !iszero(q.cosine_sine)
                 cosine = get!(DenominatorGroups{R}, cosines, q.frequency)
-                iszero(q.cos_cos) ||
-                    push_term!(cosine, c * q.cos_cos, addend, phases.cosines[q.phase])
-                iszero(q.cos_sin) ||
-                    push_term!(cosine, c * q.cos_sin, addend, phases.sines[q.phase])
+                iszero(q.cosine_cosine) ||
+                    push_term!(cosine, c * q.cosine_cosine, addend, phases.cosines[q.phase])
+                iszero(q.cosine_sine) ||
+                    push_term!(cosine, c * q.cosine_sine, addend, phases.sines[q.phase])
             end
-            if !q.is_zero_freq && (!iszero(q.sin_cos) || !iszero(q.sin_sin))
+            if !q.is_zero_frequency && (!iszero(q.sine_cosine) || !iszero(q.sine_sine))
                 sine = get!(DenominatorGroups{R}, sines, q.frequency)
-                iszero(q.sin_cos) ||
-                    push_term!(sine, c * q.sin_cos, addend, phases.cosines[q.phase])
-                iszero(q.sin_sin) ||
-                    push_term!(sine, c * q.sin_sin, addend, phases.sines[q.phase])
+                iszero(q.sine_cosine) ||
+                    push_term!(sine, c * q.sine_cosine, addend, phases.cosines[q.phase])
+                iszero(q.sine_sine) ||
+                    push_term!(sine, c * q.sine_sine, addend, phases.sines[q.phase])
             end
         end
     end
@@ -1222,21 +1131,29 @@ function expanded_fourier_series(terms::Vector{ExpandedTerm}, t)
     )::Vector{FourierComponent}
 end
 
+function harmonic_coefficient(
+    groups::Dict{Vector{R},DenominatorGroups{R}}, frequency::Vector{R}
+) where {R}
+    return if haskey(groups, frequency)
+        Num(grouped_sum(groups[frequency]))
+    else
+        Num(SYMBOLIC_ZERO)
+    end
+end
+
 function fourier_series(
     problem::ProjectionProblem{R}, frequency_atoms::Vector{SymbolicNode}
 ) where {R}
     nf = length(frequency_atoms)
     cosines = Dict{Vector{R},DenominatorGroups{R}}()
     sines = Dict{Vector{R},DenominatorGroups{R}}()
-    series!(cosines, sines, problem, nf)
+    accumulate_fourier_series!(cosines, sines, problem, nf)
     keys_sorted = sort!(collect(union(keys(cosines), keys(sines))))
     components = FourierComponent[]
     ordered = vcat(filter(iszero, keys_sorted), filter(!iszero, keys_sorted))
     for ν in ordered
-        cg = get(cosines, ν, nothing)
-        sg = get(sines, ν, nothing)
-        cosine = cg === nothing ? Num(SYMBOLIC_ZERO) : Num(grouped_sum(cg))
-        sine = sg === nothing ? Num(SYMBOLIC_ZERO) : Num(grouped_sum(sg))
+        cosine = harmonic_coefficient(cosines, ν)
+        sine = harmonic_coefficient(sines, ν)
         isequal(cosine, 0) && isequal(sine, 0) && continue
         push!(
             components,

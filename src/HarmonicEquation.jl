@@ -583,7 +583,7 @@ function get_harmonic_equations(
     end
 
     # Validate once before adding probes when no custom probe matrix can introduce new terms
-    if isnothing(diff_eom.probe)
+    if !QuestBase.has_probe(diff_eom)
         assert_averageable(diff_eom, fast_time)
         probed, probes = add_probes(diff_eom, fast_time)
         eom = _slow_flow_ansatz(
@@ -677,9 +677,8 @@ function add_probes(diff_eom::DifferentialEquation, time::Num)
     end
     eq_vars = collect(keys(diff_eom.equations))
     fvec = Num[forcing[p] for p in eq_vars]
-    probe_matrix = diff_eom.probe
-    if !isnothing(probe_matrix)
-        fvec = probe_matrix * fvec
+    if QuestBase.has_probe(diff_eom)
+        fvec = diff_eom.probe * fvec
     end
     for (p, term) in zip(eq_vars, fvec)
         eq = probed.equations[p]

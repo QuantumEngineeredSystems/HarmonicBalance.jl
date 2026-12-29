@@ -17,7 +17,9 @@ using QuestBase:
     is_rearranged,
     remove_brackets,
     declare_variables,
-    dummy_symbolic_Jacobian,
+    placeholder_jacobian,
+    InferParameters,
+    NoSource,
     @eqtest,
     get_all_terms,
     get_independent,
@@ -190,15 +192,22 @@ end
     heq_empty_pars = HarmonicEquation(
         eqs,
         [hv1, hv2];
-        source=:custom_source,
+        source=NoSource(),
         parameters=Num[],
         probe=Num[1 0; 0 1],
         last_order=Num[u],
     )
     @test isempty(heq_empty_pars.parameters)
-    @test QuestBase.source(heq_empty_pars) === :custom_source
+    @test QuestBase.source(heq_empty_pars) === NoSource()
+    @test source_type(heq_empty_pars) == NoSource
     @test size(heq_empty_pars.ansatz_probe[x]) == (1, 2)
     @test length(heq_empty_pars.last_order) == 1
     @test isempty(QuestBase.complex_variables(heq_empty_pars))
-    @test isempty(QuestBase.complex_variables(:custom_source))
+    @test isempty(QuestBase.complex_variables(NoSource()))
+
+    heq_explicit_infer = HarmonicEquation(
+        eqs, [hv1, hv2]; source=NoSource(), parameters=InferParameters()
+    )
+    @test length(heq_explicit_infer.parameters) == 1 &&
+        isequal(only(heq_explicit_infer.parameters), α)
 end
