@@ -167,17 +167,43 @@ end
 end
 
 @inline constant_node(@nospecialize(v))::SymbolicNode = Const{NUM_VARTYPE}(v)
+negate_constant(x) = Const{NUM_VARTYPE}(-x)
+@inline negated_constant_node(@nospecialize(v))::SymbolicNode =
+    with_number(negate_constant, v)
 
-@inline function negated_constant_node(@nospecialize(v))::SymbolicNode
-    v isa Int && return Const{NUM_VARTYPE}(-v)
-    v isa Float64 && return Const{NUM_VARTYPE}(-v)
-    v isa Rational{Int} && return Const{NUM_VARTYPE}(-v)
-    v isa BigInt && return Const{NUM_VARTYPE}(-v)
-    v isa Rational{BigInt} && return Const{NUM_VARTYPE}(-v)
-    v isa BigFloat && return Const{NUM_VARTYPE}(-v)
-    v isa Float32 && return Const{NUM_VARTYPE}(-v)
-    v isa Bool && return Const{NUM_VARTYPE}(-v)
-    return with_number(x -> Const{NUM_VARTYPE}(-x), v)
+# Shared read-only empty sentinel; never mutate in place.
+const EMPTY_SYMBOLIC_NODES = SymbolicNode[]
+
+"The addends of a sum, or `x` itself."
+function summands_of(x::SymbolicNode)
+    return @match x begin
+        BSImpl.AddMul(; variant) && if variant === AddMulVariant.ADD
+        end => arguments(x)
+        _ => SymbolicArguments(SymbolicUtils.ArgsT{NUM_VARTYPE}((x,)))
+    end
+end
+
+"The factors of a product, or `x` itself."
+function factors_of(x::SymbolicNode)
+    return @match x begin
+        BSImpl.AddMul(; variant) && if variant === AddMulVariant.MUL
+        end => arguments(x)
+        _ => SymbolicArguments(SymbolicUtils.ArgsT{NUM_VARTYPE}((x,)))
+    end
+end
+
+"The product of `factors`, which may be empty."
+function monomial(factors::Vector{SymbolicNode})
+    isempty(factors) && return SYMBOLIC_ONE
+    length(factors) == 1 && return only(factors)
+    return mul_worker(NUM_VARTYPE, copy(factors))
+end
+
+"The sum of `terms`, which may be empty."
+function polynomial(terms::Vector{SymbolicNode})
+    isempty(terms) && return SYMBOLIC_ZERO
+    length(terms) == 1 && return only(terms)
+    return add_worker(NUM_VARTYPE, terms)
 end
 
 @inline function is_ring_coefficient(@nospecialize(v))::Bool
@@ -428,12 +454,20 @@ function apply_termwise(f::F, x::SymbolicNode) where {F}
     return @match x begin
         BSImpl.AddMul(; variant) => begin
             args = arguments(x)
+            terms = EMPTY_SYMBOLIC_NODES
             changed = false
-            terms = Vector{SymbolicNode}(undef, length(args))
             @inbounds for i in eachindex(args)
-                t = f(args[i])
+                a = args[i]
+                t = f(a)
+                if !changed
+                    t === a && continue
+                    changed = true
+                    terms = Vector{SymbolicNode}(undef, length(args))
+                    for j in 1:(i - 1)
+                        terms[j] = args[j]
+                    end
+                end
                 terms[i] = t
-                changed |= (t !== args[i])
             end
             !changed && return x
             if variant === AddMulVariant.ADD
@@ -686,13 +720,6 @@ Return true if `x` is a polynomial in `vars` and their derivatives, i.e. if it h
 is_polynomial(x, vars) = isempty(nonpolynomial_terms(x, vars))
 
 @inline in_variables(x::SymbolicNode, vars::Set{SymbolicNode})::Bool = x in vars
-@inline in_variables(x::SymbolicNode, vars::Dict{SymbolicNode,Int})::Bool = haskey(vars, x)
-@inline function in_variables(x, vars::AbstractSet)::Bool
-    for v in vars
-        isequal(x, v) && return true
-    end
-    return false
-end
 @inline in_variables(x, vars::AbstractDict)::Bool = haskey(vars, x)
 @inline function in_variables(x, vars)::Bool
     for v in vars
@@ -763,7 +790,7 @@ function collect_nonpolynomial!(
         end
         BSImpl.Term(; f, args) => if f === (^)
             base, exponent = args
-            if isconst(exponent) && with_const(is_natural_exponent, exponent)
+            if isconst(exponent) && is_natural_exponent(unwrap_const(exponent))
                 collect_nonpolynomial!(terms, base, vars)
             else
                 has_var = contains_variable(base, vars) || contains_variable(exponent, vars)

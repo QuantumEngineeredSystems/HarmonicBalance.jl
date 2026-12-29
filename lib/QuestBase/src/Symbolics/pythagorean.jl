@@ -11,11 +11,7 @@ keeps those expressions small again, at the cost of one bottom-up walk, rather t
 exponential round trip [`trig_reduce`](@ref) needs.
 """
 collapse_pythagorean(x::Num) = Num(collapse_pythagorean(unwrap(x)))
-function collapse_pythagorean(x::Equation)
-    return Equation(collapse_pythagorean(x.lhs), collapse_pythagorean(x.rhs))
-end
-# Shared read-only empty sentinels; never mutate in place.
-const EMPTY_SYMBOLIC_NODES = SymbolicNode[]
+# Shared read-only empty sentinel; never mutate in place.
 const EMPTY_INT_VECTOR = Int[]
 
 function has_squared_trig_key(k::SymbolicNode)::Bool
@@ -31,6 +27,15 @@ function has_squared_trig_key(k::SymbolicNode)::Bool
             false
         end
         _ => false
+    end
+end
+
+@inline function addmul_child(variant, k::SymbolicNode, @nospecialize(v))
+    is_one_value(v) && return k
+    if variant === AddMulVariant.ADD
+        return constant_node(v) * k
+    else
+        return k^constant_node(v)
     end
 end
 
@@ -55,25 +60,11 @@ function collapse_pythagorean(x::SymbolicNode)
                     for (pk, pv) in dict
                         idx == seen && break
                         idx += 1
-                        push!(
-                            mapped,
-                            if variant === AddMulVariant.ADD
-                                is_one_value(pv) ? pk : constant_node(pv) * pk
-                            else
-                                is_one_value(pv) ? pk : pk^constant_node(pv)
-                            end,
-                        )
+                        push!(mapped, addmul_child(variant, pk, pv))
                     end
                 end
                 if changed
-                    push!(
-                        mapped,
-                        if variant === AddMulVariant.ADD
-                            is_one_value(v) ? new_k : constant_node(v) * new_k
-                        else
-                            is_one_value(v) ? new_k : new_k^constant_node(v)
-                        end,
-                    )
+                    push!(mapped, addmul_child(variant, new_k, v))
                 end
                 seen += 1
             end
@@ -97,16 +88,14 @@ function collapse_pythagorean(x::SymbolicNode)
             @inbounds for i in eachindex(args)
                 a = args[i]
                 new_arg = collapse_pythagorean(a)
-                if new_arg !== a
-                    if !changed
-                        changed = true
-                        mapped = Vector{SymbolicNode}(undef, length(args))
-                        for j in 1:(i - 1)
-                            mapped[j] = args[j]
-                        end
+                if new_arg !== a && !changed
+                    changed = true
+                    mapped = Vector{SymbolicNode}(undef, length(args))
+                    for j in 1:(i - 1)
+                        mapped[j] = args[j]
                     end
-                    mapped[i] = new_arg
-                elseif changed
+                end
+                if changed
                     mapped[i] = new_arg
                 end
             end
@@ -161,7 +150,7 @@ function append_squared_trigs!(
     splits::Vector{SquaredTrig}, index::Int, summand::SymbolicNode
 )
     is_squared_trig(summand) && return push_squared_trig!(splits, index, summand)
-    ismul(summand) || return splits
+    has_squared_trig_key(summand) || return splits
     factors = arguments(summand)
     for (i, factor) in enumerate(factors)
         is_squared_trig(factor) || continue

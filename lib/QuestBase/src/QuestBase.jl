@@ -12,7 +12,6 @@ using SymbolicUtils:
     BSImpl,
     BasicSymbolic,
     isadd,
-    ismul,
     issym,
     unwrap_const,
     unwrap,

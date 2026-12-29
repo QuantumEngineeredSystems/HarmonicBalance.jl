@@ -38,7 +38,6 @@ function collect_atoms!(atoms::AtomTable, x::SymbolicNode)
     end
     return atoms
 end
-collect_atoms!(atoms::AtomTable, x::Num) = collect_atoms!(atoms, unwrap(x))
 
 "The non-negative integer constant `x` as an exponent of the polynomial ring."
 ring_exponent(x::SymbolicNode) = with_exact(Int, x)
@@ -75,21 +74,12 @@ function ring_fraction_add(
     g = gcd(d1, d2)
     s1 = div(d2, g)
     s2 = div(d1, g)
-    return (
-        poly_add(poly_scale(p1, s1), poly_scale(p2, s2)), checked_ring_mul(div(d1, g), d2)
-    )
+    return (poly_add(poly_scale(p1, s1), poly_scale(p2, s2)), checked_ring_mul(s2, d2))
 end
 
-function ring_fraction_mul(
-    p1::SparsePolynomial{C},
-    d1::C,
-    p2::SparsePolynomial{C},
-    d2::C,
-    ws::PolynomialWorkspace{C},
+@inline function reduce_ring_fraction(
+    p::SparsePolynomial{C}, d::C
 )::Tuple{SparsePolynomial{C},C} where {C<:Integer}
-    (iszero(p1) || iszero(p2)) && return (poly_zero(C, p1.num_variables), one(C))
-    p = poly_mul(p1, p2, ws)
-    d = checked_ring_mul(d1, d2)
     if !isone(d)
         g = gcd(poly_content(p), d)
         if !isone(g)
@@ -100,21 +90,24 @@ function ring_fraction_mul(
     return (p, d)
 end
 
+function ring_fraction_mul(
+    p1::SparsePolynomial{C},
+    d1::C,
+    p2::SparsePolynomial{C},
+    d2::C,
+    ws::PolynomialWorkspace{C},
+)::Tuple{SparsePolynomial{C},C} where {C<:Integer}
+    (iszero(p1) || iszero(p2)) && return (poly_zero(C, p1.num_variables), one(C))
+    return reduce_ring_fraction(poly_mul(p1, p2, ws), checked_ring_mul(d1, d2))
+end
+
 function ring_fraction_scale(
     p::SparsePolynomial{C}, d::C, vn::C, vd::C
 )::Tuple{SparsePolynomial{C},C} where {C<:Integer}
     iszero(p) && return (p, one(C))
     iszero(vn) && return (poly_zero(C, p.num_variables), one(C))
     p2 = isone(vn) ? p : poly_scale(p, vn)
-    d2 = checked_ring_mul(d, vd)
-    if !isone(d2)
-        g = gcd(poly_content(p2), d2)
-        if !isone(g)
-            p2 = poly_div_scalar(p2, g)
-            d2 = div(d2, g)
-        end
-    end
-    return (p2, d2)
+    return reduce_ring_fraction(p2, checked_ring_mul(d, vd))
 end
 
 "`x` as `(numerator_poly, positive_int_denominator)` over `Z[atoms]`."
@@ -194,14 +187,6 @@ function to_ring_fraction(
         end
         _ => (poly_var(C, m, atoms.index[x]), one(C))
     end
-end
-function to_ring_fraction(
-    ::Type{C},
-    atoms::AtomTable,
-    x::Num,
-    ws::PolynomialWorkspace{C}=PolynomialWorkspace{C}(length(atoms.atoms)),
-) where {C<:Integer}
-    return to_ring_fraction(C, atoms, unwrap(x), ws)
 end
 
 @inline function narrow_integer(value::Int128)

@@ -1,36 +1,4 @@
 
-"The addends of a sum, or `x` itself."
-function summands_of(x::SymbolicNode)
-    return @match x begin
-        BSImpl.AddMul(; variant) && if variant === AddMulVariant.ADD
-        end => arguments(x)
-        _ => SymbolicArguments(SymbolicUtils.ArgsT{NUM_VARTYPE}((x,)))
-    end
-end
-
-"The factors of a product, or `x` itself."
-function factors_of(x::SymbolicNode)
-    return @match x begin
-        BSImpl.AddMul(; variant) && if variant === AddMulVariant.MUL
-        end => arguments(x)
-        _ => SymbolicArguments(SymbolicUtils.ArgsT{NUM_VARTYPE}((x,)))
-    end
-end
-
-"The product of `factors`, which may be empty."
-function monomial(factors::Vector{SymbolicNode})
-    isempty(factors) && return SYMBOLIC_ONE
-    length(factors) == 1 && return only(factors)
-    return mul_worker(NUM_VARTYPE, copy(factors))
-end
-
-"The sum of `terms`, which may be empty."
-function polynomial(terms::Vector{SymbolicNode})
-    isempty(terms) && return SYMBOLIC_ZERO
-    length(terms) == 1 && return only(terms)
-    return add_worker(NUM_VARTYPE, terms)
-end
-
 @enum ProjectionKind ConstantPart CosinePart SinePart
 
 "A linear combination of atoms, as `atom index => numeric constant` pairs."
@@ -348,11 +316,13 @@ struct ProjectionProblem{R}
     key_length::Int
 end
 
+@inline read_constant(::Type{R}, x::SymbolicNode) where {R<:Rational} = with_exact(R, x)
+@inline read_constant(::Type{R}, x::SymbolicNode) where {R} = with_const(R, x)
+
 function dense_combination(::Type{R}, combination::AtomCombination, n::Int) where {R}
     vector = zeros(R, n)
     for (index, coefficient) in combination
-        vector[index] =
-            R <: Rational ? with_exact(R, coefficient) : with_const(R, coefficient)
+        vector[index] = read_constant(R, coefficient)
     end
     return vector
 end
@@ -362,11 +332,10 @@ function trig_spectrum(::Type{R}, factor::TrigFactor, nf::Int, np::Int) where {R
     key = Vector{R}(undef, n)
     fill!(key, zero(R))
     @inbounds for (index, coefficient) in factor.argument.frequency
-        key[index] = R <: Rational ? with_exact(R, coefficient) : with_const(R, coefficient)
+        key[index] = read_constant(R, coefficient)
     end
     @inbounds for (index, coefficient) in factor.argument.phase
-        key[nf + index] =
-            R <: Rational ? with_exact(R, coefficient) : with_const(R, coefficient)
+        key[nf + index] = read_constant(R, coefficient)
     end
     half = one(R) / 2
     w₊, w₋ = if factor.sine
@@ -387,11 +356,7 @@ end
 function ProjectionProblem{R}(scanned::ScannedExpression) where {R}
     nf = length(scanned.frequencies.atoms)
     np = length(scanned.phases.atoms)
-    coeffs = if R <: Rational
-        R[with_exact(R, addend.coefficient) for addend in scanned.addends]
-    else
-        R[with_const(R, addend.coefficient) for addend in scanned.addends]
-    end
+    coeffs = R[read_constant(R, addend.coefficient) for addend in scanned.addends]
     return ProjectionProblem{R}(
         scanned.addends,
         coeffs,
@@ -562,6 +527,7 @@ end
         ωi = ω[i]
         plus &= ki == ωi
         minus &= ki == -ωi
+        (plus | minus) || return false, false
     end
     return plus, minus
 end
@@ -627,6 +593,10 @@ function product_spectrum(
         return Spectrum{R}(
             problem.key_length, zeros(R, problem.key_length), Complex{R}[one(Complex{R})]
         )
+    end
+    if length(signature) == 1
+        factor, power = @inbounds signature[1]
+        power == 1 && return problem.factor_spectra[factor]
     end
     haskey(spectra, signature) && return spectra[signature]
     factor, power = last(signature)
@@ -753,6 +723,22 @@ function weighted_sum(weights::TermWeights{R}) where {R}
     return build_merged_add!(R, constant, kh, ks, vs, n)
 end
 
+@inline function two_factor_mul(
+    f1::SymbolicNode, e1::Int, f2::SymbolicNode, e2::Int
+)::SymbolicNode
+    isequal(f1, f2) && return f1^(e1 + e2)
+    h1 = hash(f1)::UInt
+    h2 = hash(f2)::UInt
+    if h1 <= h2
+        kh, ks, vs = UInt[h1, h2], SymbolicNode[f1, f2], Number[e1, e2]
+    else
+        kh, ks, vs = UInt[h2, h1], SymbolicNode[f2, f1], Number[e2, e1]
+    end
+    return SymbolicUtils.Mul{NUM_VARTYPE}(
+        1, SymbolicUtils.ACDict{NUM_VARTYPE}(kh, ks, vs); type=Real
+    )
+end
+
 """
 The monomial `Π rest * trig` with unit coefficient. Plain atoms go straight into the power
 dictionary of `SymbolicUtils.Mul`; a factor that is itself a power, such as `x^(1//2)`, has
@@ -782,19 +768,7 @@ function monomial_node(rest::Vector{SymbolicNode}, trig::SymbolicNode)
     if n == 2
         @inbounds f1 = rest[1]
         f2 = has_trig ? trig : @inbounds(rest[2])
-        isequal(f1, f2) && return f1^2
-        h1 = hash(f1)::UInt
-        h2 = hash(f2)::UInt
-        if h1 <= h2
-            kh = UInt[h1, h2]
-            ks = SymbolicNode[f1, f2]
-        else
-            kh = UInt[h2, h1]
-            ks = SymbolicNode[f2, f1]
-        end
-        return SymbolicUtils.Mul{NUM_VARTYPE}(
-            1, SymbolicUtils.ACDict{NUM_VARTYPE}(kh, ks, Number[1, 1]); type=Real
-        )
+        return two_factor_mul(f1, 1, f2, 1)
     end
     # Fast path when all factors in `rest` are identical (e.g. a^3 or a^2 * cos(2θ)).
     if nr >= 2
@@ -807,26 +781,7 @@ function monomial_node(rest::Vector{SymbolicNode}, trig::SymbolicNode)
             end
         end
         if all_same
-            if !has_trig
-                return f0^nr
-            elseif isequal(trig, f0)
-                return f0^(nr + 1)
-            else
-                h1 = hash(f0)::UInt
-                h2 = hash(trig)::UInt
-                if h1 <= h2
-                    kh = UInt[h1, h2]
-                    ks = SymbolicNode[f0, trig]
-                    vs = Number[nr, 1]
-                else
-                    kh = UInt[h2, h1]
-                    ks = SymbolicNode[trig, f0]
-                    vs = Number[1, nr]
-                end
-                return SymbolicUtils.Mul{NUM_VARTYPE}(
-                    1, SymbolicUtils.ACDict{NUM_VARTYPE}(kh, ks, vs); type=Real
-                )
-            end
+            return has_trig ? two_factor_mul(f0, nr, trig, 1) : f0^nr
         end
     end
     # `rest` is already sorted by `hash` in `scan_addend`. Deduplicate in a single linear pass

@@ -226,10 +226,6 @@ function substitute_all(var::HarmonicVariable, rules)
     )
 end
 
-function substitute_all(vars::Vector{HarmonicVariable}, rules)
-    return [substitute_all(var, rules) for var in vars]
-end
-
 "Returns the symbols of a `HarmonicVariable`."
 Symbolics.get_variables(var::HarmonicVariable)::Num = Num(first(get_variables(var.symbol)))
 

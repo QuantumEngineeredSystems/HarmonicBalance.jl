@@ -51,48 +51,48 @@ function solve_linear_blocks(
     solution = Matrix{Num}(undef, rows, nrhs)
     for (block_rows, block_columns) in system_blocks(coefficients)
         active_cols = Int[]
-        for col in 1:nrhs
-            if col == 1 || any(
-                r -> !is_structural_zero(@inbounds(right_hand_sides[r, col])), block_rows
-            )
-                push!(active_cols, col)
-            else
-                for c in block_columns
-                    @inbounds solution[c, col] = Num(SYMBOLIC_ZERO)
-                end
-            end
-        end
         if length(block_rows) == 1
             r = @inbounds block_rows[1]
             c = @inbounds block_columns[1]
             a = @inbounds coefficients[r, c]
             if isequal(a, SYMBOLIC_ONE)
-                for col in active_cols
+                for col in 1:nrhs
                     @inbounds solution[c, col] = Num(right_hand_sides[r, col])
                 end
                 continue
             elseif isequal(a, SYMBOLIC_NEG_ONE)
-                for col in active_cols
+                for col in 1:nrhs
                     @inbounds solution[c, col] = Num(negate_node(right_hand_sides[r, col]))
                 end
                 continue
             elseif issym(a) || (isconst(a) && !is_structural_zero(a))
-                remaining = Int[]
-                for col in active_cols
-                    rhs = @inbounds right_hand_sides[r, col]
-                    if isequal(rhs, SYMBOLIC_ZERO)
+                for col in 1:nrhs
+                    if is_structural_zero(@inbounds(right_hand_sides[r, col]))
                         @inbounds solution[c, col] = Num(SYMBOLIC_ZERO)
                     else
-                        push!(remaining, col)
+                        push!(active_cols, col)
                     end
                 end
-                isempty(remaining) && continue
-                active_cols = remaining
+                isempty(active_cols) && continue
             end
         end
-        block_sol = bareiss_solve_matrix(
-            coefficients[block_rows, block_columns],
-            right_hand_sides[block_rows, active_cols],
+        if isempty(active_cols)
+            for col in 1:nrhs
+                if col == 1 || any(
+                    r -> !is_structural_zero(@inbounds(right_hand_sides[r, col])),
+                    block_rows,
+                )
+                    push!(active_cols, col)
+                else
+                    for c in block_columns
+                        @inbounds solution[c, col] = Num(SYMBOLIC_ZERO)
+                    end
+                end
+            end
+        end
+        block_sol = bareiss_solve(
+            @view(coefficients[block_rows, block_columns]),
+            @view(right_hand_sides[block_rows, active_cols]),
         )
         for (j, col) in enumerate(active_cols), (i, c) in enumerate(block_columns)
             @inbounds solution[c, col] = block_sol[i, j]
@@ -119,34 +119,7 @@ of one `2n × 2n`.
 """
 function fraction_free_linear_solve(equations, variables)
     coefficients, right_hand_side = extract_linear_system(equations, variables)
-    rows, columns = size(coefficients)
-    rows == columns == length(right_hand_side) ||
-        throw(DimensionMismatch("fraction-free linear solve requires a square system"))
-
-    solution = Vector{Num}(undef, rows)
-    for (block_rows, block_columns) in system_blocks(coefficients)
-        if length(block_rows) == 1
-            r = @inbounds block_rows[1]
-            c = @inbounds block_columns[1]
-            a = @inbounds coefficients[r, c]
-            rhs = @inbounds right_hand_side[r]
-            if isequal(a, SYMBOLIC_ONE)
-                @inbounds solution[c] = Num(rhs)
-                continue
-            elseif isequal(a, SYMBOLIC_NEG_ONE)
-                @inbounds solution[c] = Num(negate_node(rhs))
-                continue
-            elseif isequal(rhs, SYMBOLIC_ZERO) &&
-                (issym(a) || (isconst(a) && !is_structural_zero(a)))
-                @inbounds solution[c] = Num(SYMBOLIC_ZERO)
-                continue
-            end
-        end
-        solution[block_columns] = bareiss_solve(
-            coefficients[block_rows, block_columns], right_hand_side[block_rows]
-        )
-    end
-    return solution
+    return vec(solve_linear_blocks(coefficients, reshape(right_hand_side, :, 1)))
 end
 
 const SYMBOLIC_NEG_ONE = Const{NUM_VARTYPE}(-1)
@@ -212,6 +185,18 @@ end
         @inbounds row_counts[col] = c + 1
     end
     return nothing
+end
+
+@inline function finish_row_entry(
+    row_single::Vector{SymbolicNode},
+    row_multi::Vector{Vector{SymbolicNode}},
+    row_counts::Vector{Int},
+    col::Int,
+)::SymbolicNode
+    @inbounds c = row_counts[col]
+    c == 0 && return SYMBOLIC_ZERO
+    c == 1 && return @inbounds row_single[col]
+    return add_worker(NUM_VARTYPE, copy(@inbounds row_multi[col]))
 end
 
 function extract_linear_terms!(
@@ -284,8 +269,8 @@ function extract_linear_terms!(
                 return true
             end
             var_exp_is_one || return false
-            n_other = length(dict) - 1
             scaled = scale_node_by_number(scale, coeff)
+            n_other = length(dict) - 1
             other_scale = if n_other == 0
                 scaled
             elseif n_other == 1
@@ -413,23 +398,9 @@ function extract_linear_system(equations, variables)
         end
         ok || return fallback_linear_expansion(equations, variables)
         for col in 1:columns
-            c = row_counts[col]
-            A[row, col] = if c == 0
-                SYMBOLIC_ZERO
-            elseif c == 1
-                row_single[col]
-            else
-                add_worker(NUM_VARTYPE, copy(row_multi[col]))
-            end
+            A[row, col] = finish_row_entry(row_single, row_multi, row_counts, col)
         end
-        rc = row_counts[rhs_col]
-        b[row] = if rc == 0
-            SYMBOLIC_ZERO
-        elseif rc == 1
-            row_single[rhs_col]
-        else
-            add_worker(NUM_VARTYPE, copy(row_multi[rhs_col]))
-        end
+        b[row] = finish_row_entry(row_single, row_multi, row_counts, rhs_col)
     end
     return A, b
 end
@@ -525,12 +496,15 @@ function system_blocks(coefficients::AbstractMatrix)
         row_root == column_root || (parent[row_root] = column_root)
     end
 
-    block_of_root = Dict{Int,Int}()
+    block_of_root = zeros(Int, 2n)
     block_rows = Vector{Int}[]
     for row in 1:n
-        block = get!(block_of_root, union_find_root!(parent, row)) do
+        root = union_find_root!(parent, row)
+        block = @inbounds block_of_root[root]
+        if iszero(block)
             push!(block_rows, Int[])
-            return length(block_rows)
+            block = length(block_rows)
+            @inbounds block_of_root[root] = block
         end
         push!(block_rows[block], row)
     end
@@ -538,7 +512,7 @@ function system_blocks(coefficients::AbstractMatrix)
 
     block_columns = [Int[] for _ in block_rows]
     for column in 1:n
-        block = get(block_of_root, union_find_root!(parent, n + column), 0)
+        block = @inbounds block_of_root[union_find_root!(parent, n + column)]
         iszero(block) && return [(collect(1:n), collect(1:n))]
         push!(block_columns[block], column)
     end
@@ -563,60 +537,27 @@ function union_find_root!(parent::Vector{Int}, index::Int)
 end
 
 @noinline function bareiss_solve_bigint(
-    atoms::AtomTable, coefficients::AbstractMatrix, right_hand_side::AbstractVector
-)::Vector{Num}
-    return Base.invokelatest(
-        bareiss_solve_typed, BigInt, atoms, coefficients, right_hand_side
-    )::Vector{Num}
-end
-
-@noinline function bareiss_solve_matrix_bigint(
     atoms::AtomTable, coefficients::AbstractMatrix, right_hand_sides::AbstractMatrix
 )::Matrix{Num}
     return Base.invokelatest(
-        bareiss_solve_matrix_typed, BigInt, atoms, coefficients, right_hand_sides
+        bareiss_solve_typed, BigInt, atoms, coefficients, right_hand_sides
     )::Matrix{Num}
 end
 
-"Solve one block `coefficients * x = right_hand_side` by Bareiss-Jordan elimination."
-function bareiss_solve(coefficients::AbstractMatrix, right_hand_side::AbstractVector)
-    atoms = AtomTable()
-    foreach(entry -> collect_atoms!(atoms, entry), coefficients)
-    foreach(entry -> collect_atoms!(atoms, entry), right_hand_side)
-    try
-        return bareiss_solve_typed(Int128, atoms, coefficients, right_hand_side)
-    catch e
-        e isa OverflowError || rethrow()
-        return bareiss_solve_bigint(atoms, coefficients, right_hand_side)
-    end
-end
-
 "Solve one block `coefficients * X = right_hand_sides` by Bareiss-Jordan elimination."
-function bareiss_solve_matrix(
-    coefficients::AbstractMatrix, right_hand_sides::AbstractMatrix
-)
+function bareiss_solve(coefficients::AbstractMatrix, right_hand_sides::AbstractMatrix)
     atoms = AtomTable()
     foreach(entry -> collect_atoms!(atoms, entry), coefficients)
     foreach(entry -> collect_atoms!(atoms, entry), right_hand_sides)
     try
-        return bareiss_solve_matrix_typed(Int128, atoms, coefficients, right_hand_sides)
+        return bareiss_solve_typed(Int128, atoms, coefficients, right_hand_sides)
     catch e
         e isa OverflowError || rethrow()
-        return bareiss_solve_matrix_bigint(atoms, coefficients, right_hand_sides)
+        return bareiss_solve_bigint(atoms, coefficients, right_hand_sides)
     end
 end
 
 function bareiss_solve_typed(
-    ::Type{C},
-    atoms::AtomTable,
-    coefficients::AbstractMatrix,
-    right_hand_side::AbstractVector,
-) where {C<:Integer}
-    sol = bareiss_solve_matrix_typed(C, atoms, coefficients, reshape(right_hand_side, :, 1))
-    return vec(sol)
-end
-
-function bareiss_solve_matrix_typed(
     ::Type{C},
     atoms::AtomTable,
     coefficients::AbstractMatrix,

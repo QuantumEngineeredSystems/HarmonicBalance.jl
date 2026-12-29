@@ -279,10 +279,11 @@ end
 function multiply_by_monomial(
     a::SparsePolynomial{C}, b::SparsePolynomial{C}, ib::Int
 ) where {C<:Integer}
-    m = a.num_variables
-    la = length(a)
     cb = b.coefficients[ib]
     db = b.degrees[ib]
+    iszero(db) && return poly_scale(a, cb)
+    m = a.num_variables
+    la = length(a)
     offb = (ib - 1) * m
     exponents = Vector{UInt16}(undef, m * la)
     degrees = Vector{UInt32}(undef, la)
@@ -394,9 +395,8 @@ function poly_mul(
                         slots[pos] = Int32(n_unique)
                         hashes[pos] = h
                         if 2 * n_unique >= cap
-                            # Rehash
                             old_cap = cap
-                            cap *= 2
+                            cap = 2 * old_cap
                             mask = UInt32(cap - 1)
                             new_slots = zeros(Int32, cap)
                             new_hashes = Vector{UInt32}(undef, cap)
@@ -606,6 +606,7 @@ function poly_div_exact(
     if length(den) == 1
         cd = den.coefficients[1]
         dd = den.degrees[1]
+        iszero(dd) && return poly_div_scalar(num, cd)
         ln = length(num)
         exponents = Vector{UInt16}(undef, m * ln)
         degrees = Vector{UInt32}(undef, ln)
@@ -634,46 +635,17 @@ function poly_div_exact(
     c_den = den.coefficients[1]
     d_den = den.degrees[1]
 
-    buf_exponents_a = ws.buf_exponents_a
-    buf_degrees_a = ws.buf_degrees_a
-    buf_coefficients_a = ws.buf_coefficients_a
-    buf_exponents_b = ws.buf_exponents_b
-    buf_degrees_b = ws.buf_degrees_b
-    buf_coefficients_b = ws.buf_coefficients_b
+    src_exponents, src_degrees, src_coefficients = num.exponents,
+    num.degrees,
+    num.coefficients
+    dst_exponents, dst_degrees, dst_coefficients = ws.buf_exponents_a,
+    ws.buf_degrees_a,
+    ws.buf_coefficients_a
+    next_exponents, next_degrees, next_coefficients = ws.buf_exponents_b,
+    ws.buf_degrees_b,
+    ws.buf_coefficients_b
 
-    # First step reads directly from `num` into buffer A.
-    @inbounds begin
-        c_q = div(num.coefficients[1], c_den)
-        d_q = num.degrees[1] - d_den
-        for k in 1:m
-            ek = num.exponents[k] - den.exponents[k]
-            e_q[k] = ek
-            push!(q_exponents, ek)
-        end
-        push!(q_degrees, d_q)
-        push!(q_coefficients, c_q)
-    end
-    rem_len = subtract_scaled_shifted!(
-        buf_exponents_a,
-        buf_degrees_a,
-        buf_coefficients_a,
-        tmp,
-        num.exponents,
-        num.degrees,
-        num.coefficients,
-        ln,
-        den,
-        c_q,
-        e_q,
-        d_q,
-    )
-    src_exponents, src_degrees, src_coefficients = buf_exponents_a,
-    buf_degrees_a,
-    buf_coefficients_a
-    dst_exponents, dst_degrees, dst_coefficients = buf_exponents_b,
-    buf_degrees_b,
-    buf_coefficients_b
-
+    rem_len = ln
     @inbounds while rem_len > 0
         c_q = div(src_coefficients[1], c_den)
         d_q = src_degrees[1] - d_den
@@ -698,9 +670,12 @@ function poly_div_exact(
             e_q,
             d_q,
         )
-        src_exponents, dst_exponents = dst_exponents, src_exponents
-        src_degrees, dst_degrees = dst_degrees, src_degrees
-        src_coefficients, dst_coefficients = dst_coefficients, src_coefficients
+        src_exponents, src_degrees, src_coefficients = dst_exponents,
+        dst_degrees,
+        dst_coefficients
+        dst_exponents, next_exponents = next_exponents, dst_exponents
+        dst_degrees, next_degrees = next_degrees, dst_degrees
+        dst_coefficients, next_coefficients = next_coefficients, dst_coefficients
     end
     return SparsePolynomial{C}(m, q_exponents, q_degrees, q_coefficients)
 end
