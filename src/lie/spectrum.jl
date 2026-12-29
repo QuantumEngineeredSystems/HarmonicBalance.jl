@@ -201,6 +201,20 @@ end
 
 is_zero(field::SpectralField) = all(isempty, field.components)
 
+"Add `weight * L(W) F = -weight * DF⋅W` (Lie derivative of a function) to `entry`."
+function add_function_lie_derivative!(
+    entry::Vector{Spectrum{P}},
+    weight::C,
+    W::SpectralField{P},
+    F::SpectralField{P},
+    probe_filter::ProbeFilter=NoProbeFilter(),
+) where {C,P<:Polynomial{C}}
+    for i in eachindex(entry), l in eachindex(F.components)
+        add_product!(entry[i], F.jacobian[i, l], W.components[l], -weight, probe_filter)
+    end
+    return entry
+end
+
 "Add `weight * L(W) Z = weight * (DW⋅Z - DZ⋅W)` to `entry`."
 function add_lie_derivative!(
     entry::Vector{Spectrum{P}},

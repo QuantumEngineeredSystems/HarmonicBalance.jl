@@ -23,40 +23,43 @@ struct ShiftedExponents end
     return n_nz, first_i, first_e
 end
 
-function build_monomial(
+function build_plain_monomial(
     m,
     exps::Vector{Int},
     atoms::AtomTable,
-    all_plain::Bool,
     n_nz::Int,
     first_i::Int,
     first_e::Int,
     coeff::Number=1,
 )::BasicSymbolic{SymReal}
-    natoms = length(atoms.unwrapped)
-    if all_plain
-        if n_nz == 1 && coeff === 1
-            u = @inbounds atoms.unwrapped[first_i]
-            return first_e == 1 ? u : u^first_e
-        end
-        kh = Vector{UInt}(undef, n_nz)
-        ks = Vector{BasicSymbolic{SymReal}}(undef, n_nz)
-        vs = Vector{Number}(undef, n_nz)
-        pos = 0
-        @inbounds for i in 1:natoms
-            e = monomial_exponent(m, exps, i)
-            if e > 0
-                pos += 1
-                u = atoms.unwrapped[i]
-                ks[pos] = u
-                kh[pos] = hash(u)::UInt
-                vs[pos] = e
-            end
-        end
-        return SymbolicUtils.Mul{SymReal}(
-            coeff, QuestBase.build_sorted_acdict!(kh, ks, vs); type=Real
-        )
+    if n_nz == 1 && coeff === 1
+        u = @inbounds atoms.unwrapped[first_i]
+        return first_e == 1 ? u : u^first_e
     end
+    natoms = length(atoms.unwrapped)
+    kh = Vector{UInt}(undef, n_nz)
+    ks = Vector{BasicSymbolic{SymReal}}(undef, n_nz)
+    vs = Vector{Number}(undef, n_nz)
+    pos = 0
+    @inbounds for i in 1:natoms
+        e = monomial_exponent(m, exps, i)
+        if e > 0
+            pos += 1
+            u = atoms.unwrapped[i]
+            ks[pos] = u
+            kh[pos] = hash(u)::UInt
+            vs[pos] = e
+        end
+    end
+    return SymbolicUtils.Mul{SymReal}(
+        coeff, QuestBase.build_sorted_acdict!(kh, ks, vs); type=Real
+    )
+end
+
+function build_general_monomial(
+    m, exps::Vector{Int}, atoms::AtomTable, n_nz::Int
+)::BasicSymbolic{SymReal}
+    natoms = length(atoms.unwrapped)
     factors = BasicSymbolic{SymReal}[]
     sizehint!(factors, n_nz)
     @inbounds for i in 1:natoms
@@ -64,6 +67,25 @@ function build_monomial(
         e > 0 && push!(factors, e == 1 ? atoms.unwrapped[i] : atoms.unwrapped[i]^e)
     end
     return length(factors) == 1 ? factors[1] : mul_worker(SymReal, factors)
+end
+
+function finalize_plain_add!(
+    const_val,
+    kh::Vector{UInt},
+    ks::Vector{BasicSymbolic{SymReal}},
+    vs::Vector{Number},
+    n::Int,
+)::BasicSymbolic{SymReal}
+    cv = QuestBase.number_value(const_val)
+    n == 0 && return SymbolicUtils.Const{SymReal}(cv)
+    if n < length(kh)
+        resize!(kh, n)
+        resize!(ks, n)
+        resize!(vs, n)
+    end
+    return SymbolicUtils.Add{SymReal}(
+        cv, QuestBase.build_sorted_acdict!(kh, ks, vs); type=Real
+    )
 end
 
 function monomial_denominator_fraction(p::Polynomial{C,W}, atoms::AtomTable) where {C,W}
@@ -100,15 +122,8 @@ function monomial_denominator_fraction(p::Polynomial{C,W}, atoms::AtomTable) whe
                 if n_nz == 0
                     SymbolicUtils.Const{SymReal}(cv)
                 else
-                    build_monomial(
-                        m,
-                        shifts,
-                        atoms,
-                        true,
-                        n_nz,
-                        first_i,
-                        first_e,
-                        isone(cv) ? 1 : cv,
+                    build_plain_monomial(
+                        m, shifts, atoms, n_nz, first_i, first_e, isone(cv) ? 1 : cv
                     )
                 end
             end
@@ -125,7 +140,7 @@ function monomial_denominator_fraction(p::Polynomial{C,W}, atoms::AtomTable) whe
                 if n_nz == 0
                     const_val += c
                 else
-                    key = build_monomial(m, shifts, atoms, true, n_nz, first_i, first_e)
+                    key = build_plain_monomial(m, shifts, atoms, n_nz, first_i, first_e)
                     n += 1
                     @inbounds begin
                         ks[n] = key
@@ -134,32 +149,19 @@ function monomial_denominator_fraction(p::Polynomial{C,W}, atoms::AtomTable) whe
                     end
                 end
             end
-            if n == 0
-                SymbolicUtils.Const{SymReal}(QuestBase.number_value(const_val))
-            else
-                if n < nt
-                    resize!(kh, n)
-                    resize!(ks, n)
-                    resize!(vs, n)
-                end
-                SymbolicUtils.Add{SymReal}(
-                    QuestBase.number_value(const_val),
-                    QuestBase.build_sorted_acdict!(kh, ks, vs);
-                    type=Real,
-                )
-            end
+            finalize_plain_add!(const_val, kh, ks, vs, n)
         end
     else
         terms = BasicSymbolic{SymReal}[]
         sizehint!(terms, length(p.terms))
         for (m, c) in p.terms
             iszero(c) && continue
-            n_nz, first_i, first_e = count_positive_exponents(m, shifts, natoms)
+            n_nz, _, _ = count_positive_exponents(m, shifts, natoms)
             c_node = SymbolicUtils.Const{SymReal}(QuestBase.number_value(c))
             if n_nz == 0
                 push!(terms, c_node)
             else
-                key = build_monomial(m, shifts, atoms, false, n_nz, first_i, first_e)
+                key = build_general_monomial(m, shifts, atoms, n_nz)
                 if isone(c)
                     push!(terms, key)
                 else
@@ -171,9 +173,11 @@ function monomial_denominator_fraction(p::Polynomial{C,W}, atoms::AtomTable) whe
     end
     has_shift || return Num(num_node)
     n_nz, first_i, first_e = count_positive_exponents(ShiftedExponents(), shifts, natoms)
-    denom_node = build_monomial(
-        ShiftedExponents(), shifts, atoms, all_plain, n_nz, first_i, first_e
-    )
+    denom_node = if all_plain
+        build_plain_monomial(ShiftedExponents(), shifts, atoms, n_nz, first_i, first_e)
+    else
+        build_general_monomial(ShiftedExponents(), shifts, atoms, n_nz)
+    end
     return Num(num_node) / Num(denom_node)
 end
 
@@ -289,7 +293,7 @@ function sparse_expression(p::Dict{SparseMonomial,C}, atoms::AtomTable) where {C
                 const_val += c
             else
                 key = if length(m) == 1
-                    i, e = m[1]
+                    i, e = @inbounds m[1]
                     u = @inbounds atoms.unwrapped[i]
                     e == 1 ? u : u^e
                 else
@@ -315,17 +319,7 @@ function sparse_expression(p::Dict{SparseMonomial,C}, atoms::AtomTable) where {C
                 end
             end
         end
-        n == 0 && return SymbolicUtils.Const{SymReal}(QuestBase.number_value(const_val))
-        if n < nt
-            resize!(kh, n)
-            resize!(ks, n)
-            resize!(vs, n)
-        end
-        return SymbolicUtils.Add{SymReal}(
-            QuestBase.number_value(const_val),
-            QuestBase.build_sorted_acdict!(kh, ks, vs);
-            type=Real,
-        )
+        return finalize_plain_add!(const_val, kh, ks, vs, n)
     end
     terms = BasicSymbolic{SymReal}[]
     sizehint!(terms, length(p))

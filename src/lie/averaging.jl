@@ -203,6 +203,11 @@ function prepare_lie_inputs(
     )
 end
 
+function with_packed_width(f::F, atoms::AtomTable) where {F}
+    W = words_for(atoms)
+    return W == 4 ? f(Val(4)) : f(Val(W))
+end
+
 function dispatch_average_packed(
     prepared::PreparedLieInputs,
     order::Int,
@@ -210,11 +215,8 @@ function dispatch_average_packed(
     natural::Vector{Int},
     sources::Vector{Int},
 )
-    W = words_for(prepared.atoms)
-    return if W == 4
-        average_packed(Val(4), prepared, order, reflected, natural, sources)
-    else
-        average_packed(Val(W), prepared, order, reflected, natural, sources)
+    return with_packed_width(prepared.atoms) do width
+        return average_packed(width, prepared, order, reflected, natural, sources)
     end
 end
 
@@ -227,9 +229,8 @@ function lie_transform(
     natural::Vector{Int},
     sources::Vector{Int},
     ::Type{C},
-    transforms::Vector{FieldTransform}=FieldTransform[],
 ) where {C}
-    prepared = prepare_lie_inputs(series, variables, order, carriers, C, transforms)
+    prepared = prepare_lie_inputs(series, variables, order, carriers, C)
     return dispatch_average_packed(prepared, order, reflected, natural, sources)
 end
 
@@ -273,21 +274,9 @@ function dispatch_average_packed_probed(
     probe_atom_for_var::Vector{Int},
     all_probe_atoms::Vector{Int},
 )
-    W = words_for(prepared.atoms)
-    return if W == 4
-        average_packed_probed(
-            Val(4),
-            prepared,
-            order,
-            reflected,
-            natural,
-            sources,
-            probe_atom_for_var,
-            all_probe_atoms,
-        )
-    else
-        average_packed_probed(
-            Val(W),
+    return with_packed_width(prepared.atoms) do width
+        return average_packed_probed(
+            width,
             prepared,
             order,
             reflected,
@@ -439,9 +428,11 @@ function deprit_recursion(
                 ]
             else
                 avg_n = P[P() for _ in 1:ncomp]
-                for k in 1:order
+                # Skip m == j (including k == order): triangle[(k - 1, 0)] is autonomous
+                # while generators[m + 1] has zero mean, so their Lie derivative has zero mean.
+                for k in 1:(order - 1)
                     j = order - k
-                    for m in 0:(j - (k == 1))
+                    for m in 0:(j - 1)
                         lower = triangle[(k - 1, j - m)]
                         is_zero(lower) && continue
                         add_lie_derivative_mean!(
@@ -481,13 +472,15 @@ function deprit_recursion(
             end
             triangle[(k, n - k)] = SpectralField(entry, variable_atoms, true)
         end
-        mean_entry = Spectrum{P}[
-            let s = Spectrum{P}()
-                isempty(avg_p) || (s.cosines[zero] = copy(avg_p))
-                s
-            end for avg_p in avg_n
-        ]
-        triangle[(n, 0)] = SpectralField(mean_entry, variable_atoms, true)
+        if n < order - 1
+            mean_entry = Spectrum{P}[
+                let s = Spectrum{P}()
+                    isempty(avg_p) || (s.cosines[zero] = copy(avg_p))
+                    s
+                end for avg_p in avg_n
+            ]
+            triangle[(n, 0)] = SpectralField(mean_entry, variable_atoms, true)
+        end
     end
     reflected_atoms = [variable_atoms[j] for j in eachindex(variable_atoms) if reflected[j]]
     isempty(natural) && return averages, reflected_atoms, Spectrum{P}[]
@@ -500,7 +493,7 @@ function deprit_recursion(
     functions = Dict{Tuple{Int,Int},SpectralField{P}}(
         (0, 0) => SpectralField(identity, variable_atoms, order > 1)
     )
-    empty_function = SpectralField([Spectrum{P}() for _ in 1:ncomp], variable_atoms, true)
+    empty_function = SpectralField([Spectrum{P}() for _ in 1:ncomp], variable_atoms, false)
     for j in 1:(order - 1)
         functions[(0, j)] = empty_function
     end
@@ -510,15 +503,9 @@ function deprit_recursion(
         for m in 0:j
             lower = functions[(k - 1, j - m)]
             is_zero(lower) && continue
-            for i in eachindex(entry), l in eachindex(lower.components)
-                add_product!(
-                    entry[i],
-                    lower.jacobian[i, l],
-                    generators[m + 1].components[l],
-                    -C(binomial(j, m)),
-                    probe_filter,
-                )
-            end
+            add_function_lie_derivative!(
+                entry, C(binomial(j, m)), generators[m + 1], lower, probe_filter
+            )
         end
         functions[(k, j)] = SpectralField(entry, variable_atoms, true)
     end
@@ -529,16 +516,9 @@ function deprit_recursion(
             for m in 0:j
                 lower = functions[(k - 1, j - m)]
                 is_zero(lower) && continue
-                w = -C(binomial(j, m))
-                for i in eachindex(entry), l in eachindex(lower.components)
-                    add_product!(
-                        entry[i],
-                        lower.jacobian[i, l],
-                        generators[m + 1].components[l],
-                        w,
-                        probe_filter,
-                    )
-                end
+                add_function_lie_derivative!(
+                    entry, C(binomial(j, m)), generators[m + 1], lower, probe_filter
+                )
             end
         end
         foreach(prune!, entry)
@@ -595,6 +575,29 @@ function accumulate_averaged_polynomial(
     return reflect!(acc, reflected_atoms)
 end
 
+function last_order_terms(
+    averages::Vector{Vector{Polynomial{C,W}}},
+    order::Int,
+    reflected::Vector{Bool},
+    reflected_atoms::Vector{Int},
+    atoms::AtomTable,
+    probe_filter::ProbeFilter,
+) where {C,W}
+    order >= 2 || return Num[]
+    P = Polynomial{C,W}
+    scale = inv(C(factorial(order)))
+    return Num[
+        let term = P()
+            w = reflected[i] ? -scale : scale
+            for (m, c) in averages[order][i].terms
+                is_probed(m, probe_filter) && continue
+                add_term!(term, m, w * c)
+            end
+            fraction(reflect!(term, reflected_atoms), atoms)
+        end for i in eachindex(averages[order])
+    ]
+end
+
 function average_packed(
     ::Val{W},
     prepared::PreparedLieInputs{C},
@@ -603,14 +606,12 @@ function average_packed(
     natural::Vector{Int},
     sources::Vector{Int},
 )::Tuple{Vector{Num},Vector{Vector{FourierComponent}},Vector{Num}} where {C,W}
-    P = Polynomial{C,W}
     basis = prepared.basis
     atoms = prepared.atoms
     averages, reflected_atoms, naturals = deprit_recursion(
         Val(W), prepared, order, reflected, natural, sources, NoProbeFilter()
     )
-    nrows =
-        isempty(prepared.transforms) ? length(prepared.input) : length(prepared.transforms)
+    nrows = length(averages[1])
     averaged = Num[
         fraction(
             accumulate_averaged_polynomial(
@@ -619,20 +620,9 @@ function average_packed(
             atoms,
         ) for i in 1:nrows
     ]
-    last_order = if order >= 2
-        Num[
-            let term = P()
-                add!(
-                    term,
-                    averages[order][i],
-                    inv(C(factorial(order))) * (reflected[i] ? -1 : 1),
-                )
-                fraction(reflect!(term, reflected_atoms), atoms)
-            end for i in 1:nrows
-        ]
-    else
-        Num[]
-    end
+    last_order = last_order_terms(
+        averages, order, reflected, reflected_atoms, atoms, NoProbeFilter()
+    )
     isempty(natural) && return averaged, Vector{FourierComponent}[], last_order
 
     components = map(naturals) do spectrum
@@ -706,7 +696,6 @@ function average_packed_probed(
     basis = prepared.basis
     atoms = prepared.atoms
     probe_filter = LinearProbeFilter(Val(W), all_probe_atoms)
-    probe_mask = probe_filter.mask
     averages, reflected_atoms, naturals = deprit_recursion(
         Val(W), prepared, order, reflected, natural, sources, probe_filter
     )
@@ -716,8 +705,7 @@ function average_packed_probed(
         atom > 0 && (atom_to_col[atom] = col)
     end
 
-    nrows =
-        isempty(prepared.transforms) ? length(prepared.input) : length(prepared.transforms)
+    nrows = length(averages[1])
     averaged = Vector{Num}(undef, nrows)
     probe_matrix = fill(Num(0), nrows, ncols)
     for i in 1:nrows
@@ -733,20 +721,9 @@ function average_packed_probed(
         end
     end
 
-    last_order = if order >= 2
-        Num[
-            let term = P()
-                w = inv(C(factorial(order))) * (reflected[i] ? -1 : 1)
-                for (m, c) in averages[order][i].terms
-                    has_probe(m, probe_mask) && continue
-                    add_term!(term, m, w * c)
-                end
-                fraction(reflect!(term, reflected_atoms), atoms)
-            end for i in 1:nrows
-        ]
-    else
-        Num[]
-    end
+    last_order = last_order_terms(
+        averages, order, reflected, reflected_atoms, atoms, probe_filter
+    )
     if isempty(natural)
         return averaged,
         Vector{FourierComponent}[], last_order, probe_matrix,
@@ -823,6 +800,10 @@ function constants_are_rational(x::Num)
         all(term.factors) do factor
             return !SymbolicUtils.isconst(factor) ||
                    SymbolicUtils.unwrap_const(factor) isa Union{Integer,Rational}
+        end && if SymbolicUtils.isconst(term.denominator)
+            SymbolicUtils.unwrap_const(term.denominator) isa Union{Integer,Rational}
+        else
+            constants_are_rational(Num(term.denominator))
         end
     end
 end

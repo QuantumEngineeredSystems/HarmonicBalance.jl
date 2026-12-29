@@ -93,19 +93,18 @@ function get_krylov_equations(
     prepared = prepare_lie_inputs(
         raw_series, var_syms, ord, carriers, coeff_type, transforms
     )
-    rhs_derivs = Equation[Num(0) ~ d(sym, slow_time) for sym in var_syms]
+    rhs_derivs = d(var_syms, slow_time)
     if !probes_admit_packed_tracking(prepared, all_probes)
         averaged, series, last_order = dispatch_average_packed(
             prepared, ord, reflected, natural, sources
         )
-        eqs_out = Equation[a ~ eq.rhs for (a, eq) in zip(averaged, rhs_derivs)]
+        eqs_out = Equation[a ~ dv for (a, dv) in zip(averaged, rhs_derivs)]
         ansatz = Dict{Num,Vector{FourierComponent}}()
         natural_variables = QuestBase.natural_variables(dEOM)
         for (k, (x, imaginary)) in enumerate(outputs)
             (imaginary || !any(isequal(x), natural_variables)) && continue
             j = findfirst(isequal((x, true)), outputs)
-            ansatz[x] =
-                isnothing(j) ? series[k] : complex_amplitude(series[k], series[j], Num(0))
+            ansatz[x] = isnothing(j) ? series[k] : complex_amplitude(series[k], series[j])
         end
         eom = HarmonicEquation(eqs_out, vars; source=dEOM, parameters, ansatz, last_order)
         return remove_probes!(eom, probes, dEOM)
@@ -120,7 +119,7 @@ function get_krylov_equations(
     averaged, series, last_order, probe_matrix, series_probes = dispatch_average_packed_probed(
         prepared, ord, reflected, natural, sources, probe_atom_for_var, all_probe_atoms
     )
-    eqs_out = Equation[a ~ eq.rhs for (a, eq) in zip(averaged, rhs_derivs)]
+    eqs_out = Equation[a ~ dv for (a, dv) in zip(averaged, rhs_derivs)]
     ansatz = Dict{Num,Vector{FourierComponent}}()
     ansatz_probe = Dict{Num,Matrix{FourierComponent}}()
     natural_variables = QuestBase.natural_variables(dEOM)
@@ -133,7 +132,7 @@ function get_krylov_equations(
             ansatz_probe[x] = series_probes[k]
         else
             ansatz[x], ansatz_probe[x] = complex_amplitude_with_probes(
-                series[k], series[j], series_probes[k], series_probes[j], Num(0)
+                series[k], series[j], series_probes[k], series_probes[j]
             )
         end
     end
@@ -361,9 +360,36 @@ function van_der_pol_field(
     # variable's derivative block independently (in closed form for standard orders).
     blocks = VanDerPolBlock[]
     empty_terms = Vector{Tuple{Num,Int,Num,Bool}}[]
-    uv_idx = 1
+    uv_idx = Ref(1)
     a_idx = 1
     ft_u = unwrap(ft)
+    function register_real_harmonic!(nvar::Num, ω::Num)
+        idx = uv_idx[]
+        uv_idx[] = idx + 1
+        _, hvar_u = create_harmonic_variable(
+            nvar, ω, st, CosineQuadrature; new_symbol="u" * string(idx)
+        )
+        _, hvar_v = create_harmonic_variable(
+            nvar, ω, st, SineQuadrature; new_symbol="v" * string(idx)
+        )
+        push!(vars, hvar_u)
+        read!((nvar, false), FourierComponent(ω, Num(1), Num(0)))
+        push!(vars, hvar_v)
+        read!((nvar, false), FourierComponent(ω, Num(0), Num(-1)))
+        return hvar_u.symbol, hvar_v.symbol
+    end
+    function register_complex_harmonic!(nvar::Num, ω::Num)
+        idx = uv_idx[]
+        uv_idx[] = idx + 1
+        hvar_u, hvar_v = complex_amplitude_variables(nvar, ω, st, idx)
+        push!(vars, hvar_u)
+        read!((nvar, false), FourierComponent(ω, Num(1), Num(0)))
+        iszero(ω) || read!((nvar, true), FourierComponent(ω, Num(0), Num(-1)))
+        push!(vars, hvar_v)
+        iszero(ω) || read!((nvar, false), FourierComponent(ω, Num(0), Num(1)))
+        read!((nvar, true), FourierComponent(ω, Num(1), Num(0)))
+        return hvar_u.symbol, hvar_v.symbol
+    end
     for nvar in QuestBase.natural_variables(eom)
         parts = QuestBase.parts(eom, nvar)
         n = orders[first(parts)]
@@ -405,13 +431,7 @@ function van_der_pol_field(
 
         if !complex && n == 2 && length(eom.harmonics[nvar]) == 1
             ω = first(eom.harmonics[nvar])
-            _, hvar_u = create_harmonic_variable(
-                nvar, ω, st, CosineQuadrature; new_symbol="u" * string(uv_idx)
-            )
-            _, hvar_v = create_harmonic_variable(
-                nvar, ω, st, SineQuadrature; new_symbol="v" * string(uv_idx)
-            )
-            u, v = hvar_u.symbol, hvar_v.symbol
+            u, v = register_real_harmonic!(nvar, ω)
             c = trig_carrier_derivative(ω, ft, 0, true, trig_cache)
             s = trig_carrier_derivative(ω, ft, 0, false, trig_cache)
             x0 = u * c - v * s
@@ -419,11 +439,6 @@ function van_der_pol_field(
             x2_frozen = -(ω^2) * x0
             rules[state(nvar, 0)] = x0
             rules[state(nvar, 1)] = x1
-            push!(vars, hvar_u)
-            read!((nvar, false), FourierComponent(ω, Num(1), Num(0)))
-            push!(vars, hvar_v)
-            read!((nvar, false), FourierComponent(ω, Num(0), Num(-1)))
-            uv_idx += 1
             push!(
                 blocks,
                 VanDerPolBlock(
@@ -444,8 +459,7 @@ function van_der_pol_field(
 
         if complex && n == 1 && length(rotations(eom, nvar)) == 1
             ω = first(rotations(eom, nvar))
-            hvar_u, hvar_v = complex_amplitude_variables(nvar, ω, st, uv_idx)
-            u, v = hvar_u.symbol, hvar_v.symbol
+            u, v = register_complex_harmonic!(nvar, ω)
             re_part, im_part = parts[1], parts[2]
             if iszero(ω)
                 rules[state(re_part, 0)] = u
@@ -459,13 +473,6 @@ function van_der_pol_field(
                 dr_frozen = -ω * u * s + ω * v * c
                 di_frozen = -ω * v * s - ω * u * c
             end
-            push!(vars, hvar_u)
-            read!((nvar, false), FourierComponent(ω, Num(1), Num(0)))
-            iszero(ω) || read!((nvar, true), FourierComponent(ω, Num(0), Num(-1)))
-            push!(vars, hvar_v)
-            iszero(ω) || read!((nvar, false), FourierComponent(ω, Num(0), Num(1)))
-            read!((nvar, true), FourierComponent(ω, Num(1), Num(0)))
-            uv_idx += 1
             push!(
                 blocks,
                 VanDerPolBlock(
@@ -489,20 +496,12 @@ function van_der_pol_field(
         part_dterms = [Tuple{Num,Int,Num,Bool}[] for _ in parts]
         if complex
             for ω in rotations(eom, nvar)
-                hvar_u, hvar_v = complex_amplitude_variables(nvar, ω, st, uv_idx)
-                u, v = hvar_u.symbol, hvar_v.symbol
+                u, v = register_complex_harmonic!(nvar, ω)
                 du, dv = d(u, st), d(v, st)
                 push!(part_terms[1], (u, 1, ω, true), (v, 1, ω, false))
                 push!(part_terms[2], (v, 1, ω, true), (u, -1, ω, false))
                 push!(part_dterms[1], (du, 1, ω, true), (dv, 1, ω, false))
                 push!(part_dterms[2], (dv, 1, ω, true), (du, -1, ω, false))
-                push!(vars, hvar_u)
-                read!((nvar, false), FourierComponent(ω, Num(1), Num(0)))
-                iszero(ω) || read!((nvar, true), FourierComponent(ω, Num(0), Num(-1)))
-                push!(vars, hvar_v)
-                iszero(ω) || read!((nvar, false), FourierComponent(ω, Num(0), Num(1)))
-                read!((nvar, true), FourierComponent(ω, Num(1), Num(0)))
-                uv_idx += 1
             end
         else
             for ω in eom.harmonics[nvar]
@@ -518,20 +517,9 @@ function van_der_pol_field(
                     a_idx += 1
                     continue
                 end
-                _, hvar_u = create_harmonic_variable(
-                    nvar, ω, st, CosineQuadrature; new_symbol="u" * string(uv_idx)
-                )
-                _, hvar_v = create_harmonic_variable(
-                    nvar, ω, st, SineQuadrature; new_symbol="v" * string(uv_idx)
-                )
-                u, v = hvar_u.symbol, hvar_v.symbol
+                u, v = register_real_harmonic!(nvar, ω)
                 push!(part_terms[1], (u, 1, ω, true), (v, -1, ω, false))
                 push!(part_dterms[1], (d(u, st), 1, ω, true), (d(v, st), -1, ω, false))
-                push!(vars, hvar_u)
-                read!((nvar, false), FourierComponent(ω, Num(1), Num(0)))
-                push!(vars, hvar_v)
-                read!((nvar, false), FourierComponent(ω, Num(0), Num(-1)))
-                uv_idx += 1
             end
         end
         top_states = Num[state(part, n - 1) for part in parts]
@@ -649,27 +637,36 @@ function van_der_pol_field(
     return raw_exprs, transforms, vars, readouts, parameters
 end
 
-same_frequency(a::Num, b::Num) = isequal(Symbolics.expand(a - b), 0)
 function simplify_amplitude(x::Num)
     return iszero(x) ? Num(0) : Symbolics.simplify_fractions(Symbolics.expand(x))
 end
 
-function unique_frequencies(
+function group_frequencies(
     real::Vector{FourierComponent}, imaginary::Vector{FourierComponent}
 )
-    frequencies = Num[]
-    for series in (real, imaginary), c in series
-        any(ν -> same_frequency(ν, c.frequency), frequencies) ||
-            push!(frequencies, c.frequency)
+    groups = OrderedDict{Num,Tuple{Num,Vector{Int},Vector{Int}}}()
+    for (idx, c) in enumerate(real)
+        key = Symbolics.expand(c.frequency)
+        _, r_idxs, _ = get!(groups, key) do
+            return (c.frequency, Int[], Int[])
+        end
+        push!(r_idxs, idx)
     end
-    return frequencies
+    for (idx, c) in enumerate(imaginary)
+        key = Symbolics.expand(c.frequency)
+        _, _, i_idxs = get!(groups, key) do
+            return (c.frequency, Int[], Int[])
+        end
+        push!(i_idxs, idx)
+    end
+    return values(groups)
 end
 
-function complex_sidebands(ν::Num, ω::Num, cᵣ::Num, sᵣ::Num, cᵢ::Num, sᵢ::Num)
+function complex_sidebands(ν::Num, cᵣ::Num, sᵣ::Num, cᵢ::Num, sᵢ::Num)
     if isequal(ν, 0)
-        return ((ω, cᵣ, cᵢ),)
+        return ((Num(0), cᵣ, cᵢ),)
     end
-    return ((ω + ν, (cᵣ - sᵢ) / 2, (cᵢ + sᵣ) / 2), (ω - ν, (cᵣ + sᵢ) / 2, (cᵢ - sᵣ) / 2))
+    return ((ν, (cᵣ - sᵢ) / 2, (cᵢ + sᵣ) / 2), (-ν, (cᵣ + sᵢ) / 2, (cᵢ - sᵣ) / 2))
 end
 
 function sum_frequency_quadratures(
@@ -688,28 +685,16 @@ end
 """
 $(TYPEDSIGNATURES)
 
-The terms ``(A + iB) e^{-i\\nu t}`` of a complex variable ``a = z e^{-i\\omega t}`` whose
-amplitude ``z = z_r + i z_i`` has the real Fourier series `real` and `imaginary`: a harmonic
-``c \\cos\\nu t + s \\sin\\nu t`` of ``z`` gives ``(c + is)/2`` at ``\\omega + \\nu`` and
-``(c - is)/2`` at ``\\omega - \\nu``.
+The terms ``(A + iB) e^{-i\\nu t}`` of a complex variable ``z = z_r + i z_i`` with real
+Fourier series `real` and `imaginary`: a harmonic ``c \\cos\\nu t + s \\sin\\nu t`` of
+``z`` gives ``(c + is)/2`` at ``\\nu`` and ``(c - is)/2`` at ``-\\nu``.
 """
 function complex_amplitude(
-    real::Vector{FourierComponent}, imaginary::Vector{FourierComponent}, ω::Num
+    real::Vector{FourierComponent}, imaginary::Vector{FourierComponent}
 )
-    terms = FourierComponent[]
-    for ν in unique_frequencies(real, imaginary)
-        r_idxs = findall(c -> same_frequency(c.frequency, ν), real)
-        i_idxs = findall(c -> same_frequency(c.frequency, ν), imaginary)
-        cᵣ, sᵣ, cᵢ, sᵢ = sum_frequency_quadratures(real, imaginary, r_idxs, i_idxs)
-        for (frequency, cosine, sine) in complex_sidebands(ν, ω, cᵣ, sᵣ, cᵢ, sᵢ)
-            # the halves of the lab-frame parts combine into one fraction
-            cosine = simplify_amplitude(cosine)
-            sine = simplify_amplitude(sine)
-            iszero(cosine) && iszero(sine) && continue
-            push!(terms, FourierComponent(frequency, cosine, sine))
-        end
-    end
-    return terms
+    empty_r = Matrix{FourierComponent}(undef, length(real), 0)
+    empty_i = Matrix{FourierComponent}(undef, length(imaginary), 0)
+    return first(complex_amplitude_with_probes(real, imaginary, empty_r, empty_i))
 end
 
 function complex_amplitude_with_probes(
@@ -717,20 +702,16 @@ function complex_amplitude_with_probes(
     imaginary::Vector{FourierComponent},
     real_probes::Matrix{FourierComponent},
     imaginary_probes::Matrix{FourierComponent},
-    ω::Num,
 )
     ncols = size(real_probes, 2)
     terms = FourierComponent[]
     probe_rows = Vector{Vector{FourierComponent}}()
-    for ν in unique_frequencies(real, imaginary)
-        r_idxs = findall(c -> same_frequency(c.frequency, ν), real)
-        i_idxs = findall(c -> same_frequency(c.frequency, ν), imaginary)
+    for (ν, r_idxs, i_idxs) in group_frequencies(real, imaginary)
         cᵣ, sᵣ, cᵢ, sᵢ = sum_frequency_quadratures(real, imaginary, r_idxs, i_idxs)
-        main_bands = complex_sidebands(ν, ω, cᵣ, sᵣ, cᵢ, sᵢ)
+        main_bands = complex_sidebands(ν, cᵣ, sᵣ, cᵢ, sᵢ)
         probe_bands = [
             complex_sidebands(
                 ν,
-                ω,
                 sum_frequency_quadratures(
                     view(real_probes, :, j), view(imaginary_probes, :, j), r_idxs, i_idxs
                 )...,

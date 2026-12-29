@@ -174,7 +174,7 @@ variable_index(table::AtomTable, j::Int) = table.index[table.variables[j]]
 const SparseMonomial = Vector{Pair{Int,Int}}
 
 function sparse_monomial(powers::Dict{Int,Int})
-    return sort!([i => e for (i, e) in powers if !iszero(e)]; by=first)
+    return sort!(Pair{Int,Int}[i => e for (i, e) in powers if !iszero(e)]; by=first)
 end
 
 function add_sparse_power!(m::SparseMonomial, atom::Int, delta::Int)
@@ -269,9 +269,12 @@ function exponent(m::PackedMonomial, atom::Int)
 end
 
 function unpack(m::PackedMonomial{W}, natoms::Int) where {W}
-    return SparseMonomial([
-        i => exponent(m, i) for i in 1:natoms if !iszero(exponent(m, i))
-    ])
+    res = SparseMonomial()
+    for i in 1:natoms
+        e = exponent(m, i)
+        iszero(e) || push!(res, i => e)
+    end
+    return res
 end
 
 function monomial_product(a::PackedMonomial{W}, b::PackedMonomial{W}) where {W}
@@ -304,16 +307,6 @@ end
     return !iszero(acc)
 end
 
-function probe_degree(m::PackedMonomial{W}, probe_atoms::Vector{Int}) where {W}
-    deg = 0
-    for atom in probe_atoms
-        e = exponent(m, atom)
-        e < 0 && return -1
-        deg += e
-    end
-    return deg
-end
-
 abstract type ProbeFilter end
 
 struct NoProbeFilter <: ProbeFilter end
@@ -327,9 +320,20 @@ function LinearProbeFilter(::Val{W}, probe_atoms::Vector{Int}) where {W}
     return LinearProbeFilter{W}(make_probe_mask(Val(W), probe_atoms), probe_atoms)
 end
 
+is_probed(::PackedMonomial, ::NoProbeFilter) = false
+function is_probed(m::PackedMonomial{W}, filter::LinearProbeFilter{W}) where {W}
+    return has_probe(m, filter.mask)
+end
+
 exceeds_probe_order(::PackedMonomial, ::NoProbeFilter) = false
 function exceeds_probe_order(m::PackedMonomial{W}, filter::LinearProbeFilter{W}) where {W}
-    return probe_degree(m, filter.atoms) >= 2
+    has_probe(m, filter.mask) || return false
+    deg = 0
+    for atom in filter.atoms
+        deg += exponent(m, atom)
+        deg >= 2 && return true
+    end
+    return false
 end
 
 ### Polynomials ###
@@ -457,6 +461,7 @@ end
 
 "Flip the sign of the `reflected` atoms, `x → -x`."
 function reflect!(p::Polynomial, reflected::Vector{Int})
+    isempty(reflected) && return p
     for (m, c) in p.terms
         isodd(sum(i -> exponent(m, i), reflected; init=0)) && (p.terms[m] = -c)
     end
