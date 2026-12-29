@@ -17,6 +17,8 @@ env:
 jobs:
   plan:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     outputs:
       commits: ${{ steps.list.outputs.commits }}
     steps:
@@ -31,7 +33,7 @@ jobs:
           git fetch --quiet origin gh-pages
           last=$(git show origin/gh-pages:benchmarks/data.js | grep -o '"id": "[0-9a-f]\{40\}"' | tail -1 | cut -d'"' -f4)
           if [ -n "$last" ] && git merge-base --is-ancestor "$last" HEAD; then
-              commits=$(git rev-list --reverse --first-parent "$last..HEAD" -- src lib benchmarks Project.toml | head -10)
+              commits=$(git rev-list --reverse --first-parent "$last..HEAD" -- src ':(glob)lib/*/src/**' ':(glob)lib/*/ext/**' ':(glob)lib/*/Project.toml' benchmarks Project.toml | head -10)
           else
               commits=$(git rev-parse HEAD)
           fi
@@ -43,7 +45,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
-      actions: write
       contents: write
       deployments: write
     strategy:
@@ -77,7 +78,7 @@ jobs:
           julia --startup-file=no --project=benchmarks -e 'using Pkg; Pkg.instantiate(); Pkg.precompile()'
           julia --startup-file=no --project=benchmarks --threads=1 --gcthreads=1 benchmarks/run.jl benchmarks/benchmarks_output.json
       - uses: actions/cache/save@v6
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.depot.outputs.cache-hit != 'true' }}
         with:
           path: |
             ~/.julia/artifacts

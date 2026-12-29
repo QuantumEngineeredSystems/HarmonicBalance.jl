@@ -1,5 +1,5 @@
-using Pkg
-using TOML
+using Pkg: Pkg
+using TOML: TOML
 
 # Run a package's JET quality script inside a minimal isolated environment containing only
 # the target package, Test, and JET (plus Symbolics for QuestBase's per-feature checks).
@@ -26,21 +26,23 @@ if pkg_name == "QuestBase"
 end
 
 sources = Dict{String,Any}(
-    "QuestBase" => Dict("path" => joinpath(REPO_ROOT, "lib", "QuestBase"))
+    "QuestBase" => Dict("path" => joinpath(REPO_ROOT, "lib", "QuestBase")),
+    pkg_name => Dict("path" => pkg_dir),
 )
 if haskey(pkg_toml, "sources")
     pkg_deps = get(pkg_toml, "deps", Dict{String,Any}())
     for (src_name, src_spec) in pkg_toml["sources"]
-        sources[src_name] = src_spec
+        resolved_spec = if src_spec isa AbstractDict && haskey(src_spec, "path")
+            merge(
+                Dict{String,Any}(src_spec),
+                Dict("path" => normpath(joinpath(pkg_dir, src_spec["path"]))),
+            )
+        else
+            src_spec
+        end
+        sources[src_name] = resolved_spec
         haskey(pkg_deps, src_name) && (deps[src_name] = pkg_deps[src_name])
     end
-end
-if pkg_name == "HarmonicBalance"
-    sources["HarmonicBalance"] = Dict("path" => REPO_ROOT)
-elseif pkg_name == "HarmonicSteadyState"
-    sources["HarmonicSteadyState"] = Dict(
-        "path" => joinpath(REPO_ROOT, "lib", "HarmonicSteadyState")
-    )
 end
 
 proj = Dict{String,Any}(

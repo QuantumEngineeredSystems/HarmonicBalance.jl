@@ -6,8 +6,6 @@ name: Benchmark
 
 on:
   pull_request:
-    branches:
-      - 'main'
     paths:
       - '.github/workflows/Benchmark.yml'
       - 'src/**'
@@ -38,7 +36,6 @@ jobs:
     if: ${{ !github.event.pull_request.draft }}
     timeout-minutes: 45
     permissions:
-      actions: write
       contents: read
     steps:
       - uses: actions/checkout@v7

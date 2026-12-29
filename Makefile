@@ -22,8 +22,8 @@ benchmark:
 	${JULIA} --startup-file=no --project=benchmarks --threads=1 --gcthreads=1 benchmarks/run.jl
 
 docs:
-	${JULIA} --project=docs -e 'using Pkg; Pkg.develop(PackageSpec(path=pwd())); Pkg.instantiate()'
-	${JULIA} --project=docs docs/make.jl
+	${JULIA} --startup-file=no --project=docs -e 'using Pkg; Pkg.instantiate()'
+	${JULIA} --startup-file=no --project=docs docs/make.jl
 
 vitepress:
 	npm --prefix docs i

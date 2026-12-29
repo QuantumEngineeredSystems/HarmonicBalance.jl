@@ -15,8 +15,6 @@ on:
       - 'scripts/run_jet.jl'
       - '.github/workflows/JET.yml'
   pull_request:
-    branches:
-      - 'main'
     paths:
       - 'src/**'
       - 'test/quality/JET.jl'
@@ -64,11 +62,13 @@ jobs:
               - 'lib/QuestBase/Project.toml'
               - 'lib/QuestBase/test/quality/JET.jl'
               - 'Project.toml'
+              - 'scripts/run_jet.jl'
               - '.github/workflows/JET.yml'
             harmonicbalance:
               - 'src/**'
               - 'test/quality/JET.jl'
               - 'Project.toml'
+              - 'scripts/run_jet.jl'
               - '.github/workflows/JET.yml'
             harmonicsteadystate:
               - 'lib/HarmonicSteadyState/src/**'
@@ -76,6 +76,7 @@ jobs:
               - 'lib/HarmonicSteadyState/Project.toml'
               - 'lib/HarmonicSteadyState/test/quality/JET.jl'
               - 'Project.toml'
+              - 'scripts/run_jet.jl'
               - '.github/workflows/JET.yml'
       - id: set-matrix
         shell: bash
@@ -90,7 +91,7 @@ jobs:
             hss="${{ steps.filter.outputs.harmonicsteadystate }}"
             run_qb=$([ "$qb" = "true" ] && echo true || echo false)
             run_hb=$([ "$qb" = "true" ] || [ "$hb" = "true" ] && echo true || echo false)
-            run_hss=$([ "$qb" = "true" ] || [ "$hb" = "true" ] || [ "$hss" = "true" ] && echo true || echo false)
+            run_hss=$([ "$qb" = "true" ] || [ "$hss" = "true" ] && echo true || echo false)
           fi
           entries=()
           if [ "$run_qb" = "true" ]; then
@@ -112,12 +113,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
-      actions: write
       contents: read
     strategy:
       fail-fast: false
       matrix:
-        pkg: ${{ fromJson(needs.changes.outputs.matrix) }}
+        pkg: ${{ fromJSON(needs.changes.outputs.matrix) }}
         version:
           - '1.13'
     steps:
@@ -137,9 +137,9 @@ jobs:
             ~/.julia/packages
             ~/.julia/compiled
             ~/.julia/scratchspaces
-          key: depot-jet-${{ matrix.pkg.cache_group }}-${{ matrix.version }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Project.toml', 'lib/*/Project.toml', '.github/workflows/JET.yml') }}-${{ github.run_id }}
+          key: depot-jet-${{ matrix.pkg.cache_group }}-${{ matrix.version }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Project.toml', 'lib/*/Project.toml', 'scripts/run_jet.jl', '.github/workflows/JET.yml') }}-${{ github.run_id }}
           restore-keys: |
-            depot-jet-${{ matrix.pkg.cache_group }}-${{ matrix.version }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Project.toml', 'lib/*/Project.toml', '.github/workflows/JET.yml') }}-
+            depot-jet-${{ matrix.pkg.cache_group }}-${{ matrix.version }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Project.toml', 'lib/*/Project.toml', 'scripts/run_jet.jl', '.github/workflows/JET.yml') }}-
             depot-jet-${{ matrix.pkg.cache_group }}-${{ matrix.version }}-${{ runner.os }}-${{ runner.arch }}-
             depot-tests-${{ matrix.pkg.cache_group }}-${{ matrix.version }}-${{ runner.os }}-${{ runner.arch }}-
       # Build a minimal isolated project with only the target package, Test, and JET so JET

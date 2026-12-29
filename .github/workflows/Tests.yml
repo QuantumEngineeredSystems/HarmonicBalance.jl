@@ -10,8 +10,6 @@ on:
       - 'Project.toml'
       - '.github/workflows/Tests.yml'
   pull_request:
-    branches:
-      - 'main'
     paths:
       - 'src/**'
       - 'test/**'
@@ -101,14 +99,13 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     permissions:
-      actions: write
       contents: read
     env:
       HSS_SHARD: ${{ matrix.pkg.shard }}
     strategy:
       fail-fast: false
       matrix:
-        pkg: ${{ fromJson(needs.changes.outputs.matrix) }}
+        pkg: ${{ fromJSON(needs.changes.outputs.matrix) }}
         version:
           - '1.13'
         os:
@@ -166,14 +163,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
-      actions: write
       contents: read
     env:
       HSS_SHARD: ${{ matrix.pkg.shard }}
     strategy:
       fail-fast: false
       matrix:
-        pkg: ${{ fromJson(needs.changes.outputs.matrix) }}
+        pkg: ${{ fromJSON(needs.changes.outputs.matrix) }}
         version:
           - '1.13'
     steps:

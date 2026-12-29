@@ -29,7 +29,7 @@ end
 
 function extra_fields(entry)
     fields = Dict{String,String}()
-    for line in split(entry["extra"], '\n'; keepempty=false)
+    for line in split(get(entry, "extra", ""), '\n'; keepempty=false)
         parts = split(line, '='; limit=2)
         length(parts) == 2 && (fields[parts[1]] = parts[2])
     end
@@ -211,7 +211,10 @@ function run_compare_cli(args::Vector{String})
         return 0
     end
 
-    confirm = if !isempty(confirm_base_path) && !isempty(confirm_head_path)
+    if xor(isempty(confirm_base_path), isempty(confirm_head_path))
+        error("--confirm-base and --confirm-head must be provided together")
+    end
+    confirm = if !isempty(confirm_base_path)
         ConfirmationRuns(read_entries(confirm_base_path), read_entries(confirm_head_path))
     else
         NoConfirmation()

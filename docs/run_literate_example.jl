@@ -1,4 +1,4 @@
-using Literate
+using Literate: Literate
 
 length(ARGS) == 2 || error("usage: julia run_literate_example.jl INPUT.jl OUTPUT_DIR")
 
@@ -13,24 +13,26 @@ else
 end
 
 function postprocess(content)
-    # Remove `# hide` / `#hide` lines (which Documenter would normally strip in
-    # `@example` blocks) from the pre-executed Markdown code fences.
+    # Remove any remaining `# hide` / `#hide` lines from pre-executed Markdown code fences.
     return replace(content, r"(?m)^[^\n]*#\s*hide[ \t]*(?:\n|$)" => "")
 end
 
 function preprocess(content)
+    # Normalize Documenter's `# hide` to Literate's `#hide` so chunks containing
+    # only hidden lines are omitted without leaving empty code fences.
+    normalized = replace(content, r"(?m)#\s+hide([ \t]*)$" => s"#hide\1")
     # Run the plotting setup once inside the Literate sandbox for examples that
     # use Plots. Load Latexify alongside Plots so HarmonicSteadyState's PlotsExt
     # package extension is triggered. The `#hide` markers keep this prelude out
     # of the generated Markdown.
-    occursin(r"(?m)^using .*Plots", content) || return content
+    occursin(r"(?m)^using .*Plots", normalized) || return normalized
     return """
     using Plots, Latexify #hide
     gr() #hide
     default(; fmt=:png) #hide
     nothing #hide
 
-    $content
+    $normalized
     """
 end
 

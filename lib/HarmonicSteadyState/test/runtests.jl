@@ -16,8 +16,13 @@ if ParallelTestRunner.filter_tests!(testsuite, args)
 end
 
 function filter_shard!(testsuite, spec::AbstractString)
-    isempty(spec) && return testsuite
-    shard, num_shards = parse.(Int, split(spec, '/'))
+    trimmed = strip(spec)
+    isempty(trimmed) && return testsuite
+    parts = split(trimmed, '/')
+    length(parts) == 2 ||
+        throw(ArgumentError("HSS_SHARD is $spec, expected k/n with 1 <= k <= n"))
+    shard = parse(Int, parts[1])
+    num_shards = parse(Int, parts[2])
     1 <= shard <= num_shards ||
         throw(ArgumentError("HSS_SHARD is $spec, expected k/n with 1 <= k <= n"))
     selected = Set(

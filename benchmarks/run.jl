@@ -10,6 +10,7 @@
 # so a PR comparison runs `base`'s own suite through `head`'s runner. Without an output
 # path, entries are saved under `benchmarks/results/` and compared against the previous run.
 
+# `@benchmarkable` is imported for backward compatibility with older `base` commits' `KPO.jl`.
 using BenchmarkTools:
     BenchmarkGroup, BenchmarkTools, @benchmarkable, allocs, gctime, leaves, median, memory
 using Dates: format, now
