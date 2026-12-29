@@ -7,21 +7,32 @@ const DOCS_PROJECT = abspath(@__DIR__)
 # Plots/GR must stay headless in both local builds and CI.
 get!(ENV, "GKSwstype", "100")
 
+# Heaviest examples run first so workers stay balanced with minimal tail latency.
+const PRIORITY_EXAMPLES = ("cumulants_KPO.jl", "state_dependent_perturbation.jl")
+
+function example_priority(path::AbstractString)
+    name = basename(path)
+    rank = something(findfirst(==(name), PRIORITY_EXAMPLES), length(PRIORITY_EXAMPLES) + 1)
+    return (rank, -filesize(path), name)
+end
+
 examples = filter!(file -> endswith(file, ".jl"), readdir(EXAMPLES_IN; join=true))
 filter!(file -> !contains(file, "make_nb_examples"), examples)
-# Start the largest examples first to minimize tail latency across workers.
-sort!(examples; by=filesize, rev=true)
+sort!(examples; by=example_priority)
 const EXAMPLE_STEMS = Set(first(splitext(basename(example))) for example in examples)
 
-const LITERATE_WORKERS = let
-    workers = try
-        parse(Int, get(ENV, "DOCUMENTER_LITERATE_WORKERS", "4"))
+function parse_positive_int_env(name::AbstractString, default::AbstractString)
+    val = try
+        parse(Int, get(ENV, name, default))
     catch
-        error("DOCUMENTER_LITERATE_WORKERS must be a positive integer")
+        error("$name must be a positive integer")
     end
-    workers > 0 || error("DOCUMENTER_LITERATE_WORKERS must be a positive integer")
-    workers
+    val > 0 || error("$name must be a positive integer")
+    return val
 end
+
+const LITERATE_WORKERS = parse_positive_int_env("DOCUMENTER_LITERATE_WORKERS", "2")
+const LITERATE_THREADS = parse_positive_int_env("DOCUMENTER_LITERATE_THREADS", "2")
 
 function generated_output(name)
     return any(
@@ -42,7 +53,7 @@ end
 # concurrency without sharing modules, execution state, or output files.
 function generate_example(example)
     run(
-        `$(Base.julia_cmd()) --startup-file=no --project=$(DOCS_PROJECT) --threads=1 $(LITERATE_RUNNER) $(example) $(OUTPUT_MD_DIR)`,
+        `$(Base.julia_cmd()) --startup-file=no --project=$(DOCS_PROJECT) --threads=$(LITERATE_THREADS) $(LITERATE_RUNNER) $(example) $(OUTPUT_MD_DIR)`,
     )
     return example
 end
