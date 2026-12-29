@@ -1,5 +1,5 @@
 """
-    harmonic_ansatz(eom::DifferentialEquation, time::Num; coordinates="Cartesian")
+    harmonic_ansatz(diff_eom::DifferentialEquation, time::Num)
 
 Expand each variable of `diff_eom` using the harmonics assigned to it with `time` as the
 time variable. For each harmonic of each variable, instance(s) of `HarmonicVariable` are
@@ -8,7 +8,7 @@ automatically created and named.
 function harmonic_ansatz(diff_eom::DifferentialEquation, time::Num)
     assert_averageable(diff_eom, time)
     rules, vars = harmonic_variables(diff_eom, time)
-    eqs = substitute_all(collect(values(diff_eom.equations)), rules)
+    eqs = substitute_all(get_equations(diff_eom), rules)
     return HarmonicEquation(eqs, vars, diff_eom)
 end
 
@@ -251,7 +251,7 @@ function build_slow_flow_ansatz(
     # downstream solvers draw their generic parameters by position, so it is read off the
     # same substituted equations; a parameter the slow flow eliminates is kept as well.
     fast_rules, fast_vars = harmonic_variables(param_source, fast_time)
-    ansatz_eqs = substitute_all(collect(values(param_source.equations)), fast_rules)
+    ansatz_eqs = substitute_all(get_equations(param_source), fast_rules)
     parameters = extract_harmonic_parameters(ansatz_eqs, fast_vars, fast_time)
     vars = HarmonicVariable[
         HarmonicVariable(
@@ -346,9 +346,8 @@ function DerivativePieces()
 end
 
 function slow_derivative_piece(
-    pieces::DerivativePieces, u::Num, j::Int, slow_time::Num, degree::Int
+    pieces::DerivativePieces, u::Num, j::Int, slow_time::Num
 )::BasicSymbolic{SymReal}
-    j < degree || return unwrap(Num(0))
     uu = unwrap(u)
     return get!(pieces.slow, (uu, j)) do
         return j == 0 ? uu : unwrap(d(u, slow_time, j))
@@ -369,7 +368,7 @@ function append_harmonic_derivative!(
     u = hvar.symbol
     if hvar.kind == ZeroHarmonic
         order < degree || return terms
-        s = slow_derivative_piece(pieces, u, order, slow_time, degree)
+        s = slow_derivative_piece(pieces, u, order, slow_time)
         if sign == 1
             push!(terms, s)
         else
@@ -392,7 +391,7 @@ function append_harmonic_derivative!(
         trig_is_cos = (shift == 0 || shift == 2)
         trig_sign = (shift == 1 || shift == 2) ? -1 : 1
         coeff = sign * trig_sign * binomial(order, j)
-        s = slow_derivative_piece(pieces, u, j, slow_time, degree)
+        s = slow_derivative_piece(pieces, u, j, slow_time)
         trig_node = get!(pieces.trig, (ωu, trig_is_cos)) do
             θ = ω * fast_time
             return unwrap(trig_is_cos ? cos(θ) : sin(θ))
@@ -755,6 +754,19 @@ function classify_product_probes(
     return LinearProductProbe(probe_base, probe_symbol)
 end
 
+function classify_probe_term(
+    node::BasicSymbolic{SymReal}, symbols::Dict{BasicSymbolic{SymReal},Num}
+)
+    haskey(symbols, node) && return LinearProductProbe(node, symbols[node])
+    SymbolicUtils.issym(node) && return NoProductProbe()
+    SymbolicUtils.ismul(node) && return classify_product_probes(node, symbols)
+    return if QuestBase.contains_variable(node, symbols)
+        FallbackProductProbe()
+    else
+        NoProductProbe()
+    end
+end
+
 function symbolic_probe_derivatives!(
     out::Dict{Num,Num},
     node::BasicSymbolic{SymReal},
@@ -772,7 +784,6 @@ end
 
 struct IgnoreProbeDerivatives end
 
-@inline record_probe_derivative!(::IgnoreProbeDerivatives, ::Num, ::Num) = nothing
 @inline function record_probe_derivative!(derivs::Dict{Num,Num}, ξ::Num, value::Num)
     derivs[ξ] = get(derivs, ξ, Num(0)) + value
     return nothing
@@ -786,15 +797,19 @@ end
 )
     return nothing
 end
+
 @inline function record_linear_product_probe!(
     derivs::Dict{Num,Num},
     m::BasicSymbolic{SymReal},
     probe_info::LinearProductProbe,
     @nospecialize(coeff),
 )
-    record_probe_derivative!(
-        derivs, probe_info.symbol, product_without_factor(m, probe_info.base, coeff)
-    )
+    value = if probe_info.base === m
+        Num(coeff)
+    else
+        product_without_factor(m, probe_info.base, coeff)
+    end
+    record_probe_derivative!(derivs, probe_info.symbol, value)
     return nothing
 end
 
@@ -846,31 +861,14 @@ function rebuild_add_without_probes!(
             continue
         end
         idx += 1
-        is_clean = false
-        needs_fallback = false
-        if haskey(symbols, key)
-            record_probe_derivative!(derivs, symbols[key], Num(coeff))
-        elseif SymbolicUtils.issym(key)
-            is_clean = true
-        elseif SymbolicUtils.ismul(key)
-            probe_info = classify_product_probes(key, symbols)
-            if probe_info isa NoProductProbe
-                is_clean = true
-            elseif probe_info isa LinearProductProbe
-                record_linear_product_probe!(derivs, key, probe_info, coeff)
-            else
-                needs_fallback = true
-            end
-        elseif !QuestBase.contains_variable(key, symbols)
-            is_clean = true
-        else
-            needs_fallback = true
-        end
-        if is_clean
+        probe_info = classify_probe_term(key, symbols)
+        if probe_info isa NoProductProbe
             push!(kh, hash(key)::UInt)
             push!(ks, key)
             push!(vs, coeff)
-        elseif needs_fallback
+        elseif probe_info isa LinearProductProbe
+            record_linear_product_probe!(derivs, key, probe_info, coeff)
+        else
             term = isone(coeff) ? key : unwrap(Num(coeff) * Num(key))
             record_fallback_derivatives!(derivs, term, symbols, unprobed)
             cleaned = unwrap(substitute_all(Num(term), unprobed))
@@ -899,36 +897,17 @@ function split_linear_probes!(
     if SymbolicUtils.isadd(z)
         seen = 0
         for (key, _) in z.dict
-            is_clean = if haskey(symbols, key)
-                false
-            elseif SymbolicUtils.issym(key)
-                true
-            elseif SymbolicUtils.ismul(key)
-                classify_product_probes(key, symbols) isa NoProductProbe
-            else
-                !QuestBase.contains_variable(key, symbols)
-            end
-            is_clean ||
+            classify_probe_term(key, symbols) isa NoProductProbe ||
                 return rebuild_add_without_probes!(derivs, z, seen, symbols, unprobed)
             seen += 1
         end
         return z
     end
-    if haskey(symbols, z)
-        record_probe_derivative!(derivs, symbols[z], Num(1))
+    probe_info = classify_probe_term(z, symbols)
+    probe_info isa NoProductProbe && return z
+    if probe_info isa LinearProductProbe
+        record_linear_product_probe!(derivs, z, probe_info, 1)
         return unwrap(Num(0))
-    end
-    SymbolicUtils.issym(z) && return z
-    if SymbolicUtils.ismul(z)
-        probe_info = classify_product_probes(z, symbols)
-        if probe_info isa NoProductProbe
-            return z
-        elseif probe_info isa LinearProductProbe
-            record_linear_product_probe!(derivs, z, probe_info, 1)
-            return unwrap(Num(0))
-        end
-    elseif !QuestBase.contains_variable(z, symbols)
-        return z
     end
     record_fallback_derivatives!(derivs, z, symbols, unprobed)
     return unwrap(substitute_all(Num(z), unprobed))
