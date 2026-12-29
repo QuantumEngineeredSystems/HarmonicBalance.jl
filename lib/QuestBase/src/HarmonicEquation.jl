@@ -197,14 +197,14 @@ complex_variables(eom::HarmonicEquation) = complex_variables(source(eom))
 function harmonic_parameters(eom::HarmonicEquation)
     all_symbols = Num[]
     for eq in eom.equations
-        for v in collect(Symbolics.get_variables(eq.lhs))
+        for v in Symbolics.get_variables(eq.lhs)
             is_derivative(v) || push!(all_symbols, Num(v))
         end
-        for v in collect(Symbolics.get_variables(eq.rhs))
+        for v in Symbolics.get_variables(eq.rhs)
             is_derivative(v) || push!(all_symbols, Num(v))
         end
     end
-    return unique(setdiff(all_symbols, get_variables(eom), get_independent_variables(eom)))
+    return setdiff(all_symbols, get_variables(eom), get_independent_variables(eom))
 end
 
 """
@@ -324,7 +324,7 @@ remove_brackets(hv::HarmonicVariable) = remove_brackets(hv.symbol)
 "Returns the equation system in `eom`, dropping all argument brackets (i.e., u(T) becomes u)."
 function remove_brackets(eom::HarmonicEquation)
     variable_rules = [var => remove_brackets(var) for var in get_variables(eom)]
-    equations_lhs = Num.(getfield.(eom.equations, :lhs) - getfield.(eom.equations, :rhs))
+    equations_lhs = Num[eq.lhs - eq.rhs for eq in eom.equations]
     return substitute_all(equations_lhs, variable_rules)
 end
 
@@ -405,15 +405,12 @@ $(TYPEDSIGNATURES)
 Check if `eom` is rearranged to the standard form, such that the highest derivatives of the variables are on one side.
 """
 function is_rearranged(eom::HarmonicEquation)
+    any(hv -> hv.kind == LimitCycleFrequency, eom.variables) && return true
     dvar = highest_derivatives(eom)
-    lhs = getfield.(eom.equations, :lhs)
-    rhs = getfield.(eom.equations, :rhs)
-
-    HB_bool = isequal(rhs, dvar)
-    hopf_bool = any(hv -> hv.kind == LimitCycleFrequency, eom.variables)
-    MF_bool = !any(occurs_in(dv, l) for dv in dvar, l in lhs)
-
-    return HB_bool || hopf_bool || MF_bool
+    length(eom.equations) == length(dvar) &&
+        all(i -> isequal(eom.equations[i].rhs, dvar[i]), eachindex(dvar)) &&
+        return true
+    return !any(occurs_in(dv, eq.lhs) for dv in dvar, eq in eom.equations)
 end
 
 """
@@ -421,7 +418,4 @@ $(TYPEDSIGNATURES)
 
 Return freshly declared `Num` variables matching the names of the variables of `eom`.
 """
-function declare_variables(eom::HarmonicEquation)
-    vars_orig = get_variables(eom)
-    return declare_variable.(var_name.(vars_orig))
-end
+declare_variables(eom::HarmonicEquation) = remove_brackets(get_variables(eom))

@@ -128,7 +128,6 @@ function reduce_denominator(x::SymbolicNode)
 end
 
 "Return true if any subterm of `x` is a sin or cos."
-contains_trig(x::Num) = contains_trig(unwrap(x))
 function contains_trig(x::SymbolicNode)
     is_trig_call(x) && return true
     return @match x begin

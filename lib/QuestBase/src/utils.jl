@@ -1,8 +1,6 @@
 "An `n`×`n` placeholder Jacobian of `NaN`s, sharing one symbolic constant."
 placeholder_jacobian(n::Int) = fill(Num(NaN), n, n)
 
-flatten(a) = collect(Iterators.flatten(a))
-
 macro eqtest(expr)
     @assert expr.head == :call && expr.args[1] in [:(==), :(!=)]
     return esc(

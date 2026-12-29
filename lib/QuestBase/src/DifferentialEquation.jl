@@ -75,8 +75,8 @@ mutable struct DifferentialEquation
         if eq.rhs isa AbstractVector || eq.lhs isa AbstractVector
             throw(
                 ArgumentError(
-                    "The equation is of the form $(typerhs)~$(typelhs) is not supported.
-                    Commenly one forgot to broadcast the equation symbol `~`."
+                    "Equations of the form $(typelhs)~$(typerhs) are not supported.
+                    Commonly one forgot to broadcast the equation symbol `~`."
                 ),
             )
         end
@@ -88,7 +88,7 @@ mutable struct DifferentialEquation
         return throw(
             ArgumentError(
                 "The variables are of type $(typeof(vars)). Whereas you gave one equation of
-                type $(typerhs)~$(typelhs). Commenly one forgot to broadcast the equation symbol `~`.",
+                type $(typelhs)~$(typerhs). Commonly one forgot to broadcast the equation symbol `~`.",
             ),
         )
     end
@@ -299,7 +299,9 @@ $(TYPEDSIGNATURES)
 Return the independent variables of `diff_eom`.
 """
 function get_independent_variables(diff_eom::DifferentialEquation)
-    return Num.(flatten(unique([arguments(unwrap(x)) for x in keys(diff_eom.equations)])))
+    return unique(
+        Num[Num(arg) for x in keys(diff_eom.equations) for arg in arguments(unwrap(x))]
+    )
 end
 
 "Return the mapping of complex natural variables to their `(real, imag)` parts."
