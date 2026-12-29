@@ -166,6 +166,8 @@ function slow_flow(
     return new_eq
 end
 
+default_slow_time() = only(@variables T)
+
 """
 $(TYPEDSIGNATURES)
 
@@ -188,10 +190,10 @@ function slow_flow_ansatz(
     diff_eom::DifferentialEquation; fast_time::Num, slow_time::Num, degree::Int=2
 )
     assert_averageable(diff_eom, fast_time)
-    return _slow_flow_ansatz(diff_eom; fast_time, slow_time, degree)
+    return build_slow_flow_ansatz(diff_eom; fast_time, slow_time, degree)
 end
 
-function _collect_parameters!(
+function collect_parameters!(
     parameters::Vector{Num},
     seen::Set{BasicSymbolic{SymReal}},
     excluded::Set{BasicSymbolic{SymReal}},
@@ -207,7 +209,7 @@ function _collect_parameters!(
     return parameters
 end
 
-function _extract_harmonic_parameters(
+function extract_harmonic_parameters(
     ansatz_eqs::Vector{Equation}, fast_vars::Vector{HarmonicVariable}, fast_time::Num
 )
     excluded = Set{BasicSymbolic{SymReal}}()
@@ -218,12 +220,12 @@ function _extract_harmonic_parameters(
     parameters = Num[]
     seen = Set{BasicSymbolic{SymReal}}()
     for eq in ansatz_eqs, side in (eq.lhs, eq.rhs)
-        _collect_parameters!(parameters, seen, excluded, side)
+        collect_parameters!(parameters, seen, excluded, side)
     end
     return parameters
 end
 
-function _needs_expand_derivatives(
+function needs_expand_derivatives(
     eq::Equation, states_u::Vector{BasicSymbolic{SymReal}}, ft_u::BasicSymbolic{SymReal}
 )
     for side in (eq.lhs, eq.rhs)
@@ -238,7 +240,7 @@ function _needs_expand_derivatives(
     return false
 end
 
-function _slow_flow_ansatz(
+function build_slow_flow_ansatz(
     diff_eom::DifferentialEquation;
     fast_time::Num,
     slow_time::Num,
@@ -250,7 +252,7 @@ function _slow_flow_ansatz(
     # same substituted equations; a parameter the slow flow eliminates is kept as well.
     fast_rules, fast_vars = harmonic_variables(param_source, fast_time)
     ansatz_eqs = substitute_all(collect(values(param_source.equations)), fast_rules)
-    parameters = _extract_harmonic_parameters(ansatz_eqs, fast_vars, fast_time)
+    parameters = extract_harmonic_parameters(ansatz_eqs, fast_vars, fast_time)
     vars = HarmonicVariable[
         HarmonicVariable(
             declare_variable(var_name(hvar.symbol), slow_time),
@@ -265,7 +267,7 @@ function _slow_flow_ansatz(
     ft_u = unwrap(fast_time)
     # expanding first leaves every derivative of a natural variable as `Dᵏ(x(t))`
     eqs = Equation[
-        _needs_expand_derivatives(eq, states_u, ft_u) ? expand_derivatives(eq) : eq for
+        needs_expand_derivatives(eq, states_u, ft_u) ? expand_derivatives(eq) : eq for
         eq in values(diff_eom.equations)
     ]
     # a variable that is not rotated is its own slow variable, and keeps every derivative
@@ -287,7 +289,7 @@ function _slow_flow_ansatz(
         kept = rotated[nvar] ? degree : order + 1
         empty!(terms_buf)
         for (sign, hvar) in contributions[nvar]
-            _append_harmonic_derivative!(
+            append_harmonic_derivative!(
                 terms_buf,
                 factors_buf,
                 sign,
@@ -343,7 +345,7 @@ function DerivativePieces()
     )
 end
 
-function _slow_piece(
+function slow_derivative_piece(
     pieces::DerivativePieces, u::Num, j::Int, slow_time::Num, degree::Int
 )::BasicSymbolic{SymReal}
     j < degree || return unwrap(Num(0))
@@ -353,7 +355,7 @@ function _slow_piece(
     end
 end
 
-function _append_harmonic_derivative!(
+function append_harmonic_derivative!(
     terms::Vector{BasicSymbolic{SymReal}},
     factors::Vector{BasicSymbolic{SymReal}},
     sign::Int,
@@ -367,7 +369,7 @@ function _append_harmonic_derivative!(
     u = hvar.symbol
     if hvar.kind == ZeroHarmonic
         order < degree || return terms
-        s = _slow_piece(pieces, u, order, slow_time, degree)
+        s = slow_derivative_piece(pieces, u, order, slow_time, degree)
         if sign == 1
             push!(terms, s)
         else
@@ -390,7 +392,7 @@ function _append_harmonic_derivative!(
         trig_is_cos = (shift == 0 || shift == 2)
         trig_sign = (shift == 1 || shift == 2) ? -1 : 1
         coeff = sign * trig_sign * binomial(order, j)
-        s = _slow_piece(pieces, u, j, slow_time, degree)
+        s = slow_derivative_piece(pieces, u, j, slow_time, degree)
         trig_node = get!(pieces.trig, (ωu, trig_is_cos)) do
             θ = ω * fast_time
             return unwrap(trig_is_cos ? cos(θ) : sin(θ))
@@ -414,13 +416,6 @@ function _append_harmonic_derivative!(
     return terms
 end
 
-### Extending Symbolics.jl's simplify and substitute ###
-
-"Simplify the equations in HarmonicEquation."
-function simplify!(eom::HarmonicEquation)
-    return eom.equations = [Symbolics.simplify(eq) for eq in eom.equations]
-end
-
 """
 $(TYPEDSIGNATURES)
 Extract the Fourier components of `eom` corresponding to the harmonics specified in `eom.variables`.
@@ -442,26 +437,39 @@ function fourier_transform!(eom::HarmonicEquation, time::Num)
     complex_variables = QuestBase.complex_variables(eom)
     # the equations of a complex variable `a` project as `R + iI` onto `e^{-iωt}`: the real
     # part `R cos(ωt) - I sin(ωt)` for `u`, the imaginary part `R sin(ωt) + I cos(ωt)` for `v`
+    complex_groups = Dict{Num,Vector{Int}}()
     for (i, hvar) in enumerate(eom.variables)
         hvar.kind == RealPart || continue
-        re, im = complex_variables[hvar.natural_variable]
+        push!(get!(Vector{Int}, complex_groups, hvar.natural_variable), i)
+    end
+    combine(a, b, sign) = Symbolics.expand((a.lhs - a.rhs + sign * (b.lhs - b.rhs)) / 2) ~ 0
+    for (nat_var, idxs) in complex_groups
+        re, im = complex_variables[nat_var]
         R, I = (eom.equations[findfirst(isequal(x), states)] for x in (re, im))
-        ω = hvar.ω
-        specs = if isequal(ω, 0)
-            Tuple{Num,Function}[(Num(0), cos)]
-        else
-            Tuple{Num,Function}[(ω, cos), (ω, sin)]
+        specs = Tuple{Num,Function}[]
+        for i in idxs
+            ω = eom.variables[i].ω
+            if isequal(ω, 0)
+                push!(specs, (Num(0), cos))
+            else
+                push!(specs, (ω, cos), (ω, sin))
+            end
         end
         R_terms = QuestBase.fourier_terms(R, time, specs)
         I_terms = QuestBase.fourier_terms(I, time, specs)
         # the projections onto `cos(ωt)` and `sin(ωt)` are twice the averages
-        combine(a, b, sign) =
-            Symbolics.expand((a.lhs - a.rhs + sign * (b.lhs - b.rhs)) / 2) ~ 0
-        j = imaginary_partner(eom.variables, hvar)
-        avg_eqs[i], avg_eqs[j] = if isequal(ω, 0)
-            only(R_terms), only(I_terms)
-        else
-            combine(R_terms[1], I_terms[2], -1), combine(R_terms[2], I_terms[1], 1)
+        pos = 1
+        for i in idxs
+            hvar = eom.variables[i]
+            j = imaginary_partner(eom.variables, hvar)
+            if isequal(hvar.ω, 0)
+                avg_eqs[i], avg_eqs[j] = R_terms[pos], I_terms[pos]
+                pos += 1
+            else
+                avg_eqs[i] = combine(R_terms[pos], I_terms[pos + 1], -1)
+                avg_eqs[j] = combine(R_terms[pos + 1], I_terms[pos], 1)
+                pos += 2
+            end
         end
     end
 
@@ -554,14 +562,12 @@ Harmonic equations:
 """
 function get_harmonic_equations(
     diff_eom::DifferentialEquation;
-    fast_time=nothing,
-    slow_time=nothing,
+    fast_time::Num=first(get_independent_variables(diff_eom)),
+    slow_time::Num=default_slow_time(),
     degree::Integer=2,
     explicit_jacobian::Bool=false,
 )
     deg = Int(degree)
-    slow_time = isnothing(slow_time) ? (@variables T; T) : slow_time
-    fast_time = isnothing(fast_time) ? get_independent_variables(diff_eom)[1] : fast_time
     # the zero harmonic of a variable that is not rotated drops the time dependence of its
     # equation, such as a drive
     for x in QuestBase.natural_variables(diff_eom)
@@ -586,7 +592,7 @@ function get_harmonic_equations(
     if !QuestBase.has_probe(diff_eom)
         assert_averageable(diff_eom, fast_time)
         probed, probes = add_probes(diff_eom, fast_time)
-        eom = _slow_flow_ansatz(
+        eom = build_slow_flow_ansatz(
             probed; fast_time, slow_time, degree=deg, param_source=diff_eom
         )
     else
@@ -687,16 +693,7 @@ function add_probes(diff_eom::DifferentialEquation, time::Num)
     return probed, probes
 end
 
-"""
-$(TYPEDSIGNATURES)
-
-Set the `probe` of `eom`, derived with the `probes` of [`add_probes`](@ref), as the
-derivative ``-\\partial(\\mathrm{lhs} - \\mathrm{rhs})/\\partial\\xi`` of its equations by the
-probe along the ansatz term of each harmonic variable, and the `ansatz_probe` of the ansatz
-alike. Then remove the probes from the equations, the ansatz and the parameters, and
-set `source` as the system `eom` was derived from.
-"""
-function _mul_without_factor(
+function product_without_factor(
     m::BasicSymbolic{SymReal}, skip::BasicSymbolic{SymReal}, @nospecialize(coeff)
 )::Num
     total_c = isone(m.coeff) ? coeff : coeff * m.coeff
@@ -724,196 +721,253 @@ function _mul_without_factor(
     return Num(SymbolicUtils.Mul{SymReal}(total_c, powers; type=Real))
 end
 
-function _inspect_mul_probes(
-    m::BasicSymbolic{SymReal}, symbols::Dict{BasicSymbolic{SymReal},Num}
-)
-    probe_base = nothing
-    probe_ξ = nothing
-    for (base, exp) in m.dict
-        ξ = get(symbols, base, nothing)
-        if ξ !== nothing
-            if probe_ξ === nothing && isone(exp)
-                probe_base = base
-                probe_ξ = ξ
-            else
-                return :fallback, nothing, nothing
-            end
-        elseif !SymbolicUtils.issym(base) && QuestBase.contains_variable(base, symbols)
-            return :fallback, nothing, nothing
-        end
-    end
-    probe_ξ === nothing && return :none, nothing, nothing
-    return :linear, probe_base, probe_ξ
+abstract type ProductProbeClassification end
+
+struct NoProductProbe <: ProductProbeClassification end
+
+struct FallbackProductProbe <: ProductProbeClassification end
+
+struct LinearProductProbe <: ProductProbeClassification
+    base::BasicSymbolic{SymReal}
+    symbol::Num
 end
 
-function _fallback_derivatives!(
+function classify_product_probes(
+    m::BasicSymbolic{SymReal}, symbols::Dict{BasicSymbolic{SymReal},Num}
+)
+    has_probe = false
+    probe_base = m
+    probe_symbol = Num(0)
+    for (base, exp) in m.dict
+        if haskey(symbols, base)
+            if !has_probe && isone(exp)
+                has_probe = true
+                probe_base = base
+                probe_symbol = symbols[base]
+            else
+                return FallbackProductProbe()
+            end
+        elseif !SymbolicUtils.issym(base) && QuestBase.contains_variable(base, symbols)
+            return FallbackProductProbe()
+        end
+    end
+    has_probe || return NoProductProbe()
+    return LinearProductProbe(probe_base, probe_symbol)
+end
+
+function symbolic_probe_derivatives!(
     out::Dict{Num,Num},
     node::BasicSymbolic{SymReal},
     symbols::Dict{BasicSymbolic{SymReal},Num},
     unprobed::Dict{Num,Int},
 )
     for v in get_variables(node)
-        ξ = get(symbols, v, nothing)
-        isnothing(ξ) && continue
+        haskey(symbols, v) || continue
+        ξ = symbols[v]
         ∂ = substitute_all(expand_derivatives(Differential(ξ)(Num(node))), unprobed)
         out[ξ] = get(out, ξ, Num(0)) + ∂
     end
     return out
 end
 
-function _split_linear_probes(
-    z::BasicSymbolic{SymReal},
-    symbols::Dict{BasicSymbolic{SymReal},Num},
-    unprobed::Dict{Num,Int};
-    need_derivs::Bool=true,
-)::Tuple{BasicSymbolic{SymReal},Union{Nothing,Dict{Num,Num}}}
-    SymbolicUtils.isconst(z) && return z, nothing
-    if SymbolicUtils.isadd(z)
-        out = nothing
-        kept = nothing
-        fallback_clean = nothing
-        seen = 0
-        for (key, coeff) in z.dict
-            ξ = get(symbols, key, nothing)
-            is_clean = false
-            if ξ !== nothing
-                if need_derivs
-                    out === nothing && (out = Dict{Num,Num}())
-                    out[ξ] = get(out, ξ, Num(0)) + Num(coeff)
-                end
-            elseif SymbolicUtils.issym(key)
-                is_clean = true
-            elseif SymbolicUtils.ismul(key)
-                kind, probe_base, probe_ξ = _inspect_mul_probes(key, symbols)
-                if kind === :none
-                    is_clean = true
-                elseif kind === :linear
-                    if need_derivs
-                        out === nothing && (out = Dict{Num,Num}())
-                        out[probe_ξ::Num] =
-                            get(out, probe_ξ::Num, Num(0)) + _mul_without_factor(
-                                key, probe_base::BasicSymbolic{SymReal}, coeff
-                            )
-                    end
-                else
-                    term = isone(coeff) ? key : unwrap(Num(coeff) * Num(key))
-                    if need_derivs
-                        out === nothing && (out = Dict{Num,Num}())
-                        _fallback_derivatives!(out, term, symbols, unprobed)
-                    end
-                    cleaned = unwrap(substitute_all(Num(term), unprobed))
-                    if !isequal(cleaned, 0)
-                        fallback_clean === nothing &&
-                            (fallback_clean = BasicSymbolic{SymReal}[])
-                        push!(fallback_clean, cleaned)
-                    end
-                end
-            elseif !QuestBase.contains_variable(key, symbols)
-                is_clean = true
-            else
-                # Fallback for nonlinear or compound-call probe term
-                term = isone(coeff) ? key : unwrap(Num(coeff) * Num(key))
-                if need_derivs
-                    out === nothing && (out = Dict{Num,Num}())
-                    _fallback_derivatives!(out, term, symbols, unprobed)
-                end
-                cleaned = unwrap(substitute_all(Num(term), unprobed))
-                if !isequal(cleaned, 0)
-                    fallback_clean === nothing &&
-                        (fallback_clean = BasicSymbolic{SymReal}[])
-                    push!(fallback_clean, cleaned)
-                end
-            end
+struct IgnoreProbeDerivatives end
 
-            if !is_clean && kept === nothing
-                n_terms = length(z.dict)
-                kh = sizehint!(UInt[], n_terms)
-                ks = sizehint!(BasicSymbolic{SymReal}[], n_terms)
-                vs = sizehint!(Number[], n_terms)
-                idx = 0
-                for (pk, pv) in z.dict
-                    idx == seen && break
-                    idx += 1
-                    push!(kh, hash(pk)::UInt)
-                    push!(ks, pk)
-                    push!(vs, pv)
-                end
-                kept = (kh, ks, vs)
-            elseif is_clean && kept !== nothing
-                kh, ks, vs = kept
-                push!(kh, hash(key)::UInt)
-                push!(ks, key)
-                push!(vs, coeff)
-            end
-            seen += 1
-        end
-        kept === nothing && return z, nothing
-        kh, ks, vs = kept
-        base_clean = if isempty(kh)
-            SymbolicUtils.Const{SymReal}(z.coeff)
-        else
-            SymbolicUtils.Add{SymReal}(
-                z.coeff, QuestBase.build_sorted_acdict!(kh, ks, vs); type=Real
-            )
-        end
-        if fallback_clean === nothing
-            return base_clean, out
-        end
-        pushfirst!(fallback_clean, base_clean)
-        return add_worker(SymReal, fallback_clean), out
-    end
-    ξ = get(symbols, z, nothing)
-    if ξ !== nothing
-        return unwrap(Num(0)), need_derivs ? Dict{Num,Num}(ξ => Num(1)) : nothing
-    end
-    SymbolicUtils.issym(z) && return z, nothing
-    if SymbolicUtils.ismul(z)
-        kind, probe_base, probe_ξ = _inspect_mul_probes(z, symbols)
-        if kind === :none
-            return z, nothing
-        elseif kind === :linear
-            ∂ = if need_derivs
-                _mul_without_factor(z, probe_base::BasicSymbolic{SymReal}, 1)
-            else
-                nothing
-            end
-            return unwrap(Num(0)),
-            need_derivs ? Dict{Num,Num}(probe_ξ::Num => ∂::Num) : nothing
-        end
-    elseif !QuestBase.contains_variable(z, symbols)
-        return z, nothing
-    end
-    out = if need_derivs
-        d_out = Dict{Num,Num}()
-        _fallback_derivatives!(d_out, z, symbols, unprobed)
-        d_out
-    else
-        nothing
-    end
-    return unwrap(substitute_all(Num(z), unprobed)), out
+@inline record_probe_derivative!(::IgnoreProbeDerivatives, ::Num, ::Num) = nothing
+@inline function record_probe_derivative!(derivs::Dict{Num,Num}, ξ::Num, value::Num)
+    derivs[ξ] = get(derivs, ξ, Num(0)) + value
+    return nothing
 end
 
+@inline function record_linear_product_probe!(
+    ::IgnoreProbeDerivatives,
+    ::BasicSymbolic{SymReal},
+    ::LinearProductProbe,
+    @nospecialize(coeff),
+)
+    return nothing
+end
+@inline function record_linear_product_probe!(
+    derivs::Dict{Num,Num},
+    m::BasicSymbolic{SymReal},
+    probe_info::LinearProductProbe,
+    @nospecialize(coeff),
+)
+    record_probe_derivative!(
+        derivs, probe_info.symbol, product_without_factor(m, probe_info.base, coeff)
+    )
+    return nothing
+end
+
+@inline function record_fallback_derivatives!(
+    ::IgnoreProbeDerivatives,
+    ::BasicSymbolic{SymReal},
+    ::Dict{BasicSymbolic{SymReal},Num},
+    ::Dict{Num,Int},
+)
+    return nothing
+end
+@inline function record_fallback_derivatives!(
+    derivs::Dict{Num,Num},
+    node::BasicSymbolic{SymReal},
+    symbols::Dict{BasicSymbolic{SymReal},Num},
+    unprobed::Dict{Num,Int},
+)
+    symbolic_probe_derivatives!(derivs, node, symbols, unprobed)
+    return nothing
+end
+
+function strip_probes(
+    z::BasicSymbolic{SymReal},
+    symbols::Dict{BasicSymbolic{SymReal},Num},
+    unprobed::Dict{Num,Int},
+)::BasicSymbolic{SymReal}
+    return split_linear_probes!(IgnoreProbeDerivatives(), z, symbols, unprobed)
+end
+
+function rebuild_add_without_probes!(
+    derivs::Union{IgnoreProbeDerivatives,Dict{Num,Num}},
+    z::BasicSymbolic{SymReal},
+    first_dirty_index::Int,
+    symbols::Dict{BasicSymbolic{SymReal},Num},
+    unprobed::Dict{Num,Int},
+)::BasicSymbolic{SymReal}
+    n_terms = length(z.dict)
+    kh = sizehint!(UInt[], n_terms)
+    ks = sizehint!(BasicSymbolic{SymReal}[], n_terms)
+    vs = sizehint!(Number[], n_terms)
+    fallback_clean = BasicSymbolic{SymReal}[]
+    idx = 0
+    for (key, coeff) in z.dict
+        if idx < first_dirty_index
+            push!(kh, hash(key)::UInt)
+            push!(ks, key)
+            push!(vs, coeff)
+            idx += 1
+            continue
+        end
+        idx += 1
+        is_clean = false
+        needs_fallback = false
+        if haskey(symbols, key)
+            record_probe_derivative!(derivs, symbols[key], Num(coeff))
+        elseif SymbolicUtils.issym(key)
+            is_clean = true
+        elseif SymbolicUtils.ismul(key)
+            probe_info = classify_product_probes(key, symbols)
+            if probe_info isa NoProductProbe
+                is_clean = true
+            elseif probe_info isa LinearProductProbe
+                record_linear_product_probe!(derivs, key, probe_info, coeff)
+            else
+                needs_fallback = true
+            end
+        elseif !QuestBase.contains_variable(key, symbols)
+            is_clean = true
+        else
+            needs_fallback = true
+        end
+        if is_clean
+            push!(kh, hash(key)::UInt)
+            push!(ks, key)
+            push!(vs, coeff)
+        elseif needs_fallback
+            term = isone(coeff) ? key : unwrap(Num(coeff) * Num(key))
+            record_fallback_derivatives!(derivs, term, symbols, unprobed)
+            cleaned = unwrap(substitute_all(Num(term), unprobed))
+            isequal(cleaned, 0) || push!(fallback_clean, cleaned)
+        end
+    end
+    base_clean = if isempty(kh)
+        SymbolicUtils.Const{SymReal}(z.coeff)
+    else
+        SymbolicUtils.Add{SymReal}(
+            z.coeff, QuestBase.build_sorted_acdict!(kh, ks, vs); type=Real
+        )
+    end
+    isempty(fallback_clean) && return base_clean
+    pushfirst!(fallback_clean, base_clean)
+    return add_worker(SymReal, fallback_clean)
+end
+
+function split_linear_probes!(
+    derivs::Union{IgnoreProbeDerivatives,Dict{Num,Num}},
+    z::BasicSymbolic{SymReal},
+    symbols::Dict{BasicSymbolic{SymReal},Num},
+    unprobed::Dict{Num,Int},
+)::BasicSymbolic{SymReal}
+    SymbolicUtils.isconst(z) && return z
+    if SymbolicUtils.isadd(z)
+        seen = 0
+        for (key, _) in z.dict
+            is_clean = if haskey(symbols, key)
+                false
+            elseif SymbolicUtils.issym(key)
+                true
+            elseif SymbolicUtils.ismul(key)
+                classify_product_probes(key, symbols) isa NoProductProbe
+            else
+                !QuestBase.contains_variable(key, symbols)
+            end
+            is_clean ||
+                return rebuild_add_without_probes!(derivs, z, seen, symbols, unprobed)
+            seen += 1
+        end
+        return z
+    end
+    if haskey(symbols, z)
+        record_probe_derivative!(derivs, symbols[z], Num(1))
+        return unwrap(Num(0))
+    end
+    SymbolicUtils.issym(z) && return z
+    if SymbolicUtils.ismul(z)
+        probe_info = classify_product_probes(z, symbols)
+        if probe_info isa NoProductProbe
+            return z
+        elseif probe_info isa LinearProductProbe
+            record_linear_product_probe!(derivs, z, probe_info, 1)
+            return unwrap(Num(0))
+        end
+    elseif !QuestBase.contains_variable(z, symbols)
+        return z
+    end
+    record_fallback_derivatives!(derivs, z, symbols, unprobed)
+    return unwrap(substitute_all(Num(z), unprobed))
+end
+
+"""
+$(TYPEDSIGNATURES)
+
+Set the `probe` of `eom`, derived with the `probes` of [`add_probes`](@ref), as the
+derivative ``-\\partial(\\mathrm{lhs} - \\mathrm{rhs})/\\partial\\xi`` of its equations by the
+probe along the ansatz term of each harmonic variable, and the `ansatz_probe` of the ansatz
+alike. Then remove the probes from the equations, the ansatz and the parameters, and
+set `source` as the system `eom` was derived from.
+"""
 function remove_probes!(eom::HarmonicEquation, probes, source::DifferentialEquation)
     unprobed = Dict{Num,Int}(ξ => 0 for ξ in values(probes))
     symbols = Dict{BasicSymbolic{SymReal},Num}(unwrap(ξ) => ξ for ξ in values(probes))
     nvars = length(eom.variables)
-    probe_for_var = Union{Nothing,Num}[
-        get(probes, (hv.natural_variable, hv.ω, hv.kind), nothing) for hv in eom.variables
-    ]
+    var_probes = Pair{Int,Num}[]
+    for (j, hv) in enumerate(eom.variables)
+        key = (hv.natural_variable, hv.ω, hv.kind)
+        haskey(probes, key) && push!(var_probes, j => probes[key])
+    end
 
     neqs = length(eom.equations)
     new_eqs = Vector{Equation}(undef, neqs)
     probe_mat = fill(Num(0), neqs, nvars)
+    ∂lhs = Dict{Num,Num}()
+    ∂rhs = Dict{Num,Num}()
     for (i, eq) in enumerate(eom.equations)
-        lhs_clean, ∂lhs = _split_linear_probes(unwrap(eq.lhs), symbols, unprobed)
-        rhs_clean, ∂rhs = _split_linear_probes(unwrap(eq.rhs), symbols, unprobed)
+        empty!(∂lhs)
+        empty!(∂rhs)
+        lhs_clean = split_linear_probes!(∂lhs, unwrap(eq.lhs), symbols, unprobed)
+        rhs_clean = split_linear_probes!(∂rhs, unwrap(eq.rhs), symbols, unprobed)
         new_eqs[i] = Num(lhs_clean) ~ Num(rhs_clean)
-        if ∂lhs !== nothing || ∂rhs !== nothing
-            for j in 1:nvars
-                ξ = @inbounds probe_for_var[j]
-                ξ === nothing && continue
-                dl = ∂lhs === nothing ? Num(0) : get(∂lhs, ξ, Num(0))
-                dr = ∂rhs === nothing ? Num(0) : get(∂rhs, ξ, Num(0))
+        if !isempty(∂lhs) || !isempty(∂rhs)
+            for (j, ξ) in var_probes
+                dl = get(∂lhs, ξ, Num(0))
+                dr = get(∂rhs, ξ, Num(0))
                 if !isequal(dl, 0) || !isequal(dr, 0)
                     probe_mat[i, j] = isequal(dl, 0) ? dr : (isequal(dr, 0) ? -dl : dr - dl)
                 end
@@ -924,32 +978,42 @@ function remove_probes!(eom::HarmonicEquation, probes, source::DifferentialEquat
     eom.equations = new_eqs
     if !isempty(eom.last_order)
         eom.last_order = Num[
-            Num(
-                first(_split_linear_probes(unwrap(f), symbols, unprobed; need_derivs=false))
-            ) for f in eom.last_order
+            Num(strip_probes(unwrap(f), symbols, unprobed)) for f in eom.last_order
         ]
     end
     ansatz_probe = Dict{Num,Matrix{FourierComponent}}()
     sizehint!(ansatz_probe, length(eom.ansatz))
     new_ansatz = Dict{Num,Vector{FourierComponent}}()
     sizehint!(new_ansatz, length(eom.ansatz))
+    ∂c = ∂lhs
+    ∂s = ∂rhs
     for (x, series) in eom.ansatz
         ncomp = length(series)
         new_series = Vector{FourierComponent}(undef, ncomp)
         pmat = Matrix{FourierComponent}(undef, ncomp, nvars)
         for (fi, c) in enumerate(series)
-            c_clean, ∂c = _split_linear_probes(unwrap(c.cosine), symbols, unprobed)
-            s_clean, ∂s = _split_linear_probes(unwrap(c.sine), symbols, unprobed)
-            new_series[fi] = if (∂c === nothing && ∂s === nothing)
+            c_u = unwrap(c.cosine)
+            s_u = unwrap(c.sine)
+            empty!(∂c)
+            empty!(∂s)
+            c_clean = split_linear_probes!(∂c, c_u, symbols, unprobed)
+            s_clean = split_linear_probes!(∂s, s_u, symbols, unprobed)
+            new_series[fi] = if c_clean === c_u && s_clean === s_u
                 c
             else
                 FourierComponent(c.frequency, Num(c_clean), Num(s_clean))
             end
             for j in 1:nvars
-                ξ = @inbounds probe_for_var[j]
-                rc = (ξ === nothing || ∂c === nothing) ? Num(0) : get(∂c, ξ, Num(0))
-                rs = (ξ === nothing || ∂s === nothing) ? Num(0) : get(∂s, ξ, Num(0))
-                pmat[fi, j] = FourierComponent(c.frequency, rc, rs)
+                pmat[fi, j] = FourierComponent(c.frequency, Num(0), Num(0))
+            end
+            if !isempty(∂c) || !isempty(∂s)
+                for (j, ξ) in var_probes
+                    rc = get(∂c, ξ, Num(0))
+                    rs = get(∂s, ξ, Num(0))
+                    if !isequal(rc, 0) || !isequal(rs, 0)
+                        pmat[fi, j] = FourierComponent(c.frequency, rc, rs)
+                    end
+                end
             end
         end
         ansatz_probe[x] = pmat

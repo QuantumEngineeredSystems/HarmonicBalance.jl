@@ -1,18 +1,17 @@
 ### Output ###
 
-@inline _monomial_exp(m::PackedMonomial, shifts::Vector{Int}, i::Int) =
-    exponent(m, i) + @inbounds(shifts[i])
-@inline _monomial_exp(::Nothing, exps::Vector{Int}, i::Int) = @inbounds exps[i]
+struct ShiftedExponents end
 
-function _build_monomial(
-    m::M, exps::Vector{Int}, atoms::AtomTable, all_plain::Bool, coeff::Number=1
-) where {M<:Union{Nothing,PackedMonomial}}
-    natoms = length(atoms.unwrapped)
+@inline monomial_exponent(m::PackedMonomial, shifts::Vector{Int}, i::Int) =
+    exponent(m, i) + @inbounds(shifts[i])
+@inline monomial_exponent(::ShiftedExponents, exps::Vector{Int}, i::Int) = @inbounds exps[i]
+
+@inline function count_positive_exponents(m, exps::Vector{Int}, natoms::Int)
     n_nz = 0
     first_i = 0
     first_e = 0
     @inbounds for i in 1:natoms
-        e = _monomial_exp(m, exps, i)
+        e = monomial_exponent(m, exps, i)
         if e > 0
             n_nz += 1
             if n_nz == 1
@@ -21,7 +20,20 @@ function _build_monomial(
             end
         end
     end
-    n_nz == 0 && return nothing
+    return n_nz, first_i, first_e
+end
+
+function build_monomial(
+    m,
+    exps::Vector{Int},
+    atoms::AtomTable,
+    all_plain::Bool,
+    n_nz::Int,
+    first_i::Int,
+    first_e::Int,
+    coeff::Number=1,
+)::BasicSymbolic{SymReal}
+    natoms = length(atoms.unwrapped)
     if all_plain
         if n_nz == 1 && coeff === 1
             u = @inbounds atoms.unwrapped[first_i]
@@ -32,7 +44,7 @@ function _build_monomial(
         vs = Vector{Number}(undef, n_nz)
         pos = 0
         @inbounds for i in 1:natoms
-            e = _monomial_exp(m, exps, i)
+            e = monomial_exponent(m, exps, i)
             if e > 0
                 pos += 1
                 u = atoms.unwrapped[i]
@@ -48,13 +60,13 @@ function _build_monomial(
     factors = BasicSymbolic{SymReal}[]
     sizehint!(factors, n_nz)
     @inbounds for i in 1:natoms
-        e = _monomial_exp(m, exps, i)
+        e = monomial_exponent(m, exps, i)
         e > 0 && push!(factors, e == 1 ? atoms.unwrapped[i] : atoms.unwrapped[i]^e)
     end
     return length(factors) == 1 ? factors[1] : mul_worker(SymReal, factors)
 end
 
-function _fraction_no_compound(p::Polynomial{C,W}, atoms::AtomTable) where {C,W}
+function monomial_denominator_fraction(p::Polynomial{C,W}, atoms::AtomTable) where {C,W}
     natoms = length(atoms.unwrapped)
     shifts = zeros(Int, natoms)
     has_shift = false
@@ -84,8 +96,21 @@ function _fraction_no_compound(p::Polynomial{C,W}, atoms::AtomTable) where {C,W}
                 unwrap(Num(0))
             else
                 cv = QuestBase.number_value(c)
-                node = _build_monomial(m, shifts, atoms, true, isone(cv) ? 1 : cv)
-                node === nothing ? SymbolicUtils.Const{SymReal}(cv) : node
+                n_nz, first_i, first_e = count_positive_exponents(m, shifts, natoms)
+                if n_nz == 0
+                    SymbolicUtils.Const{SymReal}(cv)
+                else
+                    build_monomial(
+                        m,
+                        shifts,
+                        atoms,
+                        true,
+                        n_nz,
+                        first_i,
+                        first_e,
+                        isone(cv) ? 1 : cv,
+                    )
+                end
             end
         else
             nt = length(p.terms)
@@ -96,10 +121,11 @@ function _fraction_no_compound(p::Polynomial{C,W}, atoms::AtomTable) where {C,W}
             n = 0
             for (m, c) in p.terms
                 iszero(c) && continue
-                key = _build_monomial(m, shifts, atoms, true)
-                if key === nothing
+                n_nz, first_i, first_e = count_positive_exponents(m, shifts, natoms)
+                if n_nz == 0
                     const_val += c
                 else
+                    key = build_monomial(m, shifts, atoms, true, n_nz, first_i, first_e)
                     n += 1
                     @inbounds begin
                         ks[n] = key
@@ -128,21 +154,27 @@ function _fraction_no_compound(p::Polynomial{C,W}, atoms::AtomTable) where {C,W}
         sizehint!(terms, length(p.terms))
         for (m, c) in p.terms
             iszero(c) && continue
-            key = _build_monomial(m, shifts, atoms, false)
+            n_nz, first_i, first_e = count_positive_exponents(m, shifts, natoms)
             c_node = SymbolicUtils.Const{SymReal}(QuestBase.number_value(c))
-            if key === nothing
+            if n_nz == 0
                 push!(terms, c_node)
-            elseif isone(c)
-                push!(terms, key)
             else
-                push!(terms, mul_worker(SymReal, BasicSymbolic{SymReal}[c_node, key]))
+                key = build_monomial(m, shifts, atoms, false, n_nz, first_i, first_e)
+                if isone(c)
+                    push!(terms, key)
+                else
+                    push!(terms, mul_worker(SymReal, BasicSymbolic{SymReal}[c_node, key]))
+                end
             end
         end
         isempty(terms) ? unwrap(Num(0)) : add_worker(SymReal, terms)
     end
     has_shift || return Num(num_node)
-    denom_node = _build_monomial(nothing, shifts, atoms, all_plain)
-    return denom_node === nothing ? Num(num_node) : Num(num_node) / Num(denom_node)
+    n_nz, first_i, first_e = count_positive_exponents(ShiftedExponents(), shifts, natoms)
+    denom_node = build_monomial(
+        ShiftedExponents(), shifts, atoms, all_plain, n_nz, first_i, first_e
+    )
+    return Num(num_node) / Num(denom_node)
 end
 
 """
@@ -163,7 +195,7 @@ function fraction(p::Polynomial{C,W}, atoms::AtomTable) where {C,W}
             has_compound_denom && break
         end
     end
-    has_compound_denom || return _fraction_no_compound(p, atoms)
+    has_compound_denom || return monomial_denominator_fraction(p, atoms)
 
     natoms = length(atoms.expressions)
     terms = [(unpack(m, natoms), c) for (m, c) in p.terms]

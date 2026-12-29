@@ -79,22 +79,45 @@ function lie_transform(
     )
 end
 
-"""
-Describes how a field component is formed from pre-computed Fourier series in `raw_series`:
-- `kind == 0`: direct (`raw_series[src1]`)
-- `kind == 1`: `-raw_series[src1] * sin(ωt) / ω`
-- `kind == 2`: `-raw_series[src1] * cos(ωt) / ω`
-- `kind == 3`: `raw_series[src1] * cos(ωt) - raw_series[src2] * sin(ωt)`
-- `kind == 4`: `raw_series[src1] * sin(ωt) + raw_series[src2] * cos(ωt)`
-"""
-struct FieldTransform
-    kind::UInt8
-    src1::Int
-    src2::Int
-    ω::Num
+@enum FieldTransformKind::UInt8 begin
+    DirectField = 0
+    RealVanDerPolSine = 1
+    RealVanDerPolCosine = 2
+    ComplexVanDerPolReal = 3
+    ComplexVanDerPolImag = 4
 end
 
-function _prepare_lie_inputs(
+"""
+Describes how a field component is formed from pre-computed Fourier series in `raw_series`:
+- `DirectField`: direct (`raw_series[primary_source]`)
+- `RealVanDerPolSine`: `-raw_series[primary_source] * sin(ωt) / ω`
+- `RealVanDerPolCosine`: `-raw_series[primary_source] * cos(ωt) / ω`
+- `ComplexVanDerPolReal`: `raw_series[primary_source] * cos(ωt) - raw_series[secondary_source] * sin(ωt)`
+- `ComplexVanDerPolImag`: `raw_series[primary_source] * sin(ωt) + raw_series[secondary_source] * cos(ωt)`
+"""
+struct FieldTransform
+    kind::FieldTransformKind
+    primary_source::Int
+    secondary_source::Int
+    frequency::Num
+end
+
+const HarmonicTerms{C} = Tuple{
+    FrequencyKey,Vector{Tuple{SparseMonomial,C}},Vector{Tuple{SparseMonomial,C}}
+}
+const TransformData{C} = Tuple{FrequencyKey,Bool,C,SparseMonomial}
+
+struct PreparedLieInputs{C}
+    basis::FrequencyBasis
+    atoms::AtomTable
+    input::Vector{Vector{HarmonicTerms{C}}}
+    carrier_input::Vector{HarmonicTerms{C}}
+    sparse_inverses::Dict{FrequencyKey,Tuple{C,SparseMonomial}}
+    transforms::Vector{FieldTransform}
+    transform_data::Vector{TransformData{C}}
+end
+
+function prepare_lie_inputs(
     series::Vector{Vector{FourierComponent}},
     variables::Vector{Num},
     order::Int,
@@ -103,7 +126,8 @@ function _prepare_lie_inputs(
     transforms::Vector{FieldTransform}=FieldTransform[],
 ) where {C}
     extra_freqs = FourierComponent[
-        FourierComponent(tr.ω, Num(0), Num(0)) for tr in transforms if tr.kind != 0
+        FourierComponent(tr.frequency, Num(0), Num(0)) for
+        tr in transforms if tr.kind != DirectField
     ]
     basis = FrequencyBasis(
         isempty(extra_freqs) ? [series; [carriers]] : [series; [carriers]; [extra_freqs]]
@@ -111,7 +135,7 @@ function _prepare_lie_inputs(
     atoms = AtomTable(variables)
     # every atom is registered before the exponents are packed
     input = [
-        Tuple{FrequencyKey,Vector{Tuple{SparseMonomial,C}},Vector{Tuple{SparseMonomial,C}}}[
+        HarmonicTerms{C}[
             (
                 frequency_key(basis, c.frequency),
                 sparse_terms!(atoms, C, c.cosine),
@@ -119,46 +143,45 @@ function _prepare_lie_inputs(
             ) for c in components
         ] for components in series
     ]
-    carrier_input = Tuple{
-            FrequencyKey,Vector{Tuple{SparseMonomial,C}},Vector{Tuple{SparseMonomial,C}}
-        }[
+    carrier_input = HarmonicTerms{C}[
         (
             frequency_key(basis, c.frequency),
             sparse_terms!(atoms, C, c.cosine),
             sparse_terms!(atoms, C, c.sine),
         ) for c in carriers
     ]
-    tr_data = Tuple{FrequencyKey,Bool,C,SparseMonomial}[]
+    transform_data = TransformData{C}[]
     keys = FrequencyKey[]
     if isempty(transforms)
         for components in input, (key, _, _) in components
             push!(keys, first(canonical(key)))
         end
     else
-        sizehint!(tr_data, length(transforms))
+        sizehint!(transform_data, length(transforms))
         inv_cache = Dict{Num,Tuple{C,SparseMonomial}}()
         for tr in transforms
-            if tr.kind == 0
-                push!(tr_data, (zero_key(basis), false, one(C), SparseMonomial()))
-                for (key, _, _) in input[tr.src1]
+            if tr.kind == DirectField
+                push!(transform_data, (zero_key(basis), false, one(C), SparseMonomial()))
+                for (key, _, _) in input[tr.primary_source]
                     push!(keys, first(canonical(key)))
                 end
             else
-                ckey, flipped = canonical(frequency_key(basis, tr.ω))
-                c_inv, m_inv = if tr.kind == 1 || tr.kind == 2
-                    get!(inv_cache, tr.ω) do
-                        return sparse_inverse!(atoms, C, tr.ω)
+                ckey, flipped = canonical(frequency_key(basis, tr.frequency))
+                c_inv, m_inv =
+                    if tr.kind == RealVanDerPolSine || tr.kind == RealVanDerPolCosine
+                        get!(inv_cache, tr.frequency) do
+                            return sparse_inverse!(atoms, C, tr.frequency)
+                        end
+                    else
+                        (one(C), SparseMonomial())
                     end
-                else
-                    (one(C), SparseMonomial())
-                end
-                push!(tr_data, (ckey, flipped, c_inv, m_inv))
-                for (key, _, _) in input[tr.src1]
+                push!(transform_data, (ckey, flipped, c_inv, m_inv))
+                for (key, _, _) in input[tr.primary_source]
                     push!(keys, first(canonical(key + ckey)))
                     push!(keys, first(canonical(key - ckey)))
                 end
-                if tr.src2 > 0
-                    for (key, _, _) in input[tr.src2]
+                if tr.secondary_source > 0
+                    for (key, _, _) in input[tr.secondary_source]
                         push!(keys, first(canonical(key + ckey)))
                         push!(keys, first(canonical(key - ckey)))
                     end
@@ -175,7 +198,24 @@ function _prepare_lie_inputs(
     else
         Dict{FrequencyKey,Tuple{C,SparseMonomial}}()
     end
-    return basis, atoms, input, carrier_input, sparse_inverses, tr_data
+    return PreparedLieInputs{C}(
+        basis, atoms, input, carrier_input, sparse_inverses, transforms, transform_data
+    )
+end
+
+function dispatch_average_packed(
+    prepared::PreparedLieInputs,
+    order::Int,
+    reflected::Vector{Bool},
+    natural::Vector{Int},
+    sources::Vector{Int},
+)
+    W = words_for(prepared.atoms)
+    return if W == 4
+        average_packed(Val(4), prepared, order, reflected, natural, sources)
+    else
+        average_packed(Val(W), prepared, order, reflected, natural, sources)
+    end
 end
 
 function lie_transform(
@@ -189,130 +229,77 @@ function lie_transform(
     ::Type{C},
     transforms::Vector{FieldTransform}=FieldTransform[],
 ) where {C}
-    basis, atoms, input, carrier_input, sparse_inverses, tr_data = _prepare_lie_inputs(
-        series, variables, order, carriers, C, transforms
-    )
-    W = words_for(atoms)
-    return if W == 4
-        average_packed(
-            Val(4),
-            input,
-            sparse_inverses,
-            basis,
-            atoms,
-            order,
-            reflected,
-            carrier_input,
-            natural,
-            sources,
-            transforms,
-            tr_data,
-        )
-    else
-        average_packed(
-            Val(W),
-            input,
-            sparse_inverses,
-            basis,
-            atoms,
-            order,
-            reflected,
-            carrier_input,
-            natural,
-            sources,
-            transforms,
-            tr_data,
-        )
-    end
+    prepared = prepare_lie_inputs(series, variables, order, carriers, C, transforms)
+    return dispatch_average_packed(prepared, order, reflected, natural, sources)
 end
 
 """
-Variant of [`lie_transform`](@ref) that tracks first-order symbolic probes directly in
-packed-polynomial arithmetic, pruning quadratic-and-higher probe monomials and returning
-unprobed `(averaged, series, last_order)` together with exact `(probe, series_probes)`.
-Returns `nothing` if a probe appears in a denominator (caller falls back to symbolic removal).
+Whether all probes in `all_probes` enter `prepared` only with nonnegative integer powers
+and outside compound denominators, so first-order probes can be tracked in packed
+polynomial arithmetic.
 """
-function lie_transform_probed(
-    series::Vector{Vector{FourierComponent}},
-    variables::Vector{Num},
-    order::Int,
-    reflected::Vector{Bool},
-    carriers::Vector{FourierComponent},
-    natural::Vector{Int},
-    sources::Vector{Int},
-    probe_for_var::Vector{Union{Nothing,Num}},
-    all_probes::Vector{Num},
-    ::Type{C},
-    transforms::Vector{FieldTransform}=FieldTransform[],
-) where {C}
-    basis, atoms, input, carrier_input, sparse_inverses, tr_data = _prepare_lie_inputs(
-        series, variables, order, carriers, C, transforms
-    )
-    # Check that no probe enters a compound denominator or negative exponent
+function probes_admit_packed_tracking(
+    prepared::PreparedLieInputs, all_probes::Vector{Num}
+)::Bool
+    atoms = prepared.atoms
     for denom in values(atoms.denominators)
-        if any(ξ -> QuestBase.occurs_in(ξ, denom), all_probes)
-            return nothing
-        end
+        any(ξ -> QuestBase.occurs_in(ξ, denom), all_probes) && return false
     end
     all_probe_atoms = Int[atoms.index[ξ] for ξ in all_probes if haskey(atoms.index, ξ)]
-    if !isempty(all_probe_atoms)
-        for (_, m) in values(sparse_inverses), (i, _) in m
-            i in all_probe_atoms && return nothing
+    isempty(all_probe_atoms) && return true
+    for (_, m) in values(prepared.sparse_inverses), (i, _) in m
+        i in all_probe_atoms && return false
+    end
+    for (_, _, _, m) in prepared.transform_data, (i, _) in m
+        i in all_probe_atoms && return false
+    end
+    for components in prepared.input, (_, cos_t, sin_t) in components
+        for (m, _) in cos_t, (i, e) in m
+            e < 0 && i in all_probe_atoms && return false
         end
-        for (_, _, _, m) in tr_data, (i, _) in m
-            i in all_probe_atoms && return nothing
-        end
-        for components in input, (_, cos_t, sin_t) in components
-            for (m, _) in cos_t, (i, e) in m
-                e < 0 && i in all_probe_atoms && return nothing
-            end
-            for (m, _) in sin_t, (i, e) in m
-                e < 0 && i in all_probe_atoms && return nothing
-            end
+        for (m, _) in sin_t, (i, e) in m
+            e < 0 && i in all_probe_atoms && return false
         end
     end
-    probe_atom_for_var = Int[
-        isnothing(ξ) ? 0 : get(atoms.index, ξ, 0) for ξ in probe_for_var
-    ]
-    W = words_for(atoms)
+    return true
+end
+
+function dispatch_average_packed_probed(
+    prepared::PreparedLieInputs,
+    order::Int,
+    reflected::Vector{Bool},
+    natural::Vector{Int},
+    sources::Vector{Int},
+    probe_atom_for_var::Vector{Int},
+    all_probe_atoms::Vector{Int},
+)
+    W = words_for(prepared.atoms)
     return if W == 4
         average_packed_probed(
             Val(4),
-            input,
-            sparse_inverses,
-            basis,
-            atoms,
+            prepared,
             order,
             reflected,
-            carrier_input,
             natural,
             sources,
             probe_atom_for_var,
             all_probe_atoms,
-            transforms,
-            tr_data,
         )
     else
         average_packed_probed(
             Val(W),
-            input,
-            sparse_inverses,
-            basis,
-            atoms,
+            prepared,
             order,
             reflected,
-            carrier_input,
             natural,
             sources,
             probe_atom_for_var,
             all_probe_atoms,
-            transforms,
-            tr_data,
         )
     end
 end
 
-function _build_trig_carrier(
+function build_trig_carrier(
     ::Type{P},
     key::FrequencyKey,
     flipped::Bool,
@@ -333,42 +320,31 @@ function _build_trig_carrier(
     return s
 end
 
-function _deprit_recursion(
+function deprit_recursion(
     ::Val{W},
-    input::Vector{
-        Vector{
-            Tuple{
-                FrequencyKey,Vector{Tuple{SparseMonomial,C}},Vector{Tuple{SparseMonomial,C}}
-            },
-        },
-    },
-    sparse_inverses::Dict{FrequencyKey,Tuple{C,SparseMonomial}},
-    basis::FrequencyBasis,
-    atoms::AtomTable,
+    prepared::PreparedLieInputs{C},
     order::Int,
     reflected::Vector{Bool},
-    carrier_input::Vector{
-        Tuple{FrequencyKey,Vector{Tuple{SparseMonomial,C}},Vector{Tuple{SparseMonomial,C}}}
-    },
     natural::Vector{Int},
     sources::Vector{Int},
-    probe_mask::M,
-    all_probe_atoms::Vector{Int},
-    transforms::Vector{FieldTransform},
-    tr_data::Vector{Tuple{FrequencyKey,Bool,C,SparseMonomial}},
-) where {C,W,M<:Union{Nothing,NTuple{W,UInt64}}}
+    probe_filter::ProbeFilter,
+) where {C,W}
     P = Polynomial{C,W}
+    basis = prepared.basis
+    atoms = prepared.atoms
+    input = prepared.input
+    carrier_input = prepared.carrier_input
+    transforms = prepared.transforms
+    transform_data = prepared.transform_data
     variable_atoms = [variable_index(atoms, j) for j in eachindex(atoms.variables)]
     inverses = Dict{FrequencyKey,Tuple{C,PackedMonomial{W}}}(
-        key => (c, pack(Val(W), m)) for (key, (c, m)) in sparse_inverses
+        key => (c, pack(Val(W), m)) for (key, (c, m)) in prepared.sparse_inverses
     )
     function make_poly(terms::Vector{Tuple{SparseMonomial,C}})
         p = P()
         for (m, c) in terms
             pm = pack(Val(W), m)
-            if probe_mask !== nothing && probe_degree(pm, all_probe_atoms) >= 2
-                continue
-            end
+            exceeds_probe_order(pm, probe_filter) && continue
             add_term!(p, pm, c)
         end
         return p
@@ -395,39 +371,50 @@ function _deprit_recursion(
         id_mon = ntuple(_ -> BIAS_WORD, Val(W))
         out = Vector{Spectrum{P}}(undef, length(transforms))
         for (i, tr) in enumerate(transforms)
-            if tr.kind == 0
-                out[i] = raw_specs[tr.src1]
-            elseif tr.kind == 1
-                ckey, flipped, c_inv, m_inv = tr_data[i]
-                car = _build_trig_carrier(
-                    P, ckey, flipped, -c_inv, pack(Val(W), m_inv), false
+            if tr.kind == DirectField
+                out[i] = raw_specs[tr.primary_source]
+            elseif tr.kind == RealVanDerPolSine || tr.kind == RealVanDerPolCosine
+                ckey, flipped, c_inv, m_inv = transform_data[i]
+                car = build_trig_carrier(
+                    P,
+                    ckey,
+                    flipped,
+                    -c_inv,
+                    pack(Val(W), m_inv),
+                    tr.kind == RealVanDerPolCosine,
                 )
                 out[i] = add_product!(
-                    Spectrum{P}(), raw_specs[tr.src1], car, one(C), probe_mask
+                    Spectrum{P}(),
+                    raw_specs[tr.primary_source],
+                    car,
+                    one(C),
+                    probe_filter,
                 )
-            elseif tr.kind == 2
-                ckey, flipped, c_inv, m_inv = tr_data[i]
-                car = _build_trig_carrier(
-                    P, ckey, flipped, -c_inv, pack(Val(W), m_inv), true
-                )
-                out[i] = add_product!(
-                    Spectrum{P}(), raw_specs[tr.src1], car, one(C), probe_mask
-                )
-            elseif tr.kind == 3
-                ckey, flipped, _, _ = tr_data[i]
-                c_car = _build_trig_carrier(P, ckey, flipped, one(C), id_mon, true)
-                s_car = _build_trig_carrier(P, ckey, flipped, -one(C), id_mon, false)
-                s = Spectrum{P}()
-                add_product!(s, raw_specs[tr.src1], c_car, one(C), probe_mask)
-                add_product!(s, raw_specs[tr.src2], s_car, one(C), probe_mask)
-                out[i] = s
             else
-                ckey, flipped, _, _ = tr_data[i]
-                s_car = _build_trig_carrier(P, ckey, flipped, one(C), id_mon, false)
-                c_car = _build_trig_carrier(P, ckey, flipped, one(C), id_mon, true)
+                ckey, flipped, _, _ = transform_data[i]
+                is_real_part = tr.kind == ComplexVanDerPolReal
+                primary_car = build_trig_carrier(
+                    P, ckey, flipped, one(C), id_mon, is_real_part
+                )
+                secondary_car = build_trig_carrier(
+                    P,
+                    ckey,
+                    flipped,
+                    is_real_part ? -one(C) : one(C),
+                    id_mon,
+                    !is_real_part,
+                )
                 s = Spectrum{P}()
-                add_product!(s, raw_specs[tr.src1], s_car, one(C), probe_mask)
-                add_product!(s, raw_specs[tr.src2], c_car, one(C), probe_mask)
+                add_product!(
+                    s, raw_specs[tr.primary_source], primary_car, one(C), probe_filter
+                )
+                add_product!(
+                    s,
+                    raw_specs[tr.secondary_source],
+                    secondary_car,
+                    one(C),
+                    probe_filter,
+                )
                 out[i] = s
             end
         end
@@ -463,7 +450,7 @@ function _deprit_recursion(
                             generators[m + 1],
                             lower,
                             zero,
-                            probe_mask,
+                            probe_filter,
                         )
                     end
                 end
@@ -478,7 +465,7 @@ function _deprit_recursion(
                 lower = triangle[(k - 1, j - m)]
                 is_zero(lower) && continue
                 add_lie_derivative!(
-                    entry, C(binomial(j, m)), generators[m + 1], lower, probe_mask
+                    entry, C(binomial(j, m)), generators[m + 1], lower, probe_filter
                 )
             end
             triangle[(k, j)] = SpectralField(entry, variable_atoms, false)
@@ -529,7 +516,7 @@ function _deprit_recursion(
                     lower.jacobian[i, l],
                     generators[m + 1].components[l],
                     -C(binomial(j, m)),
-                    probe_mask,
+                    probe_filter,
                 )
             end
         end
@@ -549,7 +536,7 @@ function _deprit_recursion(
                         lower.jacobian[i, l],
                         generators[m + 1].components[l],
                         w,
-                        probe_mask,
+                        probe_filter,
                     )
                 end
             end
@@ -587,61 +574,50 @@ function _deprit_recursion(
         isempty(cosine) || (carrier.cosines[key] = make_poly(cosine))
         isempty(sine) || (carrier.sines[key] = make_poly(sine))
         add_product!(
-            naturals[natural[j]], carrier, original[sources[j]], one(C), probe_mask
+            naturals[natural[j]], carrier, original[sources[j]], one(C), probe_filter
         )
     end
     return averages, reflected_atoms, naturals
 end
 
+function accumulate_averaged_polynomial(
+    averages::Vector{Vector{P}},
+    order::Int,
+    i::Int,
+    is_reflected::Bool,
+    reflected_atoms::Vector{Int},
+)::P where {C,W,P<:Polynomial{C,W}}
+    acc = P()
+    sign = is_reflected ? -1 : 1
+    for n in 1:order
+        add!(acc, averages[n][i], inv(C(factorial(n))) * sign)
+    end
+    return reflect!(acc, reflected_atoms)
+end
+
 function average_packed(
     ::Val{W},
-    input::Vector{
-        Vector{
-            Tuple{
-                FrequencyKey,Vector{Tuple{SparseMonomial,C}},Vector{Tuple{SparseMonomial,C}}
-            },
-        },
-    },
-    sparse_inverses::Dict{FrequencyKey,Tuple{C,SparseMonomial}},
-    basis::FrequencyBasis,
-    atoms::AtomTable,
+    prepared::PreparedLieInputs{C},
     order::Int,
     reflected::Vector{Bool},
-    carrier_input::Vector{
-        Tuple{FrequencyKey,Vector{Tuple{SparseMonomial,C}},Vector{Tuple{SparseMonomial,C}}}
-    },
     natural::Vector{Int},
     sources::Vector{Int},
-    transforms::Vector{FieldTransform}=FieldTransform[],
-    tr_data::Vector{Tuple{FrequencyKey,Bool,C,SparseMonomial}}=Tuple{
-        FrequencyKey,Bool,C,SparseMonomial
-    }[],
 )::Tuple{Vector{Num},Vector{Vector{FourierComponent}},Vector{Num}} where {C,W}
     P = Polynomial{C,W}
-    averages, reflected_atoms, naturals = _deprit_recursion(
-        Val(W),
-        input,
-        sparse_inverses,
-        basis,
-        atoms,
-        order,
-        reflected,
-        carrier_input,
-        natural,
-        sources,
-        nothing,
-        Int[],
-        transforms,
-        tr_data,
+    basis = prepared.basis
+    atoms = prepared.atoms
+    averages, reflected_atoms, naturals = deprit_recursion(
+        Val(W), prepared, order, reflected, natural, sources, NoProbeFilter()
     )
-    nrows = isempty(transforms) ? length(input) : length(transforms)
+    nrows =
+        isempty(prepared.transforms) ? length(prepared.input) : length(prepared.transforms)
     averaged = Num[
-        let acc = P()
-            for n in 1:order
-                add!(acc, averages[n][i], inv(C(factorial(n))) * (reflected[i] ? -1 : 1))
-            end
-            fraction(reflect!(acc, reflected_atoms), atoms)
-        end for i in 1:nrows
+        fraction(
+            accumulate_averaged_polynomial(
+                averages, order, i, reflected[i], reflected_atoms
+            ),
+            atoms,
+        ) for i in 1:nrows
     ]
     last_order = if order >= 2
         Num[
@@ -679,18 +655,18 @@ function average_packed(
     return averaged, components, last_order
 end
 
-function _split_polynomial_probes(
+function split_polynomial_probes(
     p::Polynomial{C,W},
-    probe_mask::NTuple{W,UInt64},
-    all_probe_atoms::Vector{Int},
-    atom_to_col::Vector{Int},
-    ncols::Int;
+    probe_filter::LinearProbeFilter{W},
+    atom_to_col::Vector{Int};
     negate_probe::Bool=false,
 ) where {C,W}
     P = Polynomial{C,W}
     p0 = P()
     sizehint!(p0.terms, length(p.terms))
-    cols = Vector{Union{Nothing,P}}(nothing, ncols)
+    cols = Dict{Int,P}()
+    probe_mask = probe_filter.mask
+    all_probe_atoms = probe_filter.atoms
     for (m, c) in p.terms
         if !has_probe(m, probe_mask)
             p0.terms[m] = c
@@ -699,11 +675,7 @@ function _split_polynomial_probes(
                 if exponent(m, atom) == 1
                     col = @inbounds atom_to_col[atom]
                     if col > 0
-                        pc = @inbounds cols[col]
-                        if pc === nothing
-                            pc = P()
-                            @inbounds cols[col] = pc
-                        end
+                        pc = get!(P, cols, col)
                         pc.terms[lowered(m, atom)] = negate_probe ? -c : c
                     end
                     break
@@ -716,29 +688,13 @@ end
 
 function average_packed_probed(
     ::Val{W},
-    input::Vector{
-        Vector{
-            Tuple{
-                FrequencyKey,Vector{Tuple{SparseMonomial,C}},Vector{Tuple{SparseMonomial,C}}
-            },
-        },
-    },
-    sparse_inverses::Dict{FrequencyKey,Tuple{C,SparseMonomial}},
-    basis::FrequencyBasis,
-    atoms::AtomTable,
+    prepared::PreparedLieInputs{C},
     order::Int,
     reflected::Vector{Bool},
-    carrier_input::Vector{
-        Tuple{FrequencyKey,Vector{Tuple{SparseMonomial,C}},Vector{Tuple{SparseMonomial,C}}}
-    },
     natural::Vector{Int},
     sources::Vector{Int},
     probe_atom_for_var::Vector{Int},
     all_probe_atoms::Vector{Int},
-    transforms::Vector{FieldTransform}=FieldTransform[],
-    tr_data::Vector{Tuple{FrequencyKey,Bool,C,SparseMonomial}}=Tuple{
-        FrequencyKey,Bool,C,SparseMonomial
-    }[],
 )::Tuple{
     Vector{Num},
     Vector{Vector{FourierComponent}},
@@ -747,22 +703,12 @@ function average_packed_probed(
     Vector{Matrix{FourierComponent}},
 } where {C,W}
     P = Polynomial{C,W}
-    probe_mask = make_probe_mask(Val(W), all_probe_atoms)
-    averages, reflected_atoms, naturals = _deprit_recursion(
-        Val(W),
-        input,
-        sparse_inverses,
-        basis,
-        atoms,
-        order,
-        reflected,
-        carrier_input,
-        natural,
-        sources,
-        probe_mask,
-        all_probe_atoms,
-        transforms,
-        tr_data,
+    basis = prepared.basis
+    atoms = prepared.atoms
+    probe_filter = LinearProbeFilter(Val(W), all_probe_atoms)
+    probe_mask = probe_filter.mask
+    averages, reflected_atoms, naturals = deprit_recursion(
+        Val(W), prepared, order, reflected, natural, sources, probe_filter
     )
     ncols = length(probe_atom_for_var)
     atom_to_col = zeros(Int, length(atoms.expressions))
@@ -770,22 +716,20 @@ function average_packed_probed(
         atom > 0 && (atom_to_col[atom] = col)
     end
 
-    nrows = isempty(transforms) ? length(input) : length(transforms)
+    nrows =
+        isempty(prepared.transforms) ? length(prepared.input) : length(prepared.transforms)
     averaged = Vector{Num}(undef, nrows)
     probe_matrix = fill(Num(0), nrows, ncols)
     for i in 1:nrows
-        acc = P()
-        for n in 1:order
-            add!(acc, averages[n][i], inv(C(factorial(n))) * (reflected[i] ? -1 : 1))
-        end
-        reflect!(acc, reflected_atoms)
-        p0, cols = _split_polynomial_probes(
-            acc, probe_mask, all_probe_atoms, atom_to_col, ncols; negate_probe=true
+        acc = accumulate_averaged_polynomial(
+            averages, order, i, reflected[i], reflected_atoms
+        )
+        p0, cols = split_polynomial_probes(
+            acc, probe_filter, atom_to_col; negate_probe=true
         )
         averaged[i] = fraction(p0, atoms)
-        for j in 1:ncols
-            pc = @inbounds cols[j]
-            pc === nothing || (probe_matrix[i, j] = fraction(pc, atoms))
+        for (j, pc) in cols
+            probe_matrix[i, j] = fraction(pc, atoms)
         end
     end
 
@@ -809,6 +753,7 @@ function average_packed_probed(
         Matrix{FourierComponent}[]
     end
 
+    empty_cols = Dict{Int,P}()
     components = Vector{Vector{FourierComponent}}(undef, length(naturals))
     component_probes = Vector{Matrix{FourierComponent}}(undef, length(naturals))
     for (k, spectrum) in enumerate(naturals)
@@ -821,42 +766,28 @@ function average_packed_probed(
         pmat = Matrix{FourierComponent}(undef, nfreq, ncols)
         for (fi, key) in enumerate(frequencies)
             freq = frequency(basis, key)
-            c_poly = get(spectrum.cosines, key, nothing)
-            if c_poly !== nothing
-                c0, ccols = _split_polynomial_probes(
-                    c_poly,
-                    probe_mask,
-                    all_probe_atoms,
-                    atom_to_col,
-                    ncols;
-                    negate_probe=false,
+            if haskey(spectrum.cosines, key)
+                c0, ccols = split_polynomial_probes(
+                    spectrum.cosines[key], probe_filter, atom_to_col; negate_probe=false
                 )
                 c0_expr = fraction(c0, atoms)
             else
-                ccols = nothing
+                ccols = empty_cols
                 c0_expr = Num(0)
             end
-            s_poly = get(spectrum.sines, key, nothing)
-            if s_poly !== nothing
-                s0, scols = _split_polynomial_probes(
-                    s_poly,
-                    probe_mask,
-                    all_probe_atoms,
-                    atom_to_col,
-                    ncols;
-                    negate_probe=false,
+            if haskey(spectrum.sines, key)
+                s0, scols = split_polynomial_probes(
+                    spectrum.sines[key], probe_filter, atom_to_col; negate_probe=false
                 )
                 s0_expr = fraction(s0, atoms)
             else
-                scols = nothing
+                scols = empty_cols
                 s0_expr = Num(0)
             end
             comps[fi] = FourierComponent(freq, c0_expr, s0_expr)
             for j in 1:ncols
-                pc = ccols === nothing ? nothing : @inbounds(ccols[j])
-                ps = scols === nothing ? nothing : @inbounds(scols[j])
-                c_p = pc === nothing ? Num(0) : fraction(pc, atoms)
-                s_p = ps === nothing ? Num(0) : fraction(ps, atoms)
+                c_p = haskey(ccols, j) ? fraction(ccols[j], atoms) : Num(0)
+                s_p = haskey(scols, j) ? fraction(scols[j], atoms) : Num(0)
                 pmat[fi, j] = FourierComponent(freq, c_p, s_p)
             end
         end
@@ -880,7 +811,9 @@ function coefficient_type(
         end
     end
     if exact && !isempty(transforms)
-        exact = all(tr -> tr.kind == 0 || constants_are_rational(tr.ω), transforms)
+        exact = all(
+            tr -> tr.kind == DirectField || constants_are_rational(tr.frequency), transforms
+        )
     end
     return exact ? Rational{Int} : Float64
 end
