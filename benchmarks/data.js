@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798648637020,
+  "lastUpdate": 1798648923125,
   "repoUrl": "https://github.com/QuantumEngineeredSystems/HarmonicBalance.jl",
   "entries": {
     "Benchmark Results": [
@@ -2994,6 +2994,106 @@ window.BENCHMARK_DATA = {
             "value": 13539651,
             "unit": "ns",
             "extra": "gctime=0.0\nmemory=3564416\nallocs=64671\ncpu=AMD EPYC 9V74 80-Core Processor"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "name": "Orjan Ameye",
+            "username": "oameye",
+            "email": "orjan.ameye@hotmail.com"
+          },
+          "committer": {
+            "name": "GitHub",
+            "username": "web-flow",
+            "email": "noreply@github.com"
+          },
+          "id": "a60e3f3093407b04c743008e772e5a6d3d4114c6",
+          "message": "Add strict same-runner A/B four-timing CI gate (#588)",
+          "timestamp": "2026-12-30T16:18:23Z",
+          "url": "https://github.com/QuantumEngineeredSystems/HarmonicBalance.jl/commit/a60e3f3093407b04c743008e772e5a6d3d4114c6"
+        },
+        "date": 1798648912771,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "Classification/One Dimensional/Default classifications",
+            "value": 3223955,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=589824\nallocs=8509\ncpu=INTEL(R) XEON(R) PLATINUM 8573C"
+          },
+          {
+            "name": "Construction/Harmonic Equation/One Frequency",
+            "value": 503773,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=244704\nallocs=4999\ncpu=INTEL(R) XEON(R) PLATINUM 8573C"
+          },
+          {
+            "name": "Construction/Krylov Equation/Order 1",
+            "value": 878380,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=407992\nallocs=8264\ncpu=INTEL(R) XEON(R) PLATINUM 8573C"
+          },
+          {
+            "name": "Construction/Krylov Equation/Order 2",
+            "value": 1440250,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=713416\nallocs=11918\ncpu=INTEL(R) XEON(R) PLATINUM 8573C"
+          },
+          {
+            "name": "Construction/Krylov Equation/Order 3",
+            "value": 4924968,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=2355768\nallocs=21955\ncpu=INTEL(R) XEON(R) PLATINUM 8573C"
+          },
+          {
+            "name": "Construction/Problem/HomotopyContinuationProblem",
+            "value": 971633.5,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=1178672\nallocs=16085\ncpu=INTEL(R) XEON(R) PLATINUM 8573C"
+          },
+          {
+            "name": "Linear response/Harmonic frame/Noise spectrum",
+            "value": 3765007.5,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=1481520\nallocs=25784\ncpu=INTEL(R) XEON(R) PLATINUM 8573C"
+          },
+          {
+            "name": "Linear response/Lab frame/Noise spectrum",
+            "value": 3897674.5,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=1636768\nallocs=27246\ncpu=INTEL(R) XEON(R) PLATINUM 8573C"
+          },
+          {
+            "name": "Sorting/One dimensional/Hilbert sorting",
+            "value": 24091,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=15088\nallocs=309\ncpu=INTEL(R) XEON(R) PLATINUM 8573C"
+          },
+          {
+            "name": "Sorting/One dimensional/Nearest-neighbor sorting",
+            "value": 24091,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=15088\nallocs=309\ncpu=INTEL(R) XEON(R) PLATINUM 8573C"
+          },
+          {
+            "name": "Steady states/Homotopy Problem/Polyhedral homotopy",
+            "value": 59327193.5,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=53093920\nallocs=897932\ncpu=INTEL(R) XEON(R) PLATINUM 8573C"
+          },
+          {
+            "name": "Steady states/Homotopy Problem/Total degree homotopy",
+            "value": 109602378,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=6412800\nallocs=47062\ncpu=INTEL(R) XEON(R) PLATINUM 8573C"
+          },
+          {
+            "name": "Steady states/Homotopy Problem/Warm up method",
+            "value": 14396046,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=3564192\nallocs=64672\ncpu=INTEL(R) XEON(R) PLATINUM 8573C"
           }
         ]
       }
