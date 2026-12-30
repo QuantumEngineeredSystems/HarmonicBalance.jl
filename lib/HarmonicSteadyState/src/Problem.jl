@@ -159,7 +159,9 @@ from a `HarmonicEquation`."
         swept_p, fixed_p = promote_types_typed(Float64, raw_sw, raw_fx)
         return build_problem(eom, swept_p, fixed_p, compile_jacobian, jacobian)
     end
-    return build_problem_non_float64(eom, T, raw_sw, raw_fx, compile_jacobian, jacobian)
+    return Base.invokelatest(
+        build_problem_non_float64, eom, T, raw_sw, raw_fx, compile_jacobian, jacobian
+    )
 end
 
 "A constructor for HomotopyContinuationProblem from explicitly entered equations, variables and parameters."

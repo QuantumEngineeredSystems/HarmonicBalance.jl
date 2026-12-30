@@ -90,24 +90,110 @@ function get_krylov_equations(
     all_probes = collect(values(probes))
     raw_series = [fourier_series(component, fast_time) for component in raw_exprs]
     coeff_type = coefficient_type(raw_series, transforms)
-    prepared = prepare_lie_inputs(
-        raw_series, var_syms, ord, carriers, coeff_type, transforms
-    )
     rhs_derivs = d(var_syms, slow_time)
-    if !probes_admit_packed_tracking(prepared, all_probes)
-        averaged, series, last_order = dispatch_average_packed(
-            prepared, ord, reflected, natural, sources
+    if coeff_type === Rational{Int}
+        return finish_krylov_equations(
+            Rational{Int},
+            raw_series,
+            var_syms,
+            ord,
+            carriers,
+            transforms,
+            reflected,
+            natural,
+            sources,
+            rhs_derivs,
+            outputs,
+            vars,
+            dEOM,
+            parameters,
+            probes,
+            all_probes,
         )
-        eqs_out = Equation[a ~ dv for (a, dv) in zip(averaged, rhs_derivs)]
-        ansatz = Dict{Num,Vector{FourierComponent}}()
-        natural_variables = QuestBase.natural_variables(dEOM)
-        for (k, (x, imaginary)) in enumerate(outputs)
-            (imaginary || !any(isequal(x), natural_variables)) && continue
-            j = findfirst(isequal((x, true)), outputs)
-            ansatz[x] = isnothing(j) ? series[k] : complex_amplitude(series[k], series[j])
-        end
-        eom = HarmonicEquation(eqs_out, vars; source=dEOM, parameters, ansatz, last_order)
-        return remove_probes!(eom, probes, dEOM)
+    end
+    return Base.invokelatest(
+        finish_krylov_equations,
+        coeff_type,
+        raw_series,
+        var_syms,
+        ord,
+        carriers,
+        transforms,
+        reflected,
+        natural,
+        sources,
+        rhs_derivs,
+        outputs,
+        vars,
+        dEOM,
+        parameters,
+        probes,
+        all_probes,
+    )
+end
+
+@noinline function finish_krylov_unprobed(
+    prepared::PreparedLieInputs,
+    ord::Int,
+    reflected,
+    natural,
+    sources,
+    rhs_derivs,
+    outputs,
+    vars,
+    dEOM,
+    parameters,
+    probes,
+)
+    averaged, series, last_order = dispatch_average_packed(
+        prepared, ord, reflected, natural, sources
+    )
+    eqs_out = Equation[a ~ dv for (a, dv) in zip(averaged, rhs_derivs)]
+    ansatz = Dict{Num,Vector{FourierComponent}}()
+    natural_variables = QuestBase.natural_variables(dEOM)
+    for (k, (x, imaginary)) in enumerate(outputs)
+        (imaginary || !any(isequal(x), natural_variables)) && continue
+        j = findfirst(isequal((x, true)), outputs)
+        ansatz[x] = isnothing(j) ? series[k] : complex_amplitude(series[k], series[j])
+    end
+    eom = HarmonicEquation(eqs_out, vars; source=dEOM, parameters, ansatz, last_order)
+    return remove_probes!(eom, probes, dEOM)
+end
+
+function finish_krylov_equations(
+    ::Type{C},
+    raw_series,
+    var_syms,
+    ord::Int,
+    carriers,
+    transforms,
+    reflected,
+    natural,
+    sources,
+    rhs_derivs,
+    outputs,
+    vars,
+    dEOM,
+    parameters,
+    probes,
+    all_probes,
+) where {C}
+    prepared = prepare_lie_inputs(raw_series, var_syms, ord, carriers, C, transforms)
+    if !probes_admit_packed_tracking(prepared, all_probes)
+        return Base.invokelatest(
+            finish_krylov_unprobed,
+            prepared,
+            ord,
+            reflected,
+            natural,
+            sources,
+            rhs_derivs,
+            outputs,
+            vars,
+            dEOM,
+            parameters,
+            probes,
+        )
     end
     atom_index = prepared.atoms.index
     probe_atom_for_var = Int[
