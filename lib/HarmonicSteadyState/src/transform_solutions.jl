@@ -258,7 +258,7 @@ function transform_generic_chunk!(
     return nothing
 end
 
-function transform_solutions_chunk!(
+function transform_slp_kernel!(
     transformed::Array{VT,D},
     solutions::Store,
     func::F,
@@ -267,12 +267,10 @@ function transform_solutions_chunk!(
     n_pars::Int,
     branches,
     realify::Bool,
-    lo::Int,
-    hi::Int,
-) where {VT,D,Store<:AbstractArray,F,P}
+) where {VT,D,Store<:AbstractArray,F<:Union{CompiledScalar,CompiledComparison},P}
     S = solution_type(solutions)
-    if func isa CompiledScalar || (func isa CompiledComparison && VT === BitVector)
-        use_complex = func.is_complex || (!realify && S <: Complex)
+    use_complex = func.is_complex || (!realify && S <: Complex)
+    run_chunks!(length(solutions)) do lo, hi
         return dispatch_slp_chunk!(
             use_complex,
             transformed,
@@ -288,17 +286,10 @@ function transform_solutions_chunk!(
             hi,
         )
     end
-    if realify
-        return transform_generic_chunk!(
-            transformed, solutions, func, pars, n_vars, n_pars, branches, Val(true), lo, hi
-        )
-    end
-    return transform_generic_chunk!(
-        transformed, solutions, func, pars, n_vars, n_pars, branches, Val(false), lo, hi
-    )
+    return transformed
 end
 
-function transform_solutions_kernel!(
+function transform_generic_kernel!(
     transformed::Array{VT,D},
     solutions::Store,
     func::F,
@@ -306,14 +297,34 @@ function transform_solutions_kernel!(
     n_vars::Int,
     n_pars::Int,
     branches,
-    realify::Bool,
-) where {VT,D,Store<:AbstractArray,F,P}
+    realify_val::Val{REALIFY},
+) where {VT,D,Store<:AbstractArray,F,P,REALIFY}
     run_chunks!(length(solutions)) do lo, hi
-        return transform_solutions_chunk!(
-            transformed, solutions, func, pars, n_vars, n_pars, branches, realify, lo, hi
+        return transform_generic_chunk!(
+            transformed,
+            solutions,
+            func,
+            pars,
+            n_vars,
+            n_pars,
+            branches,
+            realify_val,
+            lo,
+            hi,
         )
     end
     return transformed
+end
+
+function classify_generic_solutions(res::Result{D,S}, func) where {D,S}
+    pars = collect(values(res.swept_parameters))
+    n_vars = length(get_variables(res))
+    n_pars = length(pars)
+    branches = 1:branch_count(res)
+    transformed = similar_branch_array(BitVector, res; branches)
+    return transform_generic_kernel!(
+        transformed, res.solutions, func, pars, n_vars, n_pars, branches, Val(false)
+    )
 end
 
 """
@@ -331,7 +342,7 @@ function transform_solutions(
     n_pars = length(pars)
     T_out = (func.is_complex || (!realify && S <: Complex)) ? ComplexF64 : S
     transformed = similar_branch_array(Vector{T_out}, res; branches)
-    return transform_solutions_kernel!(
+    return transform_slp_kernel!(
         transformed, res.solutions, func, pars, n_vars, n_pars, branches, realify
     )
 end
@@ -343,7 +354,7 @@ function transform_solutions(
     n_vars = length(get_variables(res))
     n_pars = length(pars)
     transformed = similar_branch_array(BitVector, res; branches)
-    return transform_solutions_kernel!(
+    return transform_slp_kernel!(
         transformed, res.solutions, func, pars, n_vars, n_pars, branches, realify
     )
 end
@@ -357,15 +368,31 @@ function transform_solutions(
     probe = func(rand(Float64, n_vars + n_pars))
     if isa(probe, Bool)
         transformed = similar_branch_array(BitVector, res; branches)
-        return transform_solutions_kernel!(
-            transformed, res.solutions, func, pars, n_vars, n_pars, branches, realify
+        if realify
+            return transform_generic_kernel!(
+                transformed, res.solutions, func, pars, n_vars, n_pars, branches, Val(true)
+            )
+        end
+        return transform_generic_kernel!(
+            transformed, res.solutions, func, pars, n_vars, n_pars, branches, Val(false)
         )
     else
         transformed = similar_branch_array(Vector{S}, res; branches)
-        return transform_solutions_kernel!(
-            transformed, res.solutions, func, pars, n_vars, n_pars, branches, realify
+        if realify
+            return transform_generic_kernel!(
+                transformed, res.solutions, func, pars, n_vars, n_pars, branches, Val(true)
+            )
+        end
+        return transform_generic_kernel!(
+            transformed, res.solutions, func, pars, n_vars, n_pars, branches, Val(false)
         )
     end
+end
+
+@noinline function transform_solutions_generic_fallback(
+    res::Result, @nospecialize(func); kwargs...
+)
+    return transform_solutions(res, func; kwargs...)
 end
 
 function transform_solutions(res::Result, f::String; rules=Dict(), kwargs...)
@@ -377,7 +404,7 @@ function transform_solutions(res::Result, f::String; rules=Dict(), kwargs...)
     elseif func isa CompiledComparison
         return transform_solutions(res, func; kwargs...)
     end
-    return transform_solutions(res, func; kwargs...)
+    return Base.invokelatest(transform_solutions_generic_fallback, res, func; kwargs...)
 end
 
 function transform_solutions(res::Result, fs::Vector{String}; kwargs...)

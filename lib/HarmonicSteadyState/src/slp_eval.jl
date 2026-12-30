@@ -2,14 +2,35 @@
 # `StraightLinePrograms.SystemSpec` and `StraightLinePrograms.Interpreter`.
 
 const SLP = StraightLinePrograms
-const SLP_UNARY_OPS = (sin, cos, tan, asin, acos, atan, exp, log, sqrt, sinh, cosh, tanh)
 
-is_slp_unary_op(op)::Bool = any(f -> op === f, SLP_UNARY_OPS)
+function is_slp_unary_op(op)::Bool
+    return op === sin ||
+           op === cos ||
+           op === tan ||
+           op === asin ||
+           op === acos ||
+           op === atan ||
+           op === exp ||
+           op === log ||
+           op === sqrt ||
+           op === sinh ||
+           op === cosh ||
+           op === tanh
+end
 
 function apply_slp_unary(op, a::SLP.Expression)::Tuple{Bool,SLP.Expression}
-    for f in SLP_UNARY_OPS
-        op === f && return (true, f(a))
-    end
+    op === sin && return (true, sin(a))
+    op === cos && return (true, cos(a))
+    op === tan && return (true, tan(a))
+    op === asin && return (true, asin(a))
+    op === acos && return (true, acos(a))
+    op === atan && return (true, atan(a))
+    op === exp && return (true, exp(a))
+    op === log && return (true, log(a))
+    op === sqrt && return (true, sqrt(a))
+    op === sinh && return (true, sinh(a))
+    op === cosh && return (true, cosh(a))
+    op === tanh && return (true, tanh(a))
     return (false, SLP.Expression(0))
 end
 

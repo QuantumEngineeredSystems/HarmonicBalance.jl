@@ -58,7 +58,7 @@ function classify_solutions(res::Result, func; physical=true)
             f_comp = let fn = f, im_tol = res.im_tol
                 soln -> is_physical_solution(soln; im_tol) && fn(real.(soln))
             end
-            vals = transform_solutions(res, f_comp)
+            vals = classify_generic_solutions(res, f_comp)
             for i in eachindex(vals)
                 vals[i] .&= phys[i]
             end
@@ -68,9 +68,12 @@ function classify_solutions(res::Result, func; physical=true)
         f_comp_full = let fn = f, ip = is_phys
             soln -> ip(soln) && fn(real.(soln))
         end
-        return transform_solutions(res, f_comp_full)
+        return classify_generic_solutions(res, f_comp_full)
     else
-        return transform_solutions(res, f)
+        if f isa CompiledComparison
+            return transform_solutions(res, f)
+        end
+        return classify_generic_solutions(res, f)
     end
 end
 

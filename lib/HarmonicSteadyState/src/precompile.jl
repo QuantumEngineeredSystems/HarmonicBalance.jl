@@ -106,6 +106,41 @@
                 return r0
             end
 
+        precompile(apply_slp_unary, (Function, SLP.Expression))
+        precompile(
+            HomotopyContinuationProblem,
+            (
+                Vector{Num},
+                Vector{Num},
+                OrderedDict{Num,Vector{Float64}},
+                OrderedDict{Num,Float64},
+                HC.System,
+                CompiledImplicitJacobian,
+                HarmonicEquation{DifferentialEquation},
+                FirstOrderSpectrum{CompiledImplicitJacobian},
+            ),
+        )
+        precompile(
+            solve_solutions, (Prob1, WarmUpDefault, Vector{Vector{Float64}}, Float64)
+        )
+        precompile(
+            solve_solutions, (Prob1, PointwisePoly, Vector{Vector{Float64}}, Float64)
+        )
+        precompile(
+            Result,
+            (
+                Vector{Vector{Vector{ComplexF64}}},
+                OrderedDict{Num,Vector{Float64}},
+                OrderedDict{Num,Float64},
+                Prob1,
+                Dict{String,Vector{BitVector}},
+                Vector{Int64},
+                CompiledImplicitJacobian,
+                UInt32,
+                Float64,
+                CompletenessCertificate,
+            ),
+        )
         precompile(get_steady_states, (HarmonicEquation{DifferentialEquation}, Any, Any))
         precompile(
             get_steady_states,

@@ -205,7 +205,7 @@ end
 
 function with_packed_width(f::F, atoms::AtomTable) where {F}
     W = words_for(atoms)
-    return W == 4 ? f(Val(4)) : f(Val(W))
+    return W == 4 ? f(Val(4)) : Base.invokelatest(f, Val(W))
 end
 
 function dispatch_average_packed(

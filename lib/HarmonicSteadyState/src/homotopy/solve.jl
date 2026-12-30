@@ -126,7 +126,9 @@ end
             eom, method, swept_p, fixed_p, sorting, classification
         )
     end
-    return solve_eom_non_float64(eom, method, T, raw_sw, raw_fx, sorting, classification)
+    return Base.invokelatest(
+        solve_eom_non_float64, eom, method, T, raw_sw, raw_fx, sorting, classification
+    )
 end
 
 function split_parameter_pairs(pairs::Union{Dict,OrderedDict})
