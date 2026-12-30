@@ -1,115 +1,49 @@
 @compile_workload begin
     let
-        # Execute tiny real dict/range/subs helpers so PrecompileTools caches Base/OrderedCollections
-        # foreign specializations used on every cold get_steady_states call (zero .so bloat).
-        pc_sym = declare_variable("__hss_pc_sym")
-        sw_od = OrderedDict(pc_sym => range(0.0, 1.0, 2))
-        fx_od = OrderedDict(pc_sym => 1.0)
-        sw_d = Dict(pc_sym => range(0.0, 1.0, 2))
-        fx_d = Dict(pc_sym => 1.0)
-        rsw = to_ordered_dict(sw_od)
-        rfx = to_ordered_dict(fx_od)
-        to_ordered_dict(sw_d)
-        to_ordered_dict(fx_d)
-        parameter_type(rsw, rfx)
-        sw_p, fx_p = promote_types_typed(Float64, rsw, rfx)
-        collect(keys(sw_p))
-        collect(keys(fx_p))
-        build_parameter_grid(sw_p, fx_p, Int[1])
-        hc_x = HC.variable(:__hss_pc_x)
-        HC.subs(HC.Expression[hc_x ^ 2], Dict{HC.Expression,HC.Expression}(hc_x => hc_x))
+        # Execute a tiny real 2-point Duffing workflow so PrecompileTools tags the exact
+        # runtime-dispatched WarmUp / Pointwise / Result / transform_solutions methods
+        # without compiling unused Certification, Contractive, or ComplexF64 branches.
+        t = declare_variable("t")
+        Ω = declare_variable("Ω")
+        γ = declare_variable("γ")
+        F = declare_variable("F")
+        α = declare_variable("α")
+        ω = declare_variable("ω")
+        x = declare_variable("x", t)
+        u1 = declare_variable("u1", t)
+        v1 = declare_variable("v1", t)
 
-        Prob1 = HomotopyContinuationProblem{
-            Float64,
-            CompiledImplicitJacobian,
-            HarmonicEquation{DifferentialEquation},
-            FirstOrderSpectrum{CompiledImplicitJacobian},
-        }
-        Res1 = Result{
-            1,
-            ComplexF64,
-            Float64,
-            CompiledImplicitJacobian,
-            FirstOrderSpectrum{CompiledImplicitJacobian},
-            Prob1,
-            Vector{Vector{Vector{ComplexF64}}},
-        }
-
-        steady_state_pipeline =
-            (
-                eom::HarmonicEquation{DifferentialEquation},
-                swept::OrderedDict{Num,Vector{Float64}},
-                fixed::OrderedDict{Num,Float64},
-                raw_swept::OrderedDict{Num,Any},
-                raw_fixed::OrderedDict{Num,Any},
-                prob::Prob1,
-                input_1d::Vector{Vector{Float64}},
-                sols_1d::Vector{Vector{Vector{ComplexF64}}},
-                classes_1d::Dict{String,Vector{BitVector}},
-                res::Res1,
-                slp_scalar::CompiledScalar,
-                sym_map_slp::Dict{Symbol,SLP.Expression},
-                ex::Expr,
-                s::Symbol,
-            ) -> begin
-                number_to_slp(1)
-                number_to_slp(1.0)
-                number_to_slp(1 // 2)
-                w_poly = WarmUp(; show_progress=false)
-                w_td = WarmUp(TotalDegree(); show_progress=false)
-                w_mono = WarmUp(Monodromy(); show_progress=false)
-                get_steady_states(eom, raw_swept, raw_fixed)
-                get_steady_states(eom, w_poly, raw_swept, raw_fixed)
-                get_steady_states(eom, w_td, raw_swept, raw_fixed)
-                get_steady_states(eom, w_mono, raw_swept, raw_fixed)
-                solve_steady_states_problem(
-                    prob, w_poly, NearestSorting(), DefaultClassification()
-                )
-                solve_solutions(prob, w_poly, input_1d)
-                r0 = Result(
-                    sols_1d,
-                    swept,
-                    fixed,
-                    prob,
-                    classes_1d,
-                    zeros(Int64, 1),
-                    prob.jacobian,
-                    DEFAULT_SEED,
-                    DEFAULT_IM_TOL,
-                )
-                sort_solution_array!(res, NearestSorting(), false)
-                classify_solutions!(res, DefaultClassification())
-                transform_solutions(res, is_physical_solution; branches=1:1, realify=false)
-                try_ast_to_slp(ex, sym_map_slp)
-                try_ast_to_slp(s, sym_map_slp)
-                ast_has_complex(ex)
-                ast_has_complex(s)
-                transform_solutions(res, "sqrt(u1^2 + v1^2)")
-                transform_solutions(res, slp_scalar)
-                transform_solutions(res, slp_scalar; branches=1:1, realify=false)
-                show(IOBuffer(), r0)
-                return r0
-            end
-
-        ok = precompile(
-            steady_state_pipeline,
-            (
-                HarmonicEquation{DifferentialEquation},
-                OrderedDict{Num,Vector{Float64}},
-                OrderedDict{Num,Float64},
-                OrderedDict{Num,Any},
-                OrderedDict{Num,Any},
-                Prob1,
-                Vector{Vector{Float64}},
-                Vector{Vector{Vector{ComplexF64}}},
-                Dict{String,Vector{BitVector}},
-                Res1,
-                CompiledScalar,
-                Dict{Symbol,SLP.Expression},
-                Expr,
-                Symbol,
-            ),
+        nat = Symbolics.Equation(
+            d(x, t, 2) + γ * d(x, t) + Ω^2 * x + α * x^3, F * cos(ω * t)
         )
-        ok || @warn "cannot precompile steady_state_pipeline"
+        de = DifferentialEquation(nat, x)
+        QuestBase.add_harmonic!(de, x, ω)
+        hvars = QuestBase.HarmonicVariable[
+            QuestBase.HarmonicVariable(u1, "u₁", CosineQuadrature, ω, x),
+            QuestBase.HarmonicVariable(v1, "v₁", QuestBase.SineQuadrature, ω, x),
+        ]
+        eqs = Symbolics.Equation[
+            Symbolics.Equation(
+                2 * ω * d(v1, t) +
+                γ * d(u1, t) +
+                (Ω^2 - ω^2) * u1 +
+                γ * ω * v1 +
+                (3 // 4) * α * (u1^3 + u1 * v1^2),
+                F,
+            ),
+            Symbolics.Equation(
+                -2 * ω * d(u1, t) + γ * d(v1, t) + (Ω^2 - ω^2) * v1 - γ * ω * u1 +
+                (3 // 4) * α * (v1^3 + v1 * u1^2),
+                Num(0),
+            ),
+        ]
+        eom = HarmonicEquation(eqs, hvars, de)
+        swept = ω => range(0.9, 1.1, 2)
+        fixed = (Ω => 1.0, γ => 0.01, α => 1.0, F => 0.01)
+
+        res = get_steady_states(eom, WarmUp(; show_progress=false), swept, fixed)
+        get_steady_states(eom, Pointwise(Polyhedral(); show_progress=false), swept, fixed)
+        transform_solutions(res, "sqrt(u1^2 + v1^2)")
+        show(IOBuffer(), res)
     end
 end

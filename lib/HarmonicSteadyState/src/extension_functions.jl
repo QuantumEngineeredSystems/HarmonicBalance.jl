@@ -16,27 +16,39 @@ const DEFAULT_PLOT_OPTIONS = (
 )
 
 # ## Method error handling
-# We also inject a method error handler, which
-# prints a suggestion if the Proj extension is not loaded.
-function extension_error_hinter(packages::Tuple{Vararg{String}}, extension, func)
+# Concrete callable struct avoids generating one anonymous closure type per hint
+# inside `__init__`, keeping load-time compilation at zero.
+struct ExtensionErrorHint
+    pkg_list::String
+    using_expr::String
+    noun::String
+    extension::Symbol
+    func_name::Symbol
+end
+
+function (hint::ExtensionErrorHint)(io, exc, argtypes, kwargs)
+    if isnothing(Base.get_extension(HarmonicSteadyState, hint.extension)) &&
+        exc.f === getfield(HarmonicSteadyState, hint.func_name)
+        print(
+            io,
+            "\n\nThe `$(hint.func_name)` method requires the $(hint.pkg_list) $(hint.noun) to be explicitly loaded.\n",
+        )
+        print(io, "You can do this by simply typing ")
+        printstyled(io, hint.using_expr; color=:cyan, bold=true)
+        println(
+            io,
+            " in your REPL, \nor otherwise loading $(hint.pkg_list) via using or import.",
+        )
+    end
+    return nothing
+end
+
+function extension_error_hinter(packages::Tuple{Vararg{String}}, extension::Symbol, func)
     pkg_list = join((p * ".jl" for p in packages), " and ")
     using_expr = "using " * join(packages, ", ")
     noun = length(packages) == 1 ? "package" : "packages"
-    return function print_extension_hint(io, exc, argtypes, kwargs)
-        if isnothing(Base.get_extension(HarmonicSteadyState, extension)) && exc.f == func
-            print(
-                io,
-                "\n\nThe `$(string(func))` method requires the $pkg_list $noun to be explicitly loaded.\n",
-            )
-            print(io, "You can do this by simply typing ")
-            printstyled(io, using_expr; color=:cyan, bold=true)
-            println(
-                io, " in your REPL, \nor otherwise loading $pkg_list via using or import."
-            )
-        end
-        return nothing
-    end
+    return ExtensionErrorHint(pkg_list, using_expr, noun, extension, nameof(func))
 end
-function extension_error_hinter(package::String, extension, func)
+function extension_error_hinter(package::String, extension::Symbol, func)
     return extension_error_hinter((package,), extension, func)
 end

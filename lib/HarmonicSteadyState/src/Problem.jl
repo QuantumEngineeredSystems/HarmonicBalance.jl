@@ -133,14 +133,24 @@ end
 
 "Constructor for the type `HomotopyContinuationProblem` (to be solved by HomotopyContinuation)
 from a `HarmonicEquation`."
-function HomotopyContinuationProblem(
+@noinline function HomotopyContinuationProblem(
     eom::HarmonicEquation,
     @nospecialize(swept::AbstractDict),
     @nospecialize(fixed::AbstractDict);
     compile_jacobian::Bool=true,
     jacobian::AbstractJacobianMethod=ImplicitJacobian(),
 )
-    return with_promoted_parameters(swept, fixed) do swept_p, fixed_p
+    raw_sw = to_ordered_dict(swept)
+    raw_fx = to_ordered_dict(fixed)
+    T = parameter_type(raw_sw, raw_fx)
+    if T === Float64
+        swept_p, fixed_p = promote_types_typed(Float64, raw_sw, raw_fx)
+        return build_problem(eom, swept_p, fixed_p, compile_jacobian, jacobian)
+    elseif T === ComplexF64
+        swept_p, fixed_p = promote_types_typed(ComplexF64, raw_sw, raw_fx)
+        return build_problem(eom, swept_p, fixed_p, compile_jacobian, jacobian)
+    else
+        swept_p, fixed_p = promote_types_typed(T, raw_sw, raw_fx)
         return build_problem(eom, swept_p, fixed_p, compile_jacobian, jacobian)
     end
 end

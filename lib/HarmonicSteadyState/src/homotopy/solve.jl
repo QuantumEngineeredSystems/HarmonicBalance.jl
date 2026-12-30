@@ -84,7 +84,7 @@ function solve_steady_states_problem(
     return result
 end
 
-function solve_eom_steady_states(
+@noinline function solve_eom_steady_states(
     eom::HarmonicEquation,
     method::SteadyStateMethod,
     swept::OrderedDict{Num,Vector{T}},
@@ -96,7 +96,7 @@ function solve_eom_steady_states(
     return solve_steady_states_problem(prob, method, sorting, classification)
 end
 
-function get_steady_states(
+@noinline function get_steady_states(
     eom::HarmonicEquation,
     method::SteadyStateMethod,
     @nospecialize(swept),
@@ -104,7 +104,21 @@ function get_steady_states(
     sorting::AbstractSorting=NearestSorting(),
     classification::AbstractClassification=DefaultClassification(),
 )
-    return with_promoted_parameters(swept, fixed) do swept_p, fixed_p
+    raw_sw = to_ordered_dict(swept)
+    raw_fx = to_ordered_dict(fixed)
+    T = parameter_type(raw_sw, raw_fx)
+    if T === Float64
+        swept_p, fixed_p = promote_types_typed(Float64, raw_sw, raw_fx)
+        return solve_eom_steady_states(
+            eom, method, swept_p, fixed_p, sorting, classification
+        )
+    elseif T === ComplexF64
+        swept_p, fixed_p = promote_types_typed(ComplexF64, raw_sw, raw_fx)
+        return solve_eom_steady_states(
+            eom, method, swept_p, fixed_p, sorting, classification
+        )
+    else
+        swept_p, fixed_p = promote_types_typed(T, raw_sw, raw_fx)
         return solve_eom_steady_states(
             eom, method, swept_p, fixed_p, sorting, classification
         )
@@ -115,7 +129,7 @@ function split_parameter_pairs(pairs::Union{Dict,OrderedDict})
     return filter(x -> length(x[2]) > 1, pairs), filter(x -> length(x[2]) == 1, pairs)
 end
 
-function get_steady_states(
+@noinline function get_steady_states(
     eom::HarmonicEquation,
     pairs::Union{Dict,OrderedDict};
     sorting::AbstractSorting=NearestSorting(),
@@ -124,7 +138,7 @@ function get_steady_states(
     return get_steady_states(eom, WarmUp(), pairs; sorting, classification)
 end
 
-function get_steady_states(
+@noinline function get_steady_states(
     eom::HarmonicEquation,
     method::SteadyStateMethod,
     pairs::Union{Dict,OrderedDict};
@@ -135,7 +149,7 @@ function get_steady_states(
     return get_steady_states(eom, method, swept, fixed; sorting, classification)
 end
 
-function get_steady_states(
+@noinline function get_steady_states(
     eom::HarmonicEquation,
     @nospecialize(swept),
     @nospecialize(fixed);
