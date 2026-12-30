@@ -96,6 +96,19 @@ end
     return solve_steady_states_problem(prob, method, sorting, classification)
 end
 
+@noinline function solve_eom_non_float64(
+    eom::HarmonicEquation,
+    method::SteadyStateMethod,
+    @nospecialize(T),
+    raw_sw::OrderedDict{Num,Any},
+    raw_fx::OrderedDict{Num,Any},
+    sorting::AbstractSorting,
+    classification::AbstractClassification,
+)
+    swept_p, fixed_p = promote_types_typed(T, raw_sw, raw_fx)
+    return solve_eom_steady_states(eom, method, swept_p, fixed_p, sorting, classification)
+end
+
 @noinline function get_steady_states(
     eom::HarmonicEquation,
     method::SteadyStateMethod,
@@ -112,17 +125,8 @@ end
         return solve_eom_steady_states(
             eom, method, swept_p, fixed_p, sorting, classification
         )
-    elseif T === ComplexF64
-        swept_p, fixed_p = promote_types_typed(ComplexF64, raw_sw, raw_fx)
-        return solve_eom_steady_states(
-            eom, method, swept_p, fixed_p, sorting, classification
-        )
-    else
-        swept_p, fixed_p = promote_types_typed(T, raw_sw, raw_fx)
-        return solve_eom_steady_states(
-            eom, method, swept_p, fixed_p, sorting, classification
-        )
     end
+    return solve_eom_non_float64(eom, method, T, raw_sw, raw_fx, sorting, classification)
 end
 
 function split_parameter_pairs(pairs::Union{Dict,OrderedDict})

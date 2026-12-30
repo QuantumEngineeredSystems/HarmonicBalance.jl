@@ -131,6 +131,18 @@ function build_problem(
     return HomotopyContinuationProblem(vars_new, eom.parameters, swept, fixed, S)
 end
 
+@noinline function build_problem_non_float64(
+    eom::HarmonicEquation,
+    @nospecialize(T),
+    raw_sw::OrderedDict{Num,Any},
+    raw_fx::OrderedDict{Num,Any},
+    compile_jacobian::Bool,
+    jacobian::AbstractJacobianMethod,
+)
+    swept_p, fixed_p = promote_types_typed(T, raw_sw, raw_fx)
+    return build_problem(eom, swept_p, fixed_p, compile_jacobian, jacobian)
+end
+
 "Constructor for the type `HomotopyContinuationProblem` (to be solved by HomotopyContinuation)
 from a `HarmonicEquation`."
 @noinline function HomotopyContinuationProblem(
@@ -146,13 +158,8 @@ from a `HarmonicEquation`."
     if T === Float64
         swept_p, fixed_p = promote_types_typed(Float64, raw_sw, raw_fx)
         return build_problem(eom, swept_p, fixed_p, compile_jacobian, jacobian)
-    elseif T === ComplexF64
-        swept_p, fixed_p = promote_types_typed(ComplexF64, raw_sw, raw_fx)
-        return build_problem(eom, swept_p, fixed_p, compile_jacobian, jacobian)
-    else
-        swept_p, fixed_p = promote_types_typed(T, raw_sw, raw_fx)
-        return build_problem(eom, swept_p, fixed_p, compile_jacobian, jacobian)
     end
+    return build_problem_non_float64(eom, T, raw_sw, raw_fx, compile_jacobian, jacobian)
 end
 
 "A constructor for HomotopyContinuationProblem from explicitly entered equations, variables and parameters."
