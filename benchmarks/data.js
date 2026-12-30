@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798572924223,
+  "lastUpdate": 1798648375123,
   "repoUrl": "https://github.com/QuantumEngineeredSystems/HarmonicBalance.jl",
   "entries": {
     "Benchmark Results": [
@@ -2794,6 +2794,106 @@ window.BENCHMARK_DATA = {
             "value": 16578171,
             "unit": "ns",
             "extra": "gctime=0.0\nmemory=3564304\nallocs=64671\ncpu=AMD EPYC 7763 64-Core Processor"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "name": "Orjan Ameye",
+            "username": "oameye",
+            "email": "orjan.ameye@hotmail.com"
+          },
+          "committer": {
+            "name": "GitHub",
+            "username": "web-flow",
+            "email": "noreply@github.com"
+          },
+          "id": "7775e7ecf6fd1b595f50e863ba245def329ecc84",
+          "message": "Cut HarmonicSteadyState cold TTFX and eliminate __init__ compilation (#585)\n\n* Cut HarmonicSteadyState cold TTFX and eliminate __init__ compilation\n\nAdd @noinline barriers on @nospecialize outer entry points, replace per-function error hint closures with a concrete callable struct, and replace the stale precompile pipeline with a lean 2-point Duffing workload.\n\n- extension_functions.jl & HarmonicSteadyState.jl: replace the 7 anonymous closures in __init__() with a concrete ExtensionErrorHint struct, dropping __init__() compilation from 9.3 ms (98.5%) to 0.0 ms and cutting own load time from 243 ms to 117 ms.\n- solve.jl, Problem.jl, utils.jl: add @noinline to @nospecialize outer entry points (get_steady_states, HomotopyContinuationProblem, to_ordered_dict) and dispatch directly to solve_eom_steady_states / build_problem so callers with arbitrary Pair/Tuple parameter specs do not inline and re-infer the entire pipeline (~986 ms saved on first call).\n- precompile.jl: replace the stale 14-argument precompile closure (which had outdated 3-arg solve_solutions and 9-arg Result arities) with a minimal 2-point Duffing @compile_workload covering WarmUp, Pointwise(Polyhedral), transform_solutions, and show.\n\n* Move symbolic Duffing setup into @setup_workload\n\n* Keep precompile flat while cutting .so size and isolating non-Float64 paths",
+          "timestamp": "2026-12-30T16:18:22Z",
+          "url": "https://github.com/QuantumEngineeredSystems/HarmonicBalance.jl/commit/7775e7ecf6fd1b595f50e863ba245def329ecc84"
+        },
+        "date": 1798648365883,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "Classification/One Dimensional/Default classifications",
+            "value": 2651550,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=590000\nallocs=8516\ncpu=AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "Construction/Harmonic Equation/One Frequency",
+            "value": 480598,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=244704\nallocs=4999\ncpu=AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "Construction/Krylov Equation/Order 1",
+            "value": 724558.5,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=407080\nallocs=8231\ncpu=AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "Construction/Krylov Equation/Order 2",
+            "value": 1137217,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=712504\nallocs=11885\ncpu=AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "Construction/Krylov Equation/Order 3",
+            "value": 3883767,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=2354856\nallocs=21922\ncpu=AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "Construction/Problem/HomotopyContinuationProblem",
+            "value": 785168,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=1179568\nallocs=16141\ncpu=AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "Linear response/Harmonic frame/Noise spectrum",
+            "value": 3274778,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=1481520\nallocs=25784\ncpu=AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "Linear response/Lab frame/Noise spectrum",
+            "value": 3425151,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=1636768\nallocs=27246\ncpu=AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "Sorting/One dimensional/Hilbert sorting",
+            "value": 21021,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=15088\nallocs=309\ncpu=AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "Sorting/One dimensional/Nearest-neighbor sorting",
+            "value": 18006,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=15088\nallocs=309\ncpu=AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "Steady states/Homotopy Problem/Polyhedral homotopy",
+            "value": 54550831.5,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=53094240\nallocs=897931\ncpu=AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "Steady states/Homotopy Problem/Total degree homotopy",
+            "value": 103974964,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=6412800\nallocs=47062\ncpu=AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "Steady states/Homotopy Problem/Warm up method",
+            "value": 13748554,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=3564256\nallocs=64671\ncpu=AMD EPYC 9V74 80-Core Processor"
           }
         ]
       }
