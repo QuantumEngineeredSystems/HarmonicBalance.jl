@@ -6,7 +6,7 @@
 # Usage:
 #   julia --project=benchmarks benchmarks/compare.jl [options] base.json head.json
 # Options:
-#   --fail-ratio=1.35          Ratio threshold for flagging regressions (default: 1.35)
+#   --fail-ratio=1.25          Ratio threshold for flagging regressions (default: 1.25)
 #   --min-delta-ns=1000        Minimum absolute slowdown in ns (default: 1000.0 = 1 us)
 #   --write-flagged=FILE       Write flagged benchmark names (one per line) to FILE
 #   --confirm-base=FILE        Reverse-order confirmation base JSON
@@ -68,7 +68,7 @@ end
 function flagged_benchmarks(
     base::Dict{String,Any},
     head::Dict{String,Any};
-    fail_ratio::Float64=1.35,
+    fail_ratio::Float64=1.25,
     min_delta_ns::Float64=1000.0,
 )::Vector{String}
     flagged = String[]
@@ -109,7 +109,7 @@ function comparison_report(
     base::Dict{String,Any},
     head::Dict{String,Any},
     confirm=NoConfirmation();
-    fail_ratio::Float64=1.35,
+    fail_ratio::Float64=1.25,
     min_delta_ns::Float64=1000.0,
 )
     io = IOBuffer()
@@ -175,7 +175,7 @@ function comparison(base::Dict{String,Any}, head::Dict{String,Any})
 end
 
 function run_compare_cli(args::Vector{String})
-    fail_ratio = 1.35
+    fail_ratio = 1.25
     min_delta_ns = 1000.0
     write_flagged = ""
     confirm_base_path = ""
