@@ -1,0 +1,192 @@
+name: Quality
+
+on:
+  push:
+    branches:
+      - 'main'
+    paths:
+      - 'src/**'
+      - 'ext/**'
+      - 'test/quality/**'
+      - 'lib/*/src/**'
+      - 'lib/*/ext/**'
+      - 'lib/*/Project.toml'
+      - 'lib/*/test/quality/**'
+      - 'Project.toml'
+      - 'scripts/run_quality.jl'
+      - '.github/workflows/Quality.yml'
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'ext/**'
+      - 'test/quality/**'
+      - 'lib/*/src/**'
+      - 'lib/*/ext/**'
+      - 'lib/*/Project.toml'
+      - 'lib/*/test/quality/**'
+      - 'Project.toml'
+      - 'scripts/run_quality.jl'
+      - '.github/workflows/Quality.yml'
+    types:
+      - opened
+      - reopened
+      - synchronize
+      - ready_for_review
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ startsWith(github.ref, 'refs/pull/') && github.ref || github.sha }}
+  cancel-in-progress: ${{ startsWith(github.ref, 'refs/pull/') }}
+
+env:
+  JULIA_CPU_TARGET: generic;haswell,-rdrnd,clone_all
+  JULIA_NUM_THREADS: 1
+  OPENBLAS_NUM_THREADS: 1
+  OMP_NUM_THREADS: 1
+
+jobs:
+  hygiene:
+    if: ${{ !github.event.pull_request.draft }}
+    name: Hygiene
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: julia-actions/setup-julia@v3
+        with:
+          show-versioninfo: true
+          version: '1.13'
+          arch: x64
+      - name: Run codebase hygiene checks
+        run: julia --startup-file=no test/quality/hygiene.jl
+
+  changes:
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: read
+    outputs:
+      matrix: ${{ steps.set-matrix.outputs.matrix }}
+    steps:
+      - uses: dorny/paths-filter@v4
+        id: filter
+        if: github.event_name == 'pull_request'
+        with:
+          filters: |
+            questbase:
+              - 'lib/QuestBase/src/**'
+              - 'lib/QuestBase/ext/**'
+              - 'lib/QuestBase/Project.toml'
+              - 'lib/QuestBase/test/quality/**'
+              - 'Project.toml'
+              - 'scripts/run_quality.jl'
+              - '.github/workflows/Quality.yml'
+            harmonicbalance:
+              - 'src/**'
+              - 'ext/**'
+              - 'test/quality/**'
+              - 'Project.toml'
+              - 'scripts/run_quality.jl'
+              - '.github/workflows/Quality.yml'
+            harmonicsteadystate:
+              - 'lib/HarmonicSteadyState/src/**'
+              - 'lib/HarmonicSteadyState/ext/**'
+              - 'lib/HarmonicSteadyState/Project.toml'
+              - 'lib/HarmonicSteadyState/test/quality/**'
+              - 'Project.toml'
+              - 'scripts/run_quality.jl'
+              - '.github/workflows/Quality.yml'
+      - id: set-matrix
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            run_qb=true
+            run_hb=true
+            run_hss=true
+            run_hss_kernels=true
+          else
+            qb="${{ steps.filter.outputs.questbase }}"
+            hb="${{ steps.filter.outputs.harmonicbalance }}"
+            hss="${{ steps.filter.outputs.harmonicsteadystate }}"
+            run_qb=$([ "$qb" = "true" ] && echo true || echo false)
+            run_hb=$([ "$qb" = "true" ] || [ "$hb" = "true" ] && echo true || echo false)
+            run_hss=$([ "$qb" = "true" ] || [ "$hss" = "true" ] && echo true || echo false)
+            run_hss_kernels=$([ "$qb" = "true" ] || [ "$hb" = "true" ] || [ "$hss" = "true" ] && echo true || echo false)
+          fi
+          entries=()
+          if [ "$run_qb" = "true" ]; then
+            entries+=('{"name":"QuestBase","cache_group":"qb","gate":"static","pkg_dir":"lib/QuestBase","script":"lib/QuestBase/test/quality/static.jl"}')
+            entries+=('{"name":"QuestBase","cache_group":"qb","gate":"kernels","pkg_dir":"lib/QuestBase","script":"lib/QuestBase/test/quality/kernels.jl"}')
+            entries+=('{"name":"QuestBase","cache_group":"qb","gate":"jet","pkg_dir":"lib/QuestBase","script":"lib/QuestBase/test/quality/JET.jl"}')
+          fi
+          if [ "$run_hb" = "true" ]; then
+            entries+=('{"name":"HarmonicBalance","cache_group":"hb","gate":"static","pkg_dir":".","script":"test/quality/static.jl"}')
+            entries+=('{"name":"HarmonicBalance","cache_group":"hb","gate":"kernels","pkg_dir":".","script":"test/quality/kernels.jl"}')
+            entries+=('{"name":"HarmonicBalance","cache_group":"hb","gate":"jet","pkg_dir":".","script":"test/quality/JET.jl"}')
+          fi
+          if [ "$run_hss" = "true" ]; then
+            entries+=('{"name":"HarmonicSteadyState","cache_group":"hss","gate":"static","pkg_dir":"lib/HarmonicSteadyState","script":"lib/HarmonicSteadyState/test/quality/static.jl"}')
+            entries+=('{"name":"HarmonicSteadyState","cache_group":"hss","gate":"jet","pkg_dir":"lib/HarmonicSteadyState","script":"lib/HarmonicSteadyState/test/quality/JET.jl"}')
+          fi
+          if [ "$run_hss_kernels" = "true" ]; then
+            entries+=('{"name":"HarmonicSteadyState","cache_group":"hss","gate":"kernels","pkg_dir":"lib/HarmonicSteadyState","script":"lib/HarmonicSteadyState/test/quality/kernels.jl"}')
+          fi
+          joined=$(IFS=,; echo "${entries[*]}")
+          echo "matrix=[$joined]" >> "$GITHUB_OUTPUT"
+
+  quality:
+    needs: changes
+    if: needs.changes.outputs.matrix != '[]'
+    name: Quality (${{ matrix.item.name }} / ${{ matrix.item.gate }}) - Julia ${{ matrix.version }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        item: ${{ fromJSON(needs.changes.outputs.matrix) }}
+        version:
+          - '1.13'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: julia-actions/setup-julia@v3
+        with:
+          show-versioninfo: true
+          version: ${{ matrix.version }}
+          arch: x64
+      - uses: actions/cache/restore@v6
+        id: depot
+        with:
+          path: |
+            ~/.julia/artifacts
+            ~/.julia/packages
+            ~/.julia/compiled
+            ~/.julia/scratchspaces
+          key: depot-quality-${{ matrix.item.cache_group }}-${{ matrix.item.gate }}-${{ matrix.version }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Project.toml', 'lib/*/Project.toml', 'scripts/run_quality.jl', '.github/workflows/Quality.yml') }}-${{ github.run_id }}
+          restore-keys: |
+            depot-quality-${{ matrix.item.cache_group }}-${{ matrix.item.gate }}-${{ matrix.version }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Project.toml', 'lib/*/Project.toml', 'scripts/run_quality.jl', '.github/workflows/Quality.yml') }}-
+            depot-quality-${{ matrix.item.cache_group }}-${{ matrix.item.gate }}-${{ matrix.version }}-${{ runner.os }}-${{ runner.arch }}-
+            depot-quality-${{ matrix.item.cache_group }}-
+            depot-jet-${{ matrix.item.cache_group }}-${{ matrix.version }}-${{ runner.os }}-${{ runner.arch }}-
+            depot-tests-${{ matrix.item.cache_group }}-${{ matrix.version }}-${{ runner.os }}-${{ runner.arch }}-
+      # Build a minimal isolated project with only the target package and that gate's
+      # lightweight dependencies so quality checks never instantiate heavy test-only
+      # packages (Plots, QuantumCumulants, OrdinaryDiffEq, ModelingToolkitBase).
+      - name: Run quality gate (${{ matrix.item.gate }})
+        run: julia --startup-file=no scripts/run_quality.jl "${{ matrix.item.pkg_dir }}" "${{ matrix.item.gate }}" "${{ matrix.item.script }}"
+      - uses: actions/cache/save@v6
+        if: ${{ !cancelled() && (github.event_name != 'pull_request' || steps.depot.outputs.cache-matched-key == '') }}
+        with:
+          path: |
+            ~/.julia/artifacts
+            ~/.julia/packages
+            ~/.julia/compiled
+            ~/.julia/scratchspaces
+          key: ${{ steps.depot.outputs.cache-primary-key }}
