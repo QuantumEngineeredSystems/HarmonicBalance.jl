@@ -26,7 +26,7 @@ function build_parameter_grid(
     sw, fx = promote_types(sweeps, fixed_parameters)
     return build_parameter_grid(sw, fx, permutation)
 end
-function to_ordered_dict(@nospecialize(x))::OrderedDict{Num,Any}
+@noinline function to_ordered_dict(@nospecialize(x))::OrderedDict{Num,Any}
     x isa OrderedDict{Num,Any} && return x
     d = OrderedDict{Num,Any}()
     if x isa Pair

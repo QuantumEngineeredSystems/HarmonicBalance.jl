@@ -199,28 +199,62 @@ export steady_state_sweep
 export plot_1D_solutions_branch
 export follow_branch
 
+const EXTENSION_ERROR_HINTS = ExtensionErrorHint[
+    ExtensionErrorHint(
+        "OrdinaryDiffEqTsit5.jl",
+        "using OrdinaryDiffEqTsit5",
+        "package",
+        :TimeEvolution,
+        :follow_branch,
+    ),
+    ExtensionErrorHint(
+        "SteadyStateDiffEq.jl",
+        "using SteadyStateDiffEq",
+        "package",
+        :SteadyStateDiffEqExt,
+        :steady_state_sweep,
+    ),
+    ExtensionErrorHint(
+        "Plots.jl and Latexify.jl",
+        "using Plots, Latexify",
+        "packages",
+        :PlotsExt,
+        :plot_spaghetti,
+    ),
+    ExtensionErrorHint(
+        "Plots.jl and Latexify.jl",
+        "using Plots, Latexify",
+        "packages",
+        :PlotsExt,
+        :plot_eigenvalues,
+    ),
+    ExtensionErrorHint(
+        "Plots.jl and Latexify.jl",
+        "using Plots, Latexify",
+        "packages",
+        :PlotsExt,
+        :plot_phase_diagram,
+    ),
+    ExtensionErrorHint(
+        "Plots.jl and Latexify.jl",
+        "using Plots, Latexify",
+        "packages",
+        :PlotsExt,
+        :plot_linear_response,
+    ),
+    ExtensionErrorHint(
+        "Plots.jl and Latexify.jl",
+        "using Plots, Latexify",
+        "packages",
+        :PlotsExt,
+        :plot_1D_solutions_branch,
+    ),
+]
+
 # Error hint for extensions stubs
 function __init__()
-    Base.Experimental.register_error_hint(
-        extension_error_hinter("OrdinaryDiffEqTsit5", :TimeEvolution, follow_branch),
-        MethodError,
-    )
-    Base.Experimental.register_error_hint(
-        extension_error_hinter(
-            "SteadyStateDiffEq", :SteadyStateDiffEqExt, steady_state_sweep
-        ),
-        MethodError,
-    )
-    for func in [
-        plot_spaghetti,
-        plot_eigenvalues,
-        plot_phase_diagram,
-        plot_linear_response,
-        plot_1D_solutions_branch,
-    ]
-        Base.Experimental.register_error_hint(
-            extension_error_hinter(("Plots", "Latexify"), :PlotsExt, func), MethodError
-        )
+    for hint in EXTENSION_ERROR_HINTS
+        Base.Experimental.register_error_hint(hint, MethodError)
     end
     return nothing
 end

@@ -1,7 +1,7 @@
 @compile_workload begin
     let
-        # Execute tiny real dict/range/subs helpers so PrecompileTools caches Base/OrderedCollections
-        # foreign specializations used on every cold get_steady_states call (zero .so bloat).
+        # Execute tiny dict/range/subs/SLP helpers so PrecompileTools caches Base/OrderedCollections/SLP
+        # foreign specializations used on every cold get_steady_states call.
         pc_sym = declare_variable("__hss_pc_sym")
         sw_od = OrderedDict(pc_sym => range(0.0, 1.0, 2))
         fx_od = OrderedDict(pc_sym => 1.0)
@@ -18,6 +18,9 @@
         build_parameter_grid(sw_p, fx_p, Int[1])
         hc_x = HC.variable(:__hss_pc_x)
         HC.subs(HC.Expression[hc_x ^ 2], Dict{HC.Expression,HC.Expression}(hc_x => hc_x))
+        SLP.Expression(1) + hc_x * hc_x^2 + cos(hc_x)
+        collect_transcendental_symbols!(Set{Symbol}(), pc_sym, false)
+        minimum(Int32[1 2; 3 4]; dims=1)
 
         Prob1 = HomotopyContinuationProblem{
             Float64,
@@ -34,18 +37,21 @@
             Prob1,
             Vector{Vector{Vector{ComplexF64}}},
         }
+        WarmUpDefault = typeof(WarmUp(; show_progress=false))
+        PointwisePoly = typeof(Pointwise(Polyhedral(); show_progress=false))
 
         steady_state_pipeline =
             (
                 eom::HarmonicEquation{DifferentialEquation},
+                w_auto::WarmUpDefault,
+                pw_poly::PointwisePoly,
                 swept::OrderedDict{Num,Vector{Float64}},
                 fixed::OrderedDict{Num,Float64},
-                raw_swept::OrderedDict{Num,Any},
-                raw_fixed::OrderedDict{Num,Any},
                 prob::Prob1,
                 input_1d::Vector{Vector{Float64}},
                 sols_1d::Vector{Vector{Vector{ComplexF64}}},
                 classes_1d::Dict{String,Vector{BitVector}},
+                cert::CompletenessCertificate,
                 res::Res1,
                 slp_scalar::CompiledScalar,
                 sym_map_slp::Dict{Symbol,SLP.Expression},
@@ -55,17 +61,25 @@
                 number_to_slp(1)
                 number_to_slp(1.0)
                 number_to_slp(1 // 2)
-                w_poly = WarmUp(; show_progress=false)
-                w_td = WarmUp(TotalDegree(); show_progress=false)
-                w_mono = WarmUp(Monodromy(); show_progress=false)
-                get_steady_states(eom, raw_swept, raw_fixed)
-                get_steady_states(eom, w_poly, raw_swept, raw_fixed)
-                get_steady_states(eom, w_td, raw_swept, raw_fixed)
-                get_steady_states(eom, w_mono, raw_swept, raw_fixed)
-                solve_steady_states_problem(
-                    prob, w_poly, NearestSorting(), DefaultClassification()
+                solve_eom_steady_states(
+                    eom, w_auto, swept, fixed, NearestSorting(), DefaultClassification()
                 )
-                solve_solutions(prob, w_poly, input_1d)
+                solve_eom_steady_states(
+                    eom,
+                    pw_poly,
+                    swept,
+                    fixed,
+                    NearestSorting(),
+                    DefaultClassification(),
+                )
+                solve_steady_states_problem(
+                    prob, w_auto, NearestSorting(), DefaultClassification()
+                )
+                solve_steady_states_problem(
+                    prob, pw_poly, NearestSorting(), DefaultClassification()
+                )
+                solve_solutions(prob, w_auto, input_1d, DEFAULT_IM_TOL)
+                solve_solutions(prob, pw_poly, input_1d, DEFAULT_IM_TOL)
                 r0 = Result(
                     sols_1d,
                     swept,
@@ -76,6 +90,7 @@
                     prob.jacobian,
                     DEFAULT_SEED,
                     DEFAULT_IM_TOL,
+                    cert,
                 )
                 sort_solution_array!(res, NearestSorting(), false)
                 classify_solutions!(res, DefaultClassification())
@@ -91,25 +106,34 @@
                 return r0
             end
 
-        ok = precompile(
+        precompile(get_steady_states, (HarmonicEquation{DifferentialEquation}, Any, Any))
+        precompile(
+            get_steady_states,
+            (HarmonicEquation{DifferentialEquation}, WarmUpDefault, Any, Any),
+        )
+        precompile(
+            get_steady_states,
+            (HarmonicEquation{DifferentialEquation}, PointwisePoly, Any, Any),
+        )
+        precompile(
             steady_state_pipeline,
             (
                 HarmonicEquation{DifferentialEquation},
+                WarmUpDefault,
+                PointwisePoly,
                 OrderedDict{Num,Vector{Float64}},
                 OrderedDict{Num,Float64},
-                OrderedDict{Num,Any},
-                OrderedDict{Num,Any},
                 Prob1,
                 Vector{Vector{Float64}},
                 Vector{Vector{Vector{ComplexF64}}},
                 Dict{String,Vector{BitVector}},
+                CompletenessCertificate,
                 Res1,
                 CompiledScalar,
                 Dict{Symbol,SLP.Expression},
                 Expr,
                 Symbol,
             ),
-        )
-        ok || @warn "cannot precompile steady_state_pipeline"
+        ) || @warn "cannot precompile steady_state_pipeline"
     end
 end
