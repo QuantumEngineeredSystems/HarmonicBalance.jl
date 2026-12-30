@@ -8,7 +8,12 @@ const DOCS_PROJECT = abspath(@__DIR__)
 get!(ENV, "GKSwstype", "100")
 
 # Heaviest examples run first so workers stay balanced with minimal tail latency.
-const PRIORITY_EXAMPLES = ("cumulants_KPO.jl", "state_dependent_perturbation.jl")
+const PRIORITY_EXAMPLES = (
+    "ab_initio_noise.jl",
+    "steady_state_sweep.jl",
+    "state_dependent_perturbation.jl",
+    "cumulants_KPO.jl",
+)
 
 function example_priority(path::AbstractString)
     name = basename(path)

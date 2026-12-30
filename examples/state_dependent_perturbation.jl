@@ -68,7 +68,7 @@ harmonic_normal = get_harmonic_equations(system)
 res = 80
 fixed = HSS.OrderedDict(ω0 => 1.0, α => 1.0, J => 0.005, γ => 0.005)
 varied = HSS.OrderedDict((ω => range(0.99, 1.01, res), λ => range(1e-6, 0.03, res)))
-method = Pointwise(TotalDegree(); show_progress=false)
+method = WarmUp(; show_progress=false)
 result_ωλ = get_steady_states(harmonic_normal, method, varied, fixed);
 plot_phase_diagram(result_ωλ; class="stable")
 
@@ -122,7 +122,7 @@ add_harmonic!(system, xs, ω)
 add_harmonic!(system, xa, ω)
 harmonic_normal = get_harmonic_equations(system);
 
-method = Pointwise(TotalDegree(); show_progress=false)
+method = WarmUp(; show_progress=false)
 result_ωλ_normal = get_steady_states(harmonic_normal, method, varied, fixed);
 
 plot_phase_diagram(result_ωλ_normal; class="stable")
@@ -229,7 +229,7 @@ function solve_perturbed_system(prob, input)
     result_full = HSS.ProgressMeter.@showprogress map(input_array) do input
         HSS.HomotopyContinuation.solve(
             HSS.HomotopyContinuation.fix_parameters(prob.system, input),
-            TotalDegree();
+            Polyhedral();
             executor=HSS.HomotopyContinuation.SerialExecutor(),
             show_progress=false,
         )

@@ -53,7 +53,7 @@ plot_phase_diagram(result; class="stable", clim=(0, 4))
 fixed = (U => 0.001, κ => 0.002, G => 0.01)
 varied = (Δ => range(-0.03, 0.03, 200))
 problem_c2 = HarmonicSteadyState.HomotopyContinuationProblem(eqs_c2, param, varied, fixed)
-result = get_steady_states(problem_c2, Pointwise(TotalDegree()))
+result = get_steady_states(problem_c2, Pointwise(Polyhedral()))
 plot(result; y="a⁺aᵣ", class="stable")
 
 # Let us classify the solutions having negative photon numbers. That way we can filter out these solutions.
@@ -72,6 +72,6 @@ eqs_c3 = complete(eqs_RWA)
 fixed = (U => 0.001, κ => 0.002, G => 0.01)
 varied = (Δ => range(-0.03, 0.03, 50))
 problem_c3 = HarmonicSteadyState.HomotopyContinuationProblem(eqs_c3, param, varied, fixed)
-result = get_steady_states(problem_c3, Pointwise(TotalDegree()))
+result = get_steady_states(problem_c3, Pointwise(Polyhedral()))
 classify_solutions!(result, "a⁺aᵣ < 0", "neg photon number");
 plot(result; y="a⁺aᵣ", class="stable")

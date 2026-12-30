@@ -50,7 +50,7 @@ jobs:
   build:
     if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
         with:
@@ -76,15 +76,6 @@ jobs:
             depot-tests-hss-1.13-${{ runner.os }}-${{ runner.arch }}-
       - name: Instantiate and precompile docs environment
         run: julia --startup-file=no --project=docs -e 'using Pkg; Pkg.instantiate(); Pkg.precompile()'
-      - uses: julia-actions/julia-docdeploy@v1
-        with:
-          install-package: false
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }} # For authentication with GitHub Actions token
-          DOCUMENTER_KEY: ${{ secrets.DOCUMENTER_KEY }} # For authentication with SSH deploy key
-          JULIA_DEBUG: "Documenter,Literate"
-          DATADEPS_ALWAYS_ACCEPT: true
-          GKSwstype: "100" # for Plots.jl plots (if you have them)
       - uses: actions/cache/save@v6
         if: ${{ !cancelled() && (github.event_name != 'pull_request' || steps.depot.outputs.cache-matched-key == '') }}
         with:
@@ -94,3 +85,12 @@ jobs:
             ~/.julia/compiled
             ~/.julia/scratchspaces
           key: ${{ steps.depot.outputs.cache-primary-key }}
+      - uses: julia-actions/julia-docdeploy@v1
+        with:
+          install-package: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }} # For authentication with GitHub Actions token
+          DOCUMENTER_KEY: ${{ secrets.DOCUMENTER_KEY }} # For authentication with SSH deploy key
+          JULIA_DEBUG: "Documenter,Literate"
+          DATADEPS_ALWAYS_ACCEPT: true
+          GKSwstype: "100" # for Plots.jl plots (if you have them)
