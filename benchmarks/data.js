@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798648923125,
+  "lastUpdate": 1798649298962,
   "repoUrl": "https://github.com/QuantumEngineeredSystems/HarmonicBalance.jl",
   "entries": {
     "Benchmark Results": [
@@ -3094,6 +3094,106 @@ window.BENCHMARK_DATA = {
             "value": 14396046,
             "unit": "ns",
             "extra": "gctime=0.0\nmemory=3564192\nallocs=64672\ncpu=INTEL(R) XEON(R) PLATINUM 8573C"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "name": "Orjan Ameye",
+            "username": "oameye",
+            "email": "orjan.ameye@hotmail.com"
+          },
+          "committer": {
+            "name": "GitHub",
+            "username": "web-flow",
+            "email": "noreply@github.com"
+          },
+          "id": "25a10f675a10da1e430864426027ed392190b072",
+          "message": "Add dedicated Quality CI workflow with hygiene, static, kernel, and JET gates (#589)",
+          "timestamp": "2026-12-30T16:18:24Z",
+          "url": "https://github.com/QuantumEngineeredSystems/HarmonicBalance.jl/commit/25a10f675a10da1e430864426027ed392190b072"
+        },
+        "date": 1798649288119,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "Classification/One Dimensional/Default classifications",
+            "value": 4448344,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=589824\nallocs=8509\ncpu=Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz"
+          },
+          {
+            "name": "Construction/Harmonic Equation/One Frequency",
+            "value": 591621,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=244704\nallocs=4999\ncpu=Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz"
+          },
+          {
+            "name": "Construction/Krylov Equation/Order 1",
+            "value": 922975,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=407992\nallocs=8264\ncpu=Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz"
+          },
+          {
+            "name": "Construction/Krylov Equation/Order 2",
+            "value": 1466432,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=713416\nallocs=11918\ncpu=Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz"
+          },
+          {
+            "name": "Construction/Krylov Equation/Order 3",
+            "value": 5000504,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=2355768\nallocs=21955\ncpu=Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz"
+          },
+          {
+            "name": "Construction/Problem/HomotopyContinuationProblem",
+            "value": 1004058,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=1178672\nallocs=16085\ncpu=Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz"
+          },
+          {
+            "name": "Linear response/Harmonic frame/Noise spectrum",
+            "value": 4364706,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=1481520\nallocs=25784\ncpu=Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz"
+          },
+          {
+            "name": "Linear response/Lab frame/Noise spectrum",
+            "value": 4527249,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=1636768\nallocs=27246\ncpu=Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz"
+          },
+          {
+            "name": "Sorting/One dimensional/Hilbert sorting",
+            "value": 25152,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=15088\nallocs=309\ncpu=Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz"
+          },
+          {
+            "name": "Sorting/One dimensional/Nearest-neighbor sorting",
+            "value": 25155,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=15088\nallocs=309\ncpu=Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz"
+          },
+          {
+            "name": "Steady states/Homotopy Problem/Polyhedral homotopy",
+            "value": 65676773,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=53094496\nallocs=897932\ncpu=Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz"
+          },
+          {
+            "name": "Steady states/Homotopy Problem/Total degree homotopy",
+            "value": 124747066,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=6412800\nallocs=47062\ncpu=Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz"
+          },
+          {
+            "name": "Steady states/Homotopy Problem/Warm up method",
+            "value": 16383966,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=3564208\nallocs=64672\ncpu=Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz"
           }
         ]
       }
