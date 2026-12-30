@@ -9,6 +9,8 @@ args = ParallelTestRunner.parse_args(ARGS)
 
 if ParallelTestRunner.filter_tests!(testsuite, args)
     delete!(testsuite, "quality/JET")
+    delete!(testsuite, "quality/static")
+    delete!(testsuite, "quality/kernels")
     # Not part of the suite: MTKHomotopy needs packages outside the test
     # environment, and the Krylov file is unfinished.
     delete!(testsuite, "MTKHomotopy")

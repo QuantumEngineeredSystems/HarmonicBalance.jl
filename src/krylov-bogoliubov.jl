@@ -129,7 +129,7 @@ function get_krylov_equations(
         parameters,
         probes,
         all_probes,
-    )
+    )::HarmonicEquation{DifferentialEquation}
 end
 
 @noinline function finish_krylov_unprobed(
@@ -193,7 +193,7 @@ function finish_krylov_equations(
             dEOM,
             parameters,
             probes,
-        )
+        )::HarmonicEquation{DifferentialEquation}
     end
     atom_index = prepared.atoms.index
     probe_atom_for_var = Int[

@@ -15,7 +15,16 @@ test:
 	${JULIA} --project -e 'using Pkg; Pkg.resolve(); Pkg.test()'
 
 jet:
-	${JULIA} --startup-file=no scripts/run_jet.jl . test/quality/JET.jl
+	${JULIA} --startup-file=no scripts/run_quality.jl . jet test/quality/JET.jl
+
+quality:
+	${JULIA} --startup-file=no test/quality/hygiene.jl
+	${JULIA} --startup-file=no scripts/run_quality.jl lib/QuestBase static lib/QuestBase/test/quality/static.jl
+	${JULIA} --startup-file=no scripts/run_quality.jl lib/QuestBase kernels lib/QuestBase/test/quality/kernels.jl
+	${JULIA} --startup-file=no scripts/run_quality.jl . static test/quality/static.jl
+	${JULIA} --startup-file=no scripts/run_quality.jl . kernels test/quality/kernels.jl
+	${JULIA} --startup-file=no scripts/run_quality.jl lib/HarmonicSteadyState static lib/HarmonicSteadyState/test/quality/static.jl
+	${JULIA} --startup-file=no scripts/run_quality.jl lib/HarmonicSteadyState kernels lib/HarmonicSteadyState/test/quality/kernels.jl
 
 benchmark:
 	${JULIA} --startup-file=no --project=benchmarks -e 'using Pkg; Pkg.instantiate()'
@@ -38,9 +47,10 @@ help:
 	@echo " - make changelog: generate changelog"
 	@echo " - make test: run the tests"
 	@echo " - make jet: run the JET analysis"
+	@echo " - make quality: run hygiene, static, and kernel quality gates"
 	@echo " - make benchmark: run the benchmark suite and compare with the previous run"
 	@echo " - make docs: instantiate and build the documentation"
 	@echo " - make vitepress: start Vitepress site of documentation"
 	@echo " - make all: run every commands in the above order"
 
-.PHONY: default setup format jet benchmark changelog test docs vitepress all help
+.PHONY: default setup format jet quality benchmark changelog test docs vitepress all help

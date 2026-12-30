@@ -9,6 +9,8 @@ args = ParallelTestRunner.parse_args(ARGS)
 
 if ParallelTestRunner.filter_tests!(testsuite, args)
     delete!(testsuite, "quality/JET")
+    delete!(testsuite, "quality/static")
+    delete!(testsuite, "quality/kernels")
 end
 
 ParallelTestRunner.runtests(QuestBase, args; testsuite)
