@@ -24,7 +24,7 @@ using QuestBase:
 
 using DocStringExtensions: TYPEDSIGNATURES, TYPEDEF, TYPEDFIELDS
 using OrderedCollections: OrderedDict
-using PrecompileTools: @compile_workload
+using PrecompileTools: @setup_workload, @compile_workload
 using ProgressMeter: ProgressMeter, Progress
 using LinearAlgebra:
     LinearAlgebra,
