@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798648375123,
+  "lastUpdate": 1798648637020,
   "repoUrl": "https://github.com/QuantumEngineeredSystems/HarmonicBalance.jl",
   "entries": {
     "Benchmark Results": [
@@ -2894,6 +2894,106 @@ window.BENCHMARK_DATA = {
             "value": 13748554,
             "unit": "ns",
             "extra": "gctime=0.0\nmemory=3564256\nallocs=64671\ncpu=AMD EPYC 9V74 80-Core Processor"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "name": "Orjan Ameye",
+            "username": "oameye",
+            "email": "orjan.ameye@hotmail.com"
+          },
+          "committer": {
+            "name": "GitHub",
+            "username": "web-flow",
+            "email": "noreply@github.com"
+          },
+          "id": "31d5775cb04c80a7e544c79d78ab3ee6b3ef2a13",
+          "message": "Isolate cold Krylov/HSS fallback branches, deduplicate transform_solutions, and precompile HSS constructors (#586)",
+          "timestamp": "2026-12-30T16:18:22Z",
+          "url": "https://github.com/QuantumEngineeredSystems/HarmonicBalance.jl/commit/31d5775cb04c80a7e544c79d78ab3ee6b3ef2a13"
+        },
+        "date": 1798648628083,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "Classification/One Dimensional/Default classifications",
+            "value": 2732770.5,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=589824\nallocs=8509\ncpu=AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "Construction/Harmonic Equation/One Frequency",
+            "value": 477426,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=244704\nallocs=4999\ncpu=AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "Construction/Krylov Equation/Order 1",
+            "value": 727521,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=407992\nallocs=8264\ncpu=AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "Construction/Krylov Equation/Order 2",
+            "value": 1139264,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=713416\nallocs=11918\ncpu=AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "Construction/Krylov Equation/Order 3",
+            "value": 3883552,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=2355768\nallocs=21955\ncpu=AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "Construction/Problem/HomotopyContinuationProblem",
+            "value": 764731,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=1178672\nallocs=16085\ncpu=AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "Linear response/Harmonic frame/Noise spectrum",
+            "value": 3246825.5,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=1481520\nallocs=25784\ncpu=AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "Linear response/Lab frame/Noise spectrum",
+            "value": 3358867,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=1636768\nallocs=27246\ncpu=AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "Sorting/One dimensional/Hilbert sorting",
+            "value": 17907,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=15088\nallocs=309\ncpu=AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "Sorting/One dimensional/Nearest-neighbor sorting",
+            "value": 18117,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=15088\nallocs=309\ncpu=AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "Steady states/Homotopy Problem/Polyhedral homotopy",
+            "value": 54064156.5,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=53094480\nallocs=897931\ncpu=AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "Steady states/Homotopy Problem/Total degree homotopy",
+            "value": 102789091.5,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=6412800\nallocs=47062\ncpu=AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "Steady states/Homotopy Problem/Warm up method",
+            "value": 13539651,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=3564416\nallocs=64671\ncpu=AMD EPYC 9V74 80-Core Processor"
           }
         ]
       }
