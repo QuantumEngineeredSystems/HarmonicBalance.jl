@@ -6,7 +6,7 @@ Thank you for contributing to `HarmonicBalance.jl`! Please make sure you have fi
 - [ ] Appropriate tests were added and tested locally by running: `make test`.
 - [ ] Any code changes should be `julia` formatted by running: `make format`.
 - [ ] All documents (in `docs/` folder) related to code changes were updated and able to build locally by running: `make docs`.
-<!-- - [ ] (If necessary) the `CHANGELOG.md` should be updated (regarding to the code changes) and built by running: `make changelog`. -->
+- [ ] (If user-facing) `Changelog.md` was updated and formatted by running: `make changelog`.
 
 Request for a review after you have completed all the tasks. If you have not finished them all, you can also open a [Draft Pull Request](https://github.blog/2019-02-14-introducing-draft-pull-requests/) to let the others know this on-going work.
 
